@@ -579,6 +579,21 @@ func TestIPPhaseIsStableAndInRange(t *testing.T) {
 	}
 }
 
+// By default a DOWN host keeps its normal interval, so a recovery is found within one
+// interval and the probe data has no gaps during an outage.
+func TestDefaultConfigKeepsDownHostsOnTheirInterval(t *testing.T) {
+	cfg := DefaultConfig()
+	if cfg.DownProbeInterval != 0 {
+		t.Fatalf("expected the down-probe back-off to be off by default, got %v", cfg.DownProbeInterval)
+	}
+	e := NewEngine(cfg)
+	since := time.Now().Add(-time.Hour)
+	h := &HostState{IP: "10.0.0.1", Status: StatusDown, ConsecutiveFails: 60, LastStateChange: &since}
+	if got := e.probeIntervalUnsafe(h); got != cfg.Interval {
+		t.Fatalf("DOWN host for an hour: got interval %v, want %v", got, cfg.Interval)
+	}
+}
+
 func TestProbeIntervalBackoffForLongDownHosts(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Interval = 60 * time.Second
@@ -990,7 +1005,8 @@ func TestLocalErrorIsNotPacketLoss(t *testing.T) {
 // A host restored as DOWN after a restart is probed within its normal interval, not after
 // the down-probe interval.
 func TestFirstProbeAfterStartUsesNormalInterval(t *testing.T) {
-	cfg := DefaultConfig() // 60 s interval, 5 min down-probe interval
+	cfg := DefaultConfig() // 60 s interval
+	cfg.DownProbeInterval = 5 * time.Minute
 	e := NewEngine(cfg)
 	e.prober = &fakeProber{res: PingResult{Error: "Request timeout"}}
 	since := time.Now().Add(-time.Hour)

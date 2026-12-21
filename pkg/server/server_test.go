@@ -2490,8 +2490,8 @@ func TestSettingsDownProbeInterval(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 
-	if got := coord.store.GetSettings().DownProbeIntervalSec; got != 300 {
-		t.Fatalf("expected default downProbeIntervalSec 300, got %d", got)
+	if got := coord.store.GetSettings().DownProbeIntervalSec; got != 0 {
+		t.Fatalf("expected default downProbeIntervalSec 0, got %d", got)
 	}
 
 	put := func(body string) store.AppSettings {

@@ -74,14 +74,15 @@ DINIS sends all probes through one ICMP socket. One reader receives all replies.
 
 ### Probe capacity during outages
 
-A probe to a host that does not reply uses a worker for the full timeout. A worker that waits for a reply uses only a small amount of memory. Thus the default `concurrency` is 1000 workers. Two rules keep the probes to all other hosts at their normal interval during an outage:
-
-1. Probes to hosts with a failed last probe can use a maximum of three quarters of the workers (`concurrency`). The other workers are for the hosts that reply.
-2. If a host is `DOWN` for more than `downProbeIntervalSec` seconds and its last probe failed, DINIS probes the host only each `downProbeIntervalSec` seconds. The default is 300 seconds. This rule is only for hosts with a shorter normal interval.
+A probe to a host that does not reply uses a worker for the full timeout. A worker that waits for a reply uses only a small amount of memory. Thus the default `concurrency` is 1000 workers. Probes to hosts with a failed last probe can use a maximum of three quarters of the workers (`concurrency`). The other workers are for the hosts that reply. Thus an outage does not delay the probes to the hosts that reply.
 
 With the default settings (1000 workers, a timeout of 1000 ms, an interval of 60 seconds), approximately 45,000 hosts can fail at the same time, and all probes stay on time. Each failing probe uses a worker for `timeoutMs`. Thus a shorter timeout or more workers increase this number.
 
-When a host of rule 2 replies again, DINIS finds this at the next probe. This can occur up to `downProbeIntervalSec` seconds later. After this reply, DINIS probes the host at its normal interval again. To probe `DOWN` hosts at their normal interval, set `downProbeIntervalSec` to `0`.
+By default, DINIS probes `DOWN` hosts at their normal interval. Thus DINIS finds a recovery within one interval, and the probe data in InfluxDB has no gaps during an outage.
+
+Optional back-off: if you set `downProbeIntervalSec` to a value that is longer than the normal interval, DINIS probes a host that is `DOWN` for more than `downProbeIntervalSec` seconds (and whose last probe failed) only each `downProbeIntervalSec` seconds. This saves probes during long outages. But DINIS finds a recovery up to `downProbeIntervalSec` seconds late, so outages in the alerts and in InfluxDB are longer than the real outages. Use it only if more hosts fail at the same time than the workers can probe.
+
+Versions before data file version 2 had a default of 300 seconds. When DINIS loads an older data file that still has 300, it sets the value to `0`. Other values do not change. The import of an older [configuration file](#configuration-file) does the same.
 
 ### Alerts
 
@@ -489,6 +490,7 @@ The response shows the number of rows, of changed hosts (`updated`), and of host
 ```json
 {
   "version": 1,
+  "schemaVersion": 2,
   "exportedAt": "2026-10-12T15:41:16Z",
   "settings": {"intervalSec": 60, "timeoutMs": 1000, "failThreshold": 2},
   "cidrs": [
@@ -504,12 +506,13 @@ The response shows the number of rows, of changed hosts (`updated`), and of host
 
 - The file replaces all CIDRs and all exclusion rules. DINIS deletes the CIDRs and the rules that are not in the file. The file must contain `cidrs` and `exclusions`. An empty list deletes all entries.
 - A setting that is not in the file keeps its value. DINIS changes values that are out of range to the nearest permitted value, as for `/api/settings`.
+- `schemaVersion` tells which defaults the file was written with. A file without `schemaVersion` is from a DINIS version before 2. If such a file has `downProbeIntervalSec` set to `300` (the old default), DINIS uses the current default `0`, and the preview lists this under `notes`. Thus you can import an old file after an upgrade without changes to it. To keep the back-off at 300 seconds with a file that you write yourself, add `"schemaVersion": 2`.
 - If a deleted CIDR is a single IP address, DINIS also deletes its static host.
 - CIDRs and rules that stay keep their creation time.
 - For each new enabled CIDR, DINIS starts a discovery sweep if `autoDiscovery` is `true`.
 - If the file has an error, DINIS returns `400` with the list of errors. DINIS changes nothing.
 
-`POST /api/config/preview` shows the changes and the errors of a file. DINIS changes nothing. The response lists the added, the deleted, and the changed CIDRs and rules, and the changed settings.
+`POST /api/config/preview` shows the changes and the errors of a file. DINIS changes nothing. The response lists the added, the deleted, and the changed CIDRs and rules, the changed settings, and the old defaults that DINIS replaced (`notes`).
 
 ```bash
 curl -o dinis-config.json http://localhost:8080/api/config
@@ -557,7 +560,7 @@ If a value is out of range, DINIS uses the nearest value in the range. If `timeo
 | `discoveryIntervalMin` | `240` | 0 or more | The minutes between two automatic discovery sweeps. `0` stops the automatic sweeps. |
 | `autoDiscovery` | `true` | — | If `true`, DINIS starts a sweep when DINIS starts and when you add a CIDR. |
 | `maxMetricHosts` | `10000` | 500–500000 | The maximum number of hosts with a latency history. |
-| `downProbeIntervalSec` | `300` | 0–86400 | The probe interval for hosts that are `DOWN` for longer than this time. `0` stops this function. |
+| `downProbeIntervalSec` | `0` | 0–86400 | The probe interval for hosts that are `DOWN` for longer than this time. `0` (default) probes `DOWN` hosts at their normal interval. Refer to [Probe capacity during outages](#probe-capacity-during-outages). |
 | `confirmProbeSec` | `10` | 0–3600 | After a failed probe, the time until DINIS probes the host again. `0` probes at the next time slot. Refer to [Probe schedule](#probe-schedule). |
 
 DINIS saves the settings in the data file. If you set `-max-metric-hosts` or `DINIS_MAX_METRIC_HOSTS`, this value replaces `maxMetricHosts` at each start.

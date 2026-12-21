@@ -868,7 +868,7 @@
           <div class="form-group">
             <label for="inputDownProbeInterval">Probe Interval for Long-Down Hosts (seconds)</label>
             <input type="number" id="inputDownProbeInterval" step="1" min="0" max="86400" required>
-            <span class="field-hint">Hosts that have been DOWN longer than this are only probed this often, keeping probe capacity for hosts that answer (default 300). 0 probes them at their normal interval.</span>
+            <span class="field-hint">Hosts that have been DOWN longer than this are only probed this often (default 0: off). A value above 0 saves probes, but a recovery is found up to this many seconds late, and the data has gaps during outages.</span>
           </div>
 
           <div class="modal-section-title d-flex justify-between align-center mt-3">

@@ -93,7 +93,7 @@ func DefaultConfig() EngineConfig {
 		RecoveryThreshold: 2,
 		HistorySize:       20,
 		MaxMetricHosts:    10000,
-		DownProbeInterval: 5 * time.Minute,
+		DownProbeInterval: 0,
 		ConfirmDelay:      10 * time.Second,
 	}
 }

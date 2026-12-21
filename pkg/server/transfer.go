@@ -227,11 +227,17 @@ const configFileVersion = 1
 // ConfigFile is the configuration of DINIS as a file: the CIDRs, the exclusion rules and the
 // settings. Discovered hosts, host metadata and alerts are not part of it.
 type ConfigFile struct {
-	Version    int                      `json:"version"`
-	ExportedAt *time.Time               `json:"exportedAt,omitempty"`
-	Settings   json.RawMessage          `json:"settings,omitempty"`
-	CIDRs      *[]store.CIDRConfig      `json:"cidrs"`
-	Exclusions *[]store.ExclusionConfig `json:"exclusions"`
+	Version int `json:"version"`
+	// SchemaVersion is the version of the settings defaults (store.SchemaVersion) that the
+	// file was written with. A setting that still has the default of an older version gets
+	// the current default on import, as in an older data file. Files without it come from
+	// versions before 2. It is not part of the format version, so that older DINIS versions
+	// still accept new files.
+	SchemaVersion int                      `json:"schemaVersion,omitempty"`
+	ExportedAt    *time.Time               `json:"exportedAt,omitempty"`
+	Settings      json.RawMessage          `json:"settings,omitempty"`
+	CIDRs         *[]store.CIDRConfig      `json:"cidrs"`
+	Exclusions    *[]store.ExclusionConfig `json:"exclusions"`
 }
 
 // ConfigChanges lists the differences between the current configuration and a file.
@@ -241,7 +247,10 @@ type ConfigChanges struct {
 	CIDRs      EntryChanges `json:"cidrs"`
 	Exclusions EntryChanges `json:"exclusions"`
 	Settings   []string     `json:"settings"` // "intervalSec: 60 → 30"
-	Total      int          `json:"total"`
+	// Notes lists settings of the file that had the default of an older DINIS version and
+	// were taken as the current default. They are not changes and do not count in Total.
+	Notes []string `json:"notes"`
+	Total int      `json:"total"`
 }
 
 // EntryChanges lists added, removed and changed entries of a list.
@@ -268,7 +277,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		settings, _ := json.Marshal(s.coord.store.GetSettings())
 		cidrs := s.coord.store.GetCIDRs()
 		excls := s.coord.store.GetExclusions()
-		file := ConfigFile{Version: configFileVersion, ExportedAt: &now, Settings: settings, CIDRs: &cidrs, Exclusions: &excls}
+		file := ConfigFile{Version: configFileVersion, SchemaVersion: store.SchemaVersion, ExportedAt: &now, Settings: settings, CIDRs: &cidrs, Exclusions: &excls}
 		body, err := json.MarshalIndent(file, "", "  ")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -325,6 +334,30 @@ func (s *Server) readConfigPlan(r *http.Request) (configPlan, int, error) {
 	return s.coord.planConfig(file), http.StatusOK, nil
 }
 
+// migrateFileSettings applies store.MigrateSettings to the settings that the file holds, so
+// that a file from an older version gives the same settings as an older data file. Settings
+// that the file does not hold keep their current values, also when such a value is an old
+// default that an operator set on purpose. It returns the JSON names of the changed settings.
+func migrateFileSettings(s *store.AppSettings, file ConfigFile) []string {
+	from := file.SchemaVersion
+	if from == 0 {
+		// Files without schemaVersion are from versions before 2. Imports never had the
+		// version 1 step (concurrency 100 -> 1000), so it is not applied to them now.
+		from = 1
+	}
+	if from >= store.SchemaVersion {
+		return nil
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(file.Settings, &keys); err != nil {
+		return nil
+	}
+	return store.MigrateSettings(s, from, func(key string) bool {
+		_, ok := keys[key]
+		return ok
+	})
+}
+
 // planConfig validates a configuration file and compares it with the current configuration.
 // The file replaces the CIDRs and the exclusion rules completely. Settings that the file does
 // not contain keep their current values.
@@ -334,6 +367,7 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 		CIDRs:      EntryChanges{Added: []string{}, Removed: []string{}, Changed: []string{}},
 		Exclusions: EntryChanges{Added: []string{}, Removed: []string{}, Changed: []string{}},
 		Settings:   []string{},
+		Notes:      []string{},
 	}
 	plan := configPlan{}
 	fail := func(format string, a ...any) { ch.Errors = append(ch.Errors, fmt.Sprintf(format, a...)) }
@@ -353,6 +387,10 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 	if len(file.Settings) > 0 && string(file.Settings) != "null" {
 		if err := json.Unmarshal(file.Settings, &newSettings); err != nil {
 			fail("settings: %v", err)
+		} else {
+			for _, key := range migrateFileSettings(&newSettings, file) {
+				ch.Notes = append(ch.Notes, key+": the file has the default of an older DINIS version, the current default is used")
+			}
 		}
 	}
 	newSettings = normalizeSettings(newSettings)
