@@ -2748,7 +2748,7 @@
     el.inputConfirmProbe.value = s.confirmProbeSec ?? 10;
     el.inputRecoveryThreshold.value = s.recoveryThreshold || 2;
     el.inputConcurrency.value = s.concurrency || 1000;
-    el.inputDownProbeInterval.value = s.downProbeIntervalSec ?? 300;
+    el.inputDownProbeInterval.value = s.downProbeIntervalSec ?? 0;
     renderSettingsSubnetsList();
     el.settingsModal.style.display = 'flex';
   }

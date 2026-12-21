@@ -461,14 +461,15 @@ func TestLoadOlderFileGetsDefaultsForNewSettings(t *testing.T) {
 	defer st.Close()
 
 	s := st.GetSettings()
-	if s.DownProbeIntervalSec != 300 {
-		t.Errorf("expected missing downProbeIntervalSec to default to 300, got %d", s.DownProbeIntervalSec)
+	if s.DownProbeIntervalSec != 0 {
+		t.Errorf("expected missing downProbeIntervalSec to default to 0, got %d", s.DownProbeIntervalSec)
 	}
 	if s.IntervalSec != 30 || s.AutoDiscovery || s.MaxMetricHosts != 2000 {
 		t.Errorf("expected stored settings to be kept, got %+v", s)
 	}
 
-	s.DownProbeIntervalSec = 0
+	// A value set after the migration is saved with the new version and is not migrated again
+	s.DownProbeIntervalSec = 300
 	if err := st.UpdateSettings(s); err != nil {
 		t.Fatal(err)
 	}
@@ -478,8 +479,8 @@ func TestLoadOlderFileGetsDefaultsForNewSettings(t *testing.T) {
 		t.Fatalf("failed to reload store: %v", err)
 	}
 	defer st2.Close()
-	if got := st2.GetSettings().DownProbeIntervalSec; got != 0 {
-		t.Errorf("expected an explicit 0 to be kept, got %d", got)
+	if got := st2.GetSettings().DownProbeIntervalSec; got != 300 {
+		t.Errorf("expected an explicit 300 to be kept, got %d", got)
 	}
 }
 
@@ -569,6 +570,35 @@ func TestReplaceConfigAndMetaBatch(t *testing.T) {
 	}
 	if m := st.GetAllHostMeta(); m["10.1.0.5"].Alias != "a" || m["10.1.0.6"].Notes != "n" || m["10.1.0.5"].UpdatedAt.IsZero() {
 		t.Fatalf("unexpected metadata %+v", m)
+	}
+}
+
+func TestLoadOlderFileTurnsOffDownProbeBackoff(t *testing.T) {
+	cases := []struct {
+		name string
+		file string
+		want int
+	}{
+		{"old default, no version", `{"settings":{"downProbeIntervalSec":300}}`, 0},
+		{"old default, version 1", `{"schemaVersion":1,"settings":{"downProbeIntervalSec":300}}`, 0},
+		{"own value", `{"schemaVersion":1,"settings":{"downProbeIntervalSec":600}}`, 600},
+		{"current version", `{"schemaVersion":2,"settings":{"downProbeIntervalSec":300}}`, 300},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "dinis.json")
+			if err := os.WriteFile(path, []byte(tc.file), 0644); err != nil {
+				t.Fatal(err)
+			}
+			st, err := NewStore(path)
+			if err != nil {
+				t.Fatalf("failed to load store: %v", err)
+			}
+			defer st.Close()
+			if got := st.GetSettings().DownProbeIntervalSec; got != tc.want {
+				t.Fatalf("expected downProbeIntervalSec %d, got %d", tc.want, got)
+			}
+		})
 	}
 }
 

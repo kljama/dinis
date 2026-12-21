@@ -84,14 +84,17 @@ func DefaultSettings() AppSettings {
 		Concurrency:          1000,
 		MaxMetricHosts:       10000,
 		AutoDiscovery:        true,
-		DownProbeIntervalSec: 300, // 5 minutes
+		DownProbeIntervalSec: 0, // DOWN hosts keep their normal interval
 		ConfirmProbeSec:      10,
 	}
 }
 
 // schemaVersion is the version of the data file. Version 1 raised the default concurrency
 // from 100 to 1000: a file without a version that still has the old default gets the new one.
-const schemaVersion = 1
+// Version 2 turned off the down-probe back-off (default 300 s -> 0): a file of an older
+// version that still has 300 gets 0, so DOWN hosts keep their probe rate and a recovery is
+// found within one interval.
+const schemaVersion = 2
 
 // StoreData represents the root persisted JSON structure.
 type StoreData struct {
@@ -245,6 +248,12 @@ func (s *Store) load() error {
 			data.Settings.Concurrency = defaults.Concurrency
 		}
 		data.SchemaVersion = 1
+	}
+	if data.SchemaVersion < 2 {
+		if data.Settings.DownProbeIntervalSec == 300 {
+			data.Settings.DownProbeIntervalSec = defaults.DownProbeIntervalSec
+		}
+		data.SchemaVersion = 2
 	}
 
 	s.data = data
