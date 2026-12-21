@@ -320,9 +320,11 @@
       if (!state.sseConnected) kinds.push('summary');
       scheduleRefresh(...kinds);
       if (state.selectedHostIP && el.hostDetailModal && el.hostDetailModal.style.display !== 'none') {
-        apiFetch(`/api/hosts/${state.selectedHostIP}`).then(async res => {
-          if (res.ok) {
+        const requestedIP = state.selectedHostIP;
+        apiFetch(`/api/hosts/${requestedIP}`).then(async res => {
+          if (res.ok && state.selectedHostIP === requestedIP && el.hostDetailModal.style.display !== 'none') {
             const h = await res.json();
+            if (state.selectedHostIP !== requestedIP) return;
             state.selectedHostData = h;
             populateHostDetailModal(h);
           }
@@ -803,7 +805,7 @@
     });
 
     sse.addEventListener('alert_acknowledged', () => {
-      scheduleRefresh('alerts', 'outliers');
+      scheduleRefresh('alerts', 'outliers', currentViewKind());
     });
 
     sse.addEventListener('alert_resolved', () => {
@@ -1182,13 +1184,15 @@
       return alertAck ? 'cell-ack' : 'cell-down';
     } else if (status === 'EXCLUDED') {
       return 'cell-excl';
+    } else if (status === 'PENDING') {
+      return 'cell-pending';
     } else if (status === 'UP') {
       if (latencyMs < 5.0) return 'cell-fast';
       else if (latencyMs <= 25.0) return 'cell-normal';
       else if (latencyMs <= 100.0) return 'cell-slow';
       return 'cell-degraded';
     }
-    return 'cell-normal';
+    return 'cell-pending';
   }
 
   function createSubnetMatrixCard(block) {
@@ -1418,7 +1422,7 @@
     if (list.length === 0) {
       el.outliersTableBody.innerHTML = `
         <tr>
-          <td colspan="8" style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
+          <td colspan="9" style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
             🎉 Zero outliers or degraded hosts detected! All systems operate at peak reachability and latency.
           </td>
         </tr>
@@ -1436,6 +1440,7 @@
       const packetLossPct = o.packetLossPct ?? o.PacketLossPct ?? 0;
       const avgLatencyMs = o.avgLatencyMs ?? o.AvgLatencyMs ?? 0;
       const p95LatencyMs = o.p95LatencyMs ?? o.P95LatencyMs ?? 0;
+      const jitterMs = o.jitterMs ?? o.JitterMs ?? 0;
       const sampleCount = o.sampleCount ?? o.SampleCount ?? 0;
 
       let sevClass = 'severity-degraded';
@@ -1452,6 +1457,7 @@
         <td class="font-mono ${packetLossPct > 0 ? 'text-down' : ''}"><strong>${packetLossPct.toFixed(1)}%</strong></td>
         <td class="font-mono">${avgLatencyMs ? avgLatencyMs.toFixed(2) + ' ms' : '--'}</td>
         <td class="font-mono"><strong>${p95LatencyMs ? p95LatencyMs.toFixed(2) + ' ms' : '--'}</strong></td>
+        <td class="font-mono">${jitterMs > 0 ? jitterMs.toFixed(2) + ' ms' : '--'}</td>
         <td class="text-xs text-muted">${sampleCount} probes</td>
         <td>
           <button class="btn btn-sm btn-outline btn-outlier-inspect" data-ip="${ip}">Inspect Host</button>
@@ -1613,7 +1619,8 @@
     }
 
     const rttText = (h.status === 'UP' && h.latencyMs > 0) ? `${h.latencyMs.toFixed(2)} ms` : '--';
-    const lastSeenText = h.lastSeen ? formatTimeAgo(new Date(h.lastSeen)) : 'Never';
+    const lastCheckAt = h.lastChecked || h.lastSeen;
+    const lastSeenText = lastCheckAt ? formatTimeAgo(new Date(lastCheckAt)) : 'Never';
 
     tr.innerHTML = `
       <td><span class="status-pill ${pillClass}">${statusText}</span></td>
@@ -1927,8 +1934,9 @@
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}`);
-      if (res.ok) {
+      if (res.ok && state.selectedHostIP === ip) {
         const host = await res.json();
+        if (state.selectedHostIP !== ip) return;
         state.selectedHostData = host;
         populateHostDetailModal(host);
       }
@@ -2741,7 +2749,15 @@
 
   function openSettingsModal() {
     const s = state.settings;
-    el.inputDiscoveryInterval.value = s.discoveryIntervalMin !== undefined ? s.discoveryIntervalMin : 240;
+    const discMin = s.discoveryIntervalMin !== undefined ? s.discoveryIntervalMin : 240;
+    const discVal = String(discMin);
+    if (!Array.from(el.inputDiscoveryInterval.options).some(opt => opt.value === discVal)) {
+      const customOpt = document.createElement('option');
+      customOpt.value = discVal;
+      customOpt.textContent = `Every ${discMin} minutes (Custom)`;
+      el.inputDiscoveryInterval.appendChild(customOpt);
+    }
+    el.inputDiscoveryInterval.value = discVal;
     el.inputInterval.value = s.intervalSec || 60;
     el.inputTimeout.value = s.timeoutMs || 1000;
     el.inputFailThreshold.value = s.failThreshold || 2;
@@ -2759,17 +2775,18 @@
 
   async function handleSaveSettings(e) {
     e.preventDefault();
+    const discInterval = parseInt(el.inputDiscoveryInterval.value, 10);
     const payload = {
-      discoveryIntervalMin: parseInt(el.inputDiscoveryInterval.value, 10),
+      discoveryIntervalMin: isNaN(discInterval) ? (state.settings.discoveryIntervalMin ?? 240) : discInterval,
       intervalSec: parseFloat(el.inputInterval.value),
       timeoutMs: parseInt(el.inputTimeout.value, 10),
       failThreshold: parseInt(el.inputFailThreshold.value, 10),
       confirmProbeSec: parseInt(el.inputConfirmProbe.value, 10),
       recoveryThreshold: parseInt(el.inputRecoveryThreshold.value, 10),
       concurrency: parseInt(el.inputConcurrency.value, 10),
-      downProbeIntervalSec: parseInt(el.inputDownProbeInterval.value, 10),
-      autoDiscovery: parseInt(el.inputDiscoveryInterval.value, 10) > 0
+      downProbeIntervalSec: parseInt(el.inputDownProbeInterval.value, 10)
     };
+    payload.autoDiscovery = payload.discoveryIntervalMin > 0;
 
     try {
       const res = await apiFetch('/api/settings', {
@@ -2964,11 +2981,13 @@
         const data = await res.json();
         showToast(data.message || 'Discovery sweep queued', 'info');
       } else if (!res.ok) {
-        const err = await res.json();
+        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
         showToast(`Discovery error: ${err.error}`, 'error');
+        updateDiscoveryUI();
       }
     } catch (e) {
       showToast(`Failed to trigger discovery: ${e.message}`, 'error');
+      updateDiscoveryUI();
     }
   }
 
@@ -2989,6 +3008,9 @@
   // -------------------------------------------------------------
 
   function showToast(msg, type = 'info') {
+    while (el.toastContainer.children.length >= 5) {
+      el.toastContainer.firstElementChild.remove();
+    }
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
     toast.textContent = msg;

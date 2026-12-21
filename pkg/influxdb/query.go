@@ -50,7 +50,9 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		text := strings.TrimSpace(string(msg))
-		if strings.Contains(text, "not found") {
+		lower := strings.ToLower(text)
+		if strings.Contains(lower, "not found") &&
+			(strings.Contains(lower, "table") || strings.Contains(lower, "icmp_probe") || strings.Contains(lower, "database")) {
 			return nil, nil // no data written yet
 		}
 		return nil, fmt.Errorf("InfluxDB returned status %d: %s", resp.StatusCode, text)

@@ -1213,3 +1213,54 @@ func TestSampleCarriesSendTime(t *testing.T) {
 		t.Fatalf("expected the rollup grace to follow the timeout, got %v", g)
 	}
 }
+
+func TestEngineSetHostAlertAckChecksStatusAndID(t *testing.T) {
+	e := NewEngine(DefaultConfig())
+	now := time.Now()
+	e.SetHosts(map[string]*HostState{
+		"10.0.0.1": {IP: "10.0.0.1", Status: StatusDown, AlertActive: true, AlertID: "alt-2"},
+		"10.0.0.2": {IP: "10.0.0.2", Status: StatusUp, AlertActive: false},
+	})
+
+	// Mismatched alert ID must be rejected
+	if e.SetHostAlertAck("10.0.0.1", "alt-1", "Alice", "old", &now) {
+		t.Fatal("expected stale alert ID ack to be rejected")
+	}
+	// Recovered UP host must be rejected
+	if e.SetHostAlertAck("10.0.0.2", "alt-1", "Alice", "old", &now) {
+		t.Fatal("expected ack on UP host to be rejected")
+	}
+	// Matching DOWN host and alert ID must succeed
+	if !e.SetHostAlertAck("10.0.0.1", "alt-2", "Alice", "valid", &now) {
+		t.Fatal("expected matching DOWN host and alert ID ack to succeed")
+	}
+	h, _ := e.GetHost("10.0.0.1")
+	if !h.AlertAcknowledged || h.AlertAckBy != "Alice" || h.AlertAckNote != "valid" {
+		t.Fatalf("unexpected host state after ack: %+v", h)
+	}
+}
+
+func TestEngineUpdateConfigConcurrentWithStop(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Concurrency = 8
+	for iter := 0; iter < 20; iter++ {
+		e := NewEngine(cfg)
+		e.prober = &timeoutProber{}
+		e.Start()
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			next := cfg
+			next.Concurrency = 16
+			e.UpdateConfig(next)
+		}()
+		go func() {
+			defer wg.Done()
+			e.Stop()
+		}()
+		wg.Wait()
+		e.Stop()
+	}
+}

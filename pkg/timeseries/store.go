@@ -106,8 +106,10 @@ type Store struct {
 	noHourHistory atomic.Bool
 
 	// rollupGrace (ns) is how long after a bucket ends it is rolled up. 0 means
-	// defaultRollupGrace.
+	// defaultRollupGrace. rawCap is the capacity for HostRingBuffers sized to hold
+	// a full 1-minute bucket plus samples arriving during rollupGrace.
 	rollupGrace atomic.Int64
+	rawCap      atomic.Int64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -242,7 +244,11 @@ func (s *Store) getOrCreateRawBuffer(ip string) *HostRingBuffer {
 
 	elem := s.lruList.PushFront(ip)
 	s.lruIndex[ip] = elem
-	rb := NewHostRingBuffer(RawSampleRetention)
+	capN := int(s.rawCap.Load())
+	if capN < RawSampleRetention {
+		capN = RawSampleRetention
+	}
+	rb := NewHostRingBuffer(capN)
 	s.rawBuffers[ip] = rb
 	return rb
 }
@@ -473,12 +479,23 @@ func (s *Store) GetTopOutliers(limit int, isValidHostFn func(ip string) (valid b
 		}
 	}
 
-	// Sort outliers by severity / packet loss descending, then P95 latency descending
+	// Sort outliers by packet loss descending, then P95 latency descending, then jitter
+	// descending, with a deterministic IP tie-breaker.
 	sort.Slice(outliers, func(i, j int) bool {
 		if outliers[i].PacketLossPct != outliers[j].PacketLossPct {
 			return outliers[i].PacketLossPct > outliers[j].PacketLossPct
 		}
-		return outliers[i].P95LatencyMs > outliers[j].P95LatencyMs
+		if outliers[i].P95LatencyMs != outliers[j].P95LatencyMs {
+			return outliers[i].P95LatencyMs > outliers[j].P95LatencyMs
+		}
+		if outliers[i].JitterMs != outliers[j].JitterMs {
+			return outliers[i].JitterMs > outliers[j].JitterMs
+		}
+		a, b := parseIPv4ToUint32(outliers[i].IP), parseIPv4ToUint32(outliers[j].IP)
+		if a != b {
+			return a < b
+		}
+		return outliers[i].IP < outliers[j].IP
 	})
 
 	if limit > 0 && len(outliers) > limit {
@@ -493,7 +510,23 @@ const (
 	// defaultRollupGrace is how long after a bucket ends it is rolled up, so probes that
 	// finish right at the boundary are recorded first. SetRollupGrace changes it.
 	defaultRollupGrace = time.Second
+	// minSampleInterval matches the engine's shortest probe interval (500ms) for sizing
+	// raw sample buffers so fast-interval hosts do not overwrite samples before rollup.
+	minSampleInterval = 500 * time.Millisecond
 )
+
+func rawCapacityFor(grace time.Duration) int {
+	if grace <= 0 {
+		grace = defaultRollupGrace
+	}
+	// Cover a full 60s bucket + grace + 2s headroom (1s tick jitter + rollup execution).
+	span := time.Minute + grace + 2*time.Second
+	needed := int((span + minSampleInterval - 1) / minSampleInterval)
+	if needed < RawSampleRetention {
+		return RawSampleRetention
+	}
+	return needed
+}
 
 // Background Downsampling Routine.
 //
@@ -533,12 +566,25 @@ func (s *Store) rollupLoop() {
 
 // SetRollupGrace sets how long after a bucket ends it is rolled up. A sample recorded after its
 // bucket was rolled up is missing from the rollup, so the grace must cover the time between
-// a sample's timestamp and its recording. d <= 0 restores the default.
+// a sample's timestamp and its recording. d <= 0 restores the default. It also ensures raw
+// sample ring buffers have enough capacity to retain the full bucket during the grace window.
 func (s *Store) SetRollupGrace(d time.Duration) {
 	if d <= 0 {
 		d = defaultRollupGrace
 	}
 	s.rollupGrace.Store(int64(d))
+	needed := rawCapacityFor(d)
+	s.rawCap.Store(int64(needed))
+
+	s.mu.RLock()
+	buffers := make([]*HostRingBuffer, 0, len(s.rawBuffers))
+	for _, rb := range s.rawBuffers {
+		buffers = append(buffers, rb)
+	}
+	s.mu.RUnlock()
+	for _, rb := range buffers {
+		rb.SetCapacity(needed)
+	}
 }
 
 // RollupGrace returns how long after a bucket ends it is rolled up.
@@ -556,6 +602,10 @@ func (s *Store) RollupGrace() time.Duration {
 func rollupDueBuckets(now, nextEnd time.Time, size, grace time.Duration, compute func(start, end time.Time)) time.Time {
 	if now.Sub(nextEnd) > 2*size {
 		nextEnd = now.Truncate(size)
+	} else if nextEnd.Sub(now) > size {
+		// Wall clock stepped backward: resume from the end of the current bucket instead
+		// of stalling rollups until wall time catches up.
+		nextEnd = now.Truncate(size).Add(size)
 	}
 	for !now.Before(nextEnd.Add(grace)) {
 		compute(nextEnd.Add(-size), nextEnd)
@@ -577,15 +627,32 @@ func (s *Store) computeMinuteRollups(start, end time.Time) {
 
 	b := bucketStats{}
 	for _, ip := range ips {
-		s.mu.RLock()
+		s.mu.Lock()
 		rb, ok := s.rawBuffers[ip]
-		s.mu.RUnlock()
 		if !ok {
+			s.mu.Unlock()
 			continue
 		}
+		agg, hasAgg := s.aggs[ip]
+		if !hasAgg {
+			agg = &hostAgg{}
+			s.aggs[ip] = agg
+		}
+		s.mu.Unlock()
 
-		if rollup, ok := s.getOrCreateAgg(ip).rollupMinute(rb, start, end, &b, !s.noHourHistory.Load()); ok {
-			s.getOrCreateMinuteSeries(ip).Append(rollup)
+		if rollup, ok := agg.rollupMinute(rb, start, end, &b, !s.noHourHistory.Load()); ok {
+			s.mu.Lock()
+			if _, stillTracked := s.rawBuffers[ip]; stillTracked {
+				rs, ok := s.minuteSeries[ip]
+				if !ok {
+					rs = NewRollupSeries(MinuteRollupRetention, time.Minute)
+					s.minuteSeries[ip] = rs
+				}
+				s.mu.Unlock()
+				rs.Append(rollup)
+			} else {
+				s.mu.Unlock()
+			}
 		}
 	}
 }
@@ -612,7 +679,18 @@ func (s *Store) computeHourRollups(start, end time.Time) {
 			continue
 		}
 		if point, ok := agg.rollupHour(start); ok {
-			s.getOrCreateHourSeries(ip).Append(point)
+			s.mu.Lock()
+			if _, stillTracked := s.aggs[ip]; stillTracked && !s.noHourHistory.Load() {
+				rs, ok := s.hourSeries[ip]
+				if !ok {
+					rs = NewRollupSeries(HourRollupRetention, time.Hour)
+					s.hourSeries[ip] = rs
+				}
+				s.mu.Unlock()
+				rs.Append(point)
+			} else {
+				s.mu.Unlock()
+			}
 		}
 	}
 }

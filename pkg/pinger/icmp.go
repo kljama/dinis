@@ -5,7 +5,9 @@ import (
 	crand "crypto/rand"
 	"encoding/binary"
 	"errors"
+	"math"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -508,8 +510,18 @@ func (c *icmpConn) sendFailure(ip string, err error) PingResult {
 func roundTrip(sent time.Time, r probeReply) time.Duration {
 	measured := r.userRx.Sub(sent)
 	if r.kernelRx > 0 {
-		if k := time.Duration(r.kernelRx - sent.UnixNano()); k >= 0 && k <= measured {
-			return k
+		// Reject kernel wall-clock timestamps if the wall clock stepped during the probe
+		// (including backward steps smaller than RTT).
+		wallDelta := time.Duration(r.userRx.UnixNano() - sent.UnixNano())
+		drift := wallDelta - measured
+		if drift < 0 {
+			drift = -drift
+		}
+		maxDrift := 500*time.Microsecond + measured/500
+		if drift <= maxDrift {
+			if k := time.Duration(r.kernelRx - sent.UnixNano()); k >= 0 && k <= measured {
+				return k
+			}
 		}
 	}
 	return measured
@@ -536,7 +548,7 @@ func (c *icmpConn) readLoop() {
 		default:
 			// A pending socket error, reported once. A raw socket also receives the ICMP
 			// message itself as a packet; a ping socket has it in its error queue.
-			if !c.raw && !c.readErrors(buf, oob) {
+			if c.raw || !c.readErrors(buf, oob) {
 				time.Sleep(10 * time.Millisecond) // an unexpected error: do not spin
 			}
 		}
@@ -691,19 +703,33 @@ func (p *SingleProber) execProbe(ctx context.Context, ipStr string, timeout time
 		}
 	}
 
-	timeoutSec := int(timeout.Seconds())
+	// Round up so -W never times out earlier than requested; cmdCtx bounds sub-second timeouts.
+	timeoutSec := int(math.Ceil(timeout.Seconds()))
 	if timeoutSec < 1 {
 		timeoutSec = 1
 	}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout+200*time.Millisecond)
 	defer cancel()
 
+	cmd := exec.CommandContext(cmdCtx, "ping", "-c", "1", "-W", strconv.Itoa(timeoutSec), ipStr)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+
 	start := time.Now()
-	out, err := exec.CommandContext(cmdCtx, "ping", "-c", "1", "-W", strconv.Itoa(timeoutSec), ipStr).CombinedOutput()
+	out, err := cmd.CombinedOutput()
 	rtt := time.Since(start)
 
 	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) && ctx.Err() == nil && cmdCtx.Err() == nil {
+			return PingResult{
+				IP:         ipStr,
+				Success:    false,
+				Error:      "ping command failed: " + err.Error(),
+				Timestamp:  time.Now(),
+				LocalError: true,
+			}
+		}
 		return PingResult{
 			IP:        ipStr,
 			Success:   false,
@@ -712,16 +738,13 @@ func (p *SingleProber) execProbe(ctx context.Context, ipStr string, timeout time
 		}
 	}
 
-	// Parse RTT from output if available: e.g. "time=1.23 ms"
-	outStr := string(out)
+	// Parse RTT from output if available: e.g. "time=1.23 ms", "time=1.23ms", "time<0.05 ms"
 	rttMs := float64(rtt.Microseconds()) / 1000.0
-	if idx := strings.Index(outStr, "time="); idx != -1 {
-		part := outStr[idx+5:]
-		if end := strings.Index(part, " "); end != -1 {
-			if parsed, pErr := strconv.ParseFloat(part[:end], 64); pErr == nil {
-				rttMs = parsed
-			}
-		}
+	if parsed, ok := parsePingOutputRTT(string(out)); ok {
+		rttMs = parsed
+	}
+	if rttMs < 0.01 {
+		rttMs = 0.01
 	}
 
 	return PingResult{
@@ -731,4 +754,26 @@ func (p *SingleProber) execProbe(ctx context.Context, ipStr string, timeout time
 		LatencyMs: rttMs,
 		Timestamp: time.Now(),
 	}
+}
+
+// parsePingOutputRTT extracts the millisecond RTT from POSIX/iputils/BusyBox ping output.
+func parsePingOutputRTT(out string) (float64, bool) {
+	for _, marker := range []string{"time=", "time<"} {
+		idx := strings.Index(out, marker)
+		if idx == -1 {
+			continue
+		}
+		rest := out[idx+len(marker):]
+		end := 0
+		for end < len(rest) && ((rest[end] >= '0' && rest[end] <= '9') || rest[end] == '.') {
+			end++
+		}
+		if end == 0 {
+			continue
+		}
+		if parsed, err := strconv.ParseFloat(rest[:end], 64); err == nil && parsed >= 0 {
+			return parsed, true
+		}
+	}
+	return 0, false
 }

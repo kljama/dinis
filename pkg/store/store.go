@@ -376,6 +376,9 @@ func (s *Store) AddOrUpdateCIDR(c CIDRConfig) error {
 	var found bool
 	for i, existing := range s.data.CIDRs {
 		if existing.CIDR == c.CIDR {
+			if !existing.CreatedAt.IsZero() {
+				c.CreatedAt = existing.CreatedAt
+			}
 			s.data.CIDRs[i] = c
 			found = true
 			break
@@ -423,6 +426,9 @@ func (s *Store) AddOrUpdateExclusion(e ExclusionConfig) error {
 	var found bool
 	for i, existing := range s.data.Exclusions {
 		if existing.Rule == e.Rule {
+			if !existing.CreatedAt.IsZero() {
+				e.CreatedAt = existing.CreatedAt
+			}
 			s.data.Exclusions[i] = e
 			found = true
 			break
@@ -561,6 +567,13 @@ func (s *Store) RemoveDiscoveredHost(ip string) error {
 // PruneDiscoveredHosts removes discovered hosts that no longer belong to any configured enabled CIDR.
 // Static hosts (IsStatic == true) are preserved.
 func (s *Store) PruneDiscoveredHosts(validCIDRs map[string]bool) error {
+	return s.PruneDiscoveredHostsFunc(func(h DiscoveredHost) bool {
+		return h.IsStatic || validCIDRs[h.CIDR]
+	})
+}
+
+// PruneDiscoveredHostsFunc removes discovered hosts for which keep returns false.
+func (s *Store) PruneDiscoveredHostsFunc(keep func(DiscoveredHost) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -570,7 +583,7 @@ func (s *Store) PruneDiscoveredHosts(validCIDRs map[string]bool) error {
 
 	changed := false
 	for ip, h := range s.data.DiscoveredHosts {
-		if !h.IsStatic && !validCIDRs[h.CIDR] {
+		if !keep(h) {
 			delete(s.data.DiscoveredHosts, ip)
 			changed = true
 		}

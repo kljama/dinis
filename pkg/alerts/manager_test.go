@@ -3,6 +3,7 @@ package alerts
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestAlertManagerLifecycle(t *testing.T) {
@@ -293,5 +294,47 @@ func TestResolveReasonIsKept(t *testing.T) {
 	m2.ImportState(st)
 	if h := m2.GetAlertHistory(1); len(h) != 1 || h[0].ResolveReason != ResolveRemoved {
 		t.Fatalf("expected the reason to survive export/import, got %+v", h)
+	}
+}
+
+func TestAlertUniqueIDsWithinSameSecond(t *testing.T) {
+	mgr := NewManager(10)
+	a1 := mgr.Trigger("10.0.0.1", "H1", "10.0.0.0/24", "timeout")
+	mgr.Resolve("10.0.0.1", ResolveRecovered)
+	a2 := mgr.Trigger("10.0.0.1", "H1", "10.0.0.0/24", "timeout")
+	if a1.ID == a2.ID {
+		t.Fatalf("expected unique IDs for rapid flap within same second, both got %q", a1.ID)
+	}
+}
+
+func TestUpdateAlertMetadataCanClearAlias(t *testing.T) {
+	mgr := NewManager(10)
+	mgr.Trigger("10.0.0.1", "OldAlias", "10.0.0.0/24", "timeout")
+	if !mgr.UpdateAlertMetadata("10.0.0.1", "", "10.0.0.0/24") {
+		t.Fatal("expected UpdateAlertMetadata to return true")
+	}
+	a, ok := mgr.GetAlertForIP("10.0.0.1")
+	if !ok || a.Alias != "" {
+		t.Fatalf("expected empty alias after clearing metadata, got %+v", a)
+	}
+}
+
+func TestGetAlertForIPComputesNonNegativeDuration(t *testing.T) {
+	mgr := NewManager(10)
+	future := time.Now().Add(time.Hour)
+	past := time.Now().Add(-5 * time.Second)
+	mgr.ImportState(State{
+		Active: []Alert{
+			{ID: "a1", IP: "10.0.0.1", State: AlertStateFiring, StartedAt: past},
+			{ID: "a2", IP: "10.0.0.2", State: AlertStateFiring, StartedAt: future},
+		},
+	})
+	a1, ok := mgr.GetAlertForIP("10.0.0.1")
+	if !ok || a1.DurationSec < 4 {
+		t.Fatalf("expected live duration >= 4s from GetAlertForIP, got %+v", a1)
+	}
+	a2, ok := mgr.GetAlertForIP("10.0.0.2")
+	if !ok || a2.DurationSec != 0 {
+		t.Fatalf("expected negative duration clamped to 0, got %+v", a2)
 	}
 }

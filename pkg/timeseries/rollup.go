@@ -370,6 +370,12 @@ func round3(v float32) float64 {
 	return math.Round(float64(v)*1000) / 1000
 }
 
+// round6 converts a stored ratio in [0, 1] back to float64 without rounding rare non-zero
+// uptime ratios (e.g. 1 reply out of 7200 probes) down to 0.
+func round6(v float32) float64 {
+	return math.Round(float64(v)*1e6) / 1e6
+}
+
 func (pr packedRollup) unpack(bucket time.Duration) RollupPoint {
 	var ts time.Time
 	if pr.ts != 0 {
@@ -393,7 +399,7 @@ func (pr packedRollup) unpack(bucket time.Duration) RollupPoint {
 		P99LatencyMs:      round3(pr.p99),
 		PacketLossPct:     round3(pr.loss),
 		SampleCount:       int(pr.count),
-		UpRatio:           round3(pr.upRatio),
+		UpRatio:           round6(pr.upRatio),
 		JitterMs:          jitter,
 	}
 }

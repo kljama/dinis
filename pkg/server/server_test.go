@@ -2790,3 +2790,169 @@ func TestDiscoveryIntervalChangeDuringSweep(t *testing.T) {
 		t.Errorf("NextRun - LastRun: got %v, want %v", got, 1440*time.Minute)
 	}
 }
+
+func TestEngineStateChangeStaleCallbackDoesNotKillNewAlert(t *testing.T) {
+	_, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	ip := "192.0.2.50"
+	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: ip + "/32", Enabled: true})
+	coord.RebuildTargetList()
+
+	// Simulate outage #1 -> recovery -> immediate outage #2 (all handled atomically in BeforeStateChange)
+	hDown := &pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusDown, LastError: "timeout"}
+	coord.handleBeforeStateChange(hDown, pinger.StatusUp, pinger.StatusDown)
+	hUp := &pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusUp}
+	coord.handleBeforeStateChange(hUp, pinger.StatusDown, pinger.StatusUp)
+	hDown2 := &pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusDown, LastError: "timeout 2"}
+	coord.handleBeforeStateChange(hDown2, pinger.StatusUp, pinger.StatusDown)
+	coord.pinger.SetHostAlertState(ip, hDown2.AlertActive, hDown2.AlertID, false, "", "", nil, hDown2.AlertStartedAt)
+
+	// Now the stale OnStateChange callback from the earlier recovery arrives late
+	coord.handleEngineStateChange(hUp, pinger.StatusDown, pinger.StatusUp)
+
+	// Outage #2's active alert MUST still exist!
+	alt, ok := coord.alerts.GetAlertForIP(ip)
+	if !ok || alt.ID != hDown2.AlertID {
+		t.Fatalf("stale recovery callback killed new outage alert: got ok=%v alt=%+v want ID=%s", ok, alt, hDown2.AlertID)
+	}
+}
+
+func TestOverlappingCIDRDeletePreservesCoveredHostsAndNormalizedDelete(t *testing.T) {
+	_, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "10.50.0.0/16", Enabled: true})
+	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "10.50.1.0/24", Enabled: true})
+	_ = coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{IP: "10.50.1.7", CIDR: "10.50.1.0/24"})
+	coord.RebuildTargetList()
+
+	// Deleting /24 must keep 10.50.1.7 because 10.50.0.0/16 still covers it
+	if err := coord.DeleteCIDR("10.50.1.0/24"); err != nil {
+		t.Fatal(err)
+	}
+	h, ok := coord.pinger.GetHost("10.50.1.7")
+	if !ok || h.CIDR != "10.50.0.0/16" {
+		t.Fatalf("expected 10.50.1.7 to stay monitored under 10.50.0.0/16, got ok=%v host=%+v", ok, h)
+	}
+
+	// Adding a /32 inside /16 and deleting it with bare IP ("10.50.1.8") must delete the /32
+	// CIDR while keeping 10.50.1.8 monitored under 10.50.0.0/16
+	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "10.50.1.8/32", Enabled: true})
+	coord.RebuildTargetList()
+	if err := coord.DeleteCIDR("10.50.1.8"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range coord.store.GetCIDRs() {
+		if c.CIDR == "10.50.1.8/32" {
+			t.Fatal("expected bare IP delete to remove 10.50.1.8/32")
+		}
+	}
+	if _, ok := coord.pinger.GetHost("10.50.1.8"); !ok {
+		t.Fatal("expected 10.50.1.8 to remain monitored under covering /16")
+	}
+}
+
+func TestHostsSortDeterministicTieBreakingAndLatencyOrder(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	coord.pinger.SetHosts(map[string]*pinger.HostState{
+		"10.0.0.10": {IP: "10.0.0.10", Status: pinger.StatusUp, LatencyMs: 5.0, PacketLoss: 0},
+		"10.0.0.2":  {IP: "10.0.0.2", Status: pinger.StatusUp, LatencyMs: 5.0, PacketLoss: 0},
+		"10.0.0.1":  {IP: "10.0.0.1", Status: pinger.StatusDown, LatencyMs: 1.0, PacketLoss: 0}, // stale RTT while DOWN
+		"10.0.0.3":  {IP: "10.0.0.3", Status: pinger.StatusUp, LatencyMs: 2.0, PacketLoss: 0},
+	})
+
+	for _, sortKey := range []string{"loss", "latency-asc", "latency-desc"} {
+		var firstOrder []string
+		for run := 0; run < 10; run++ {
+			rec := serve(srv, http.MethodGet, "/api/hosts?page=1&limit=50&sort="+sortKey, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("sort=%s: got %d", sortKey, rec.Code)
+			}
+			var resp struct {
+				Hosts []pinger.HostState `json:"hosts"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, len(resp.Hosts))
+			for i, h := range resp.Hosts {
+				got[i] = h.IP
+			}
+			if run == 0 {
+				firstOrder = got
+			} else if strings.Join(got, ",") != strings.Join(firstOrder, ",") {
+				t.Fatalf("sort=%s not deterministic: run 0=%v, run %d=%v", sortKey, firstOrder, run, got)
+			}
+		}
+		if sortKey == "latency-asc" {
+			// UP hosts ordered by latency (2ms, then 5ms tie-broken by IP), DOWN host last
+			want := "10.0.0.3,10.0.0.2,10.0.0.10,10.0.0.1"
+			if strings.Join(firstOrder, ",") != want {
+				t.Fatalf("latency-asc order = %v, want %s", firstOrder, want)
+			}
+		}
+	}
+}
+
+func TestSnapshotInvalidationDoesNotBlockOnBuild(t *testing.T) {
+	_, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = coord.cachedSnapshotJSON("slow", func() interface{} {
+			close(started)
+			<-release
+			return map[string]string{"v": "old"}
+		})
+	}()
+
+	<-started
+	// invalidateSnapshots must return immediately even while build() is running
+	invDone := make(chan struct{})
+	go func() {
+		coord.invalidateSnapshots()
+		close(invDone)
+	}()
+	select {
+	case <-invDone:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("invalidateSnapshots blocked while a snapshot build was running")
+	}
+	close(release)
+	<-done
+
+	// The stale build started before invalidation must NOT be cached
+	body, err := coord.cachedSnapshotJSON("slow", func() interface{} {
+		return map[string]string{"v": "fresh"}
+	})
+	if err != nil || !strings.Contains(string(body), `"fresh"`) {
+		t.Fatalf("expected invalidated in-flight build not to populate cache, got %q err=%v", string(body), err)
+	}
+}
+
+func TestNewCoordinatorNormalizesCorruptSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dinis.json")
+	raw := `{"schemaVersion":2,"settings":{"intervalSec":0.001,"timeoutMs":999999,"concurrency":100000,"downProbeIntervalSec":-10,"confirmProbeSec":-5,"maxMetricHosts":10000}}`
+	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	coord := NewCoordinator(st)
+	coord.Start()
+	defer coord.Stop()
+
+	if workers := coord.pinger.Stats().Workers; workers > maxConcurrency {
+		t.Fatalf("expected startup concurrency to be clamped to <= %d, got %d", maxConcurrency, workers)
+	}
+}

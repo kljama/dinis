@@ -20,8 +20,9 @@ type Stats struct {
 	LastProbe     time.Time // completion of the last scheduled probe; zero before the first
 	// LocalErrors counts probes that failed because of this machine; they are not part of
 	// ProbesTotal and FailuresTotal.
-	LocalErrors uint64
-	ProbeMode   string // ModePingSocket, ModeRawSocket or ModePingCommand; empty before the first probe
+	LocalErrors    uint64
+	LastLocalError time.Time // time of the last local error; zero if none
+	ProbeMode      string    // ModePingSocket, ModeRawSocket or ModePingCommand; empty before the first probe
 	LateReplies uint64 // echo replies that matched no waiting probe (late or duplicate)
 	RxDropped   uint64 // packets the kernel dropped because the socket buffer was full
 }
@@ -48,6 +49,9 @@ func (e *Engine) Stats() Stats {
 	}
 	if ns := e.lastProbe.Load(); ns != 0 {
 		s.LastProbe = time.Unix(0, ns)
+	}
+	if ns := e.lastLocalError.Load(); ns != 0 {
+		s.LastLocalError = time.Unix(0, ns)
 	}
 	now := e.mono()
 	if len(e.healthyQ) > 0 && e.healthyQ[0].due < now {

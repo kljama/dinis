@@ -52,6 +52,7 @@ type Manager struct {
 	maxHistory   int
 	maxPerHost   int
 	version      uint64 // incremented on every change, so callers can tell when to persist
+	seq          uint64 // monotonic suffix for unique alert IDs within the same second
 
 	OnAlertTriggered    func(alert *Alert)
 	OnAlertAcknowledged func(alert *Alert)
@@ -95,6 +96,17 @@ func (m *Manager) pushHistory(alert *Alert) {
 	m.history = append(m.history, alert)
 }
 
+func durationSec(now, startedAt time.Time) int64 {
+	if startedAt.IsZero() {
+		return 0
+	}
+	d := int64(now.Sub(startedAt).Seconds())
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
 // Trigger creates or updates an alert when an IP becomes unreachable.
 func (m *Manager) Trigger(ip, alias, cidr, lastErr string) *Alert {
 	m.mu.Lock()
@@ -102,7 +114,7 @@ func (m *Manager) Trigger(ip, alias, cidr, lastErr string) *Alert {
 	now := time.Now()
 	if existing, exists := m.activeAlerts[ip]; exists {
 		existing.LastError = lastErr
-		existing.DurationSec = int64(now.Sub(existing.StartedAt).Seconds())
+		existing.DurationSec = durationSec(now, existing.StartedAt)
 		if alias != "" {
 			existing.Alias = alias
 		}
@@ -115,7 +127,8 @@ func (m *Manager) Trigger(ip, alias, cidr, lastErr string) *Alert {
 		return &cpy
 	}
 
-	id := fmt.Sprintf("alt-%s-%d", ip, now.Unix())
+	m.seq++
+	id := fmt.Sprintf("alt-%s-%d-%d", ip, now.Unix(), m.seq)
 	alert := &Alert{
 		ID:           id,
 		IP:           ip,
@@ -171,7 +184,7 @@ func (m *Manager) Acknowledge(ipOrID, ackBy, note string) (*Alert, error) {
 	target.AcknowledgedAt = &now
 	target.AckNote = note
 	target.State = AlertStateAcknowledged
-	target.DurationSec = int64(now.Sub(target.StartedAt).Seconds())
+	target.DurationSec = durationSec(now, target.StartedAt)
 	m.version++
 
 	cpy := *target
@@ -202,7 +215,7 @@ func (m *Manager) AcknowledgeAll(ackBy, note string) []*Alert {
 			target.AcknowledgedAt = &now
 			target.AckNote = note
 			target.State = AlertStateAcknowledged
-			target.DurationSec = int64(now.Sub(target.StartedAt).Seconds())
+			target.DurationSec = durationSec(now, target.StartedAt)
 
 			cpy := *target
 			acknowledged = append(acknowledged, &cpy)
@@ -239,7 +252,7 @@ func (m *Manager) Resolve(ip, reason string) (*Alert, bool) {
 	alert.ResolvedAt = &now
 	alert.State = AlertStateResolved
 	alert.ResolveReason = reason
-	alert.DurationSec = int64(now.Sub(alert.StartedAt).Seconds())
+	alert.DurationSec = durationSec(now, alert.StartedAt)
 
 	m.pushHistory(alert)
 	m.version++
@@ -268,7 +281,7 @@ func (m *Manager) ResolveIf(predicate func(a *Alert) bool, reason string) []*Ale
 			alert.ResolvedAt = &now
 			alert.State = AlertStateResolved
 			alert.ResolveReason = reason
-			alert.DurationSec = int64(now.Sub(alert.StartedAt).Seconds())
+			alert.DurationSec = durationSec(now, alert.StartedAt)
 
 			m.pushHistory(alert)
 
@@ -300,7 +313,7 @@ func (m *Manager) GetActiveAlerts() []*Alert {
 	res := make([]*Alert, 0, len(m.activeAlerts))
 	for _, a := range m.activeAlerts {
 		cpy := *a
-		cpy.DurationSec = int64(now.Sub(a.StartedAt).Seconds())
+		cpy.DurationSec = durationSec(now, a.StartedAt)
 		res = append(res, &cpy)
 	}
 	return res
@@ -315,7 +328,7 @@ func (m *Manager) GetActiveAlertsMap() map[string]*Alert {
 	res := make(map[string]*Alert, len(m.activeAlerts))
 	for ip, a := range m.activeAlerts {
 		cpy := *a
-		cpy.DurationSec = int64(now.Sub(a.StartedAt).Seconds())
+		cpy.DurationSec = durationSec(now, a.StartedAt)
 		res[ip] = &cpy
 	}
 	return res
@@ -347,21 +360,21 @@ func (m *Manager) GetAlertForIP(ip string) (*Alert, bool) {
 		return nil, false
 	}
 	cpy := *a
+	cpy.DurationSec = durationSec(time.Now(), a.StartedAt)
 	return &cpy, true
 }
 
-// UpdateAlertMetadata synchronizes alias and CIDR on an active alert.
+// UpdateAlertMetadata synchronizes alias and CIDR on an active alert. Passing an empty alias
+// clears the alias on the active alert.
 func (m *Manager) UpdateAlertMetadata(ip, alias, cidr string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if existing, exists := m.activeAlerts[ip]; exists {
-		if (alias != "" && existing.Alias != alias) || (cidr != "" && existing.CIDR != cidr) {
+		if existing.Alias != alias || (cidr != "" && existing.CIDR != cidr) {
 			m.version++
 		}
-		if alias != "" {
-			existing.Alias = alias
-		}
+		existing.Alias = alias
 		if cidr != "" {
 			existing.CIDR = cidr
 		}

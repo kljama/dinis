@@ -34,9 +34,13 @@ func historyBucket(window time.Duration) time.Duration {
 }
 
 // maxHistoryWindow is the longest window that InfluxDB can answer: its retention period
-// (at least 30 days).
+// (at least 30 days). When retentionDays is 0 (database retention left unmanaged/unlimited),
+// allow up to 365 days instead of clamping to 30 days.
 func (c *Coordinator) maxHistoryWindow() time.Duration {
 	days := c.retentionDays
+	if days <= 0 {
+		return 365 * 24 * time.Hour
+	}
 	if days < 30 {
 		days = 30
 	}
@@ -73,7 +77,7 @@ func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.
 		}
 		if r.Probes > 0 {
 			p.PacketLossPct = round3f(100 * float64(r.Probes-r.Replies) / float64(r.Probes))
-			p.UpRatio = round3f(float64(r.Replies) / float64(r.Probes))
+			p.UpRatio = round6f(float64(r.Replies) / float64(r.Probes))
 		}
 		if r.Replies > 0 {
 			p.MinLatencyMs = round3f(r.MinMs)
@@ -101,4 +105,8 @@ func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.
 
 func round3f(v float64) float64 {
 	return math.Round(v*1000) / 1000
+}
+
+func round6f(v float64) float64 {
+	return math.Round(v*1e6) / 1e6
 }

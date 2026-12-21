@@ -84,9 +84,18 @@ type Coordinator struct {
 
 	alertsSavedVersion atomic.Uint64 // alert manager version last written to disk
 
-	// Short-lived cache of expensive full-snapshot API responses (matrix, outliers)
-	snapMu    sync.Mutex
-	snapCache map[string]cachedSnapshot
+	// Short-lived cache of expensive full-snapshot API responses (matrix, outliers).
+	// snapGen invalidates entries lock-free so probe workers never block on snapshot builds.
+	snapMu     sync.Mutex
+	snapCache  map[string]cachedSnapshot
+	snapFlight map[string]*snapCall
+	snapGen    atomic.Uint64
+
+	// Bounded FIFO dispatcher for alert SSE broadcasts (avoids unbounded goroutines on bursts)
+	alertEvMu       sync.Mutex
+	alertEvQueue    []sseEvent
+	alertEvRunning  bool
+	alertEvOverflow bool
 
 	// Optional InfluxDB export (SetInfluxDB). With a querier, history windows over 2 hours
 	// come from InfluxDB.
@@ -102,17 +111,29 @@ type Coordinator struct {
 type cachedSnapshot struct {
 	body    []byte
 	expires time.Time
+	gen     uint64
 }
+
+type snapCall struct {
+	done chan struct{}
+	body []byte
+	err  error
+}
+
+type sseEvent struct {
+	eventType string
+	data      interface{}
+}
+
+const (
+	maxSnapshotCacheEntries = 64
+	maxAlertBroadcastQueue  = 256
+)
 
 // NewCoordinator creates and wires the entire monitoring subsystem.
 func NewCoordinator(st *store.Store) *Coordinator {
-	settings := st.GetSettings()
-	maxMetricHosts := settings.MaxMetricHosts
-	if maxMetricHosts <= 0 {
-		maxMetricHosts = 10000
-	}
+	settings := normalizeSettings(st.GetSettings())
 	cfg := engineConfig(settings)
-	cfg.MaxMetricHosts = maxMetricHosts
 
 	p := pinger.NewEngine(cfg)
 	altMgr := alerts.NewManager(500)
@@ -134,6 +155,7 @@ func NewCoordinator(st *store.Store) *Coordinator {
 		stopChan:      make(chan struct{}),
 		maxSSEClients: defaultMaxSSEClients,
 		snapCache:     make(map[string]cachedSnapshot),
+		snapFlight:    make(map[string]*snapCall),
 		histCache:     make(map[string]cachedHistory),
 		discPending:   make(map[string]bool),
 		discoveryStatus: DiscoveryStatus{
@@ -142,20 +164,22 @@ func NewCoordinator(st *store.Store) *Coordinator {
 	}
 	c.alertsSavedVersion.Store(altMgr.Version())
 
-	// Wire engine callbacks
+	// Wire engine callbacks. BeforeStateChange already updates alerts and host state
+	// atomically under the engine lock, so OnStateChange only invalidates caches and
+	// broadcasts the event without mutating live alert state out-of-lock.
 	p.BeforeStateChange = c.handleBeforeStateChange
-	p.OnStateChange = c.handleStateChange
+	p.OnStateChange = c.handleEngineStateChange
 	p.OnHostUpdated = c.handleHostUpdated
 
-	// Wire alert manager callbacks (broadcast asynchronously to decouple from engine lock)
+	// Wire alert manager callbacks via bounded FIFO dispatcher to decouple from engine lock
 	altMgr.OnAlertTriggered = func(a *alerts.Alert) {
-		go c.broadcastEvent("alert_fired", a)
+		c.enqueueAlertBroadcast("alert_fired", a)
 	}
 	altMgr.OnAlertAcknowledged = func(a *alerts.Alert) {
-		go c.broadcastEvent("alert_acknowledged", a)
+		c.enqueueAlertBroadcast("alert_acknowledged", a)
 	}
 	altMgr.OnAlertResolved = func(a *alerts.Alert) {
-		go c.broadcastEvent("alert_resolved", a)
+		c.enqueueAlertBroadcast("alert_resolved", a)
 	}
 
 	// Initial sync of hosts from storage
@@ -357,8 +381,12 @@ func (c *Coordinator) RebuildTargetList() {
 		}
 	}
 
-	// Prune discovered hosts belonging to deleted CIDRs (preserves IsStatic hosts and disabled CIDRs)
-	if err := c.store.PruneDiscoveredHosts(allConfiguredCIDRs); err != nil {
+	// Prune discovered hosts no longer covered by any configured CIDR (preserves IsStatic
+	// hosts, disabled CIDRs, and hosts still covered by a remaining overlapping CIDR).
+	allIndex := newCIDRIndexAll(cidrs)
+	if err := c.store.PruneDiscoveredHostsFunc(func(h store.DiscoveredHost) bool {
+		return h.IsStatic || allConfiguredCIDRs[h.CIDR] || allIndex.lookup(h.IP) != ""
+	}); err != nil {
 		log.Printf("[DINIS] Error pruning unmanaged discovered hosts from disk: %v", err)
 	}
 
@@ -394,7 +422,7 @@ func (c *Coordinator) RebuildTargetList() {
 			if disc.CIDR != "" && disc.CIDR != "Static" {
 				hostCIDR = disc.CIDR
 			} else {
-				hostCIDR = ip + "/32"
+				hostCIDR = singleHostCIDR(ip)
 			}
 		}
 
@@ -479,16 +507,6 @@ func (c *Coordinator) RebuildTargetList() {
 		}
 	}
 
-	// Close the alerts of hosts that are no longer monitored or are now excluded
-	c.alerts.ResolveIf(func(a *alerts.Alert) bool {
-		_, exists := hostMap[a.IP]
-		return !exists
-	}, alerts.ResolveRemoved)
-	c.alerts.ResolveIf(func(a *alerts.Alert) bool {
-		h, exists := hostMap[a.IP]
-		return exists && h.IsExcluded
-	}, alerts.ResolveExcluded)
-
 	subnetIntervals := make(map[string]time.Duration)
 	for _, cfg := range cidrs {
 		if cfg.Enabled && cfg.IntervalSec > 0 {
@@ -500,8 +518,20 @@ func (c *Coordinator) RebuildTargetList() {
 		}
 	}
 
+	// Update engine targets BEFORE resolving alerts so no in-flight probe for a removed or
+	// newly excluded host can trigger an orphaned alert after ResolveIf runs.
 	c.pinger.SetTargetsAndIntervals(hostMap, subnetIntervals)
 	c.pinger.Wake()
+
+	// Close the alerts of hosts that are no longer monitored or are now excluded
+	c.alerts.ResolveIf(func(a *alerts.Alert) bool {
+		_, exists := hostMap[a.IP]
+		return !exists
+	}, alerts.ResolveRemoved)
+	c.alerts.ResolveIf(func(a *alerts.Alert) bool {
+		h, exists := hostMap[a.IP]
+		return exists && h.IsExcluded
+	}, alerts.ResolveExcluded)
 
 	c.discMu.Lock()
 	c.discoveryStatus.SubnetCapacity = totalCapacity
@@ -512,32 +542,103 @@ func (c *Coordinator) RebuildTargetList() {
 }
 
 // cachedSnapshotJSON returns the JSON encoding of build(), reusing a cached body for
-// up to snapshotCacheTTL. Concurrent callers for the same key share one computation.
+// up to snapshotCacheTTL. Concurrent callers for the same key share one computation, and
+// snapshot invalidation is lock-free so probe workers never block on snapshot builds.
 func (c *Coordinator) cachedSnapshotJSON(key string, build func() interface{}) ([]byte, error) {
-	c.snapMu.Lock()
-	defer c.snapMu.Unlock()
-
 	now := time.Now()
-	if entry, ok := c.snapCache[key]; ok && now.Before(entry.expires) {
+	gen := c.snapGen.Load()
+
+	c.snapMu.Lock()
+	if entry, ok := c.snapCache[key]; ok && entry.gen == gen && now.Before(entry.expires) {
+		c.snapMu.Unlock()
 		return entry.body, nil
 	}
-	body, err := json.Marshal(build())
-	if err != nil {
-		return nil, err
+	if call, ok := c.snapFlight[key]; ok {
+		c.snapMu.Unlock()
+		<-call.done
+		return call.body, call.err
 	}
-	body = append(body, '\n')
-	c.snapCache[key] = cachedSnapshot{body: body, expires: now.Add(snapshotCacheTTL)}
-	return body, nil
+	call := &snapCall{done: make(chan struct{})}
+	c.snapFlight[key] = call
+	c.snapMu.Unlock()
+
+	body, err := json.Marshal(build())
+	if err == nil {
+		body = append(body, '\n')
+	}
+	call.body, call.err = body, err
+
+	c.snapMu.Lock()
+	delete(c.snapFlight, key)
+	if err == nil && c.snapGen.Load() == gen {
+		if len(c.snapCache) >= maxSnapshotCacheEntries {
+			clear(c.snapCache)
+		}
+		c.snapCache[key] = cachedSnapshot{body: body, expires: time.Now().Add(snapshotCacheTTL), gen: gen}
+	}
+	c.snapMu.Unlock()
+	close(call.done)
+	return body, err
 }
 
 // invalidateSnapshots drops cached snapshot responses after target, alert or state changes.
 func (c *Coordinator) invalidateSnapshots() {
-	c.snapMu.Lock()
-	clear(c.snapCache)
-	c.snapMu.Unlock()
+	c.snapGen.Add(1)
 }
 
-// cidrIndex finds the longest enabled CIDR that contains an IP. IPv4 CIDRs are kept in one
+func (c *Coordinator) enqueueAlertBroadcast(eventType string, data interface{}) {
+	c.clientsMu.RLock()
+	hasClients := len(c.sseClients) > 0
+	c.clientsMu.RUnlock()
+	if !hasClients {
+		return
+	}
+
+	c.alertEvMu.Lock()
+	if len(c.alertEvQueue) < maxAlertBroadcastQueue {
+		c.alertEvQueue = append(c.alertEvQueue, sseEvent{eventType: eventType, data: data})
+	} else if !c.alertEvOverflow {
+		c.alertEvOverflow = true
+		c.alertEvQueue = append(c.alertEvQueue, sseEvent{
+			eventType: "desync",
+			data:      map[string]string{"reason": "alert_burst", "message": "High alert volume; refresh required"},
+		})
+	}
+	if !c.alertEvRunning {
+		c.alertEvRunning = true
+		go c.drainAlertBroadcasts()
+	}
+	c.alertEvMu.Unlock()
+}
+
+func (c *Coordinator) drainAlertBroadcasts() {
+	for {
+		c.alertEvMu.Lock()
+		if len(c.alertEvQueue) == 0 {
+			c.alertEvRunning = false
+			c.alertEvOverflow = false
+			c.alertEvMu.Unlock()
+			return
+		}
+		batch := c.alertEvQueue
+		c.alertEvQueue = nil
+		c.alertEvOverflow = false
+		c.alertEvMu.Unlock()
+
+		for _, ev := range batch {
+			c.broadcastEvent(ev.eventType, ev.data)
+		}
+	}
+}
+
+func singleHostCIDR(ip string) string {
+	if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() == nil {
+		return parsed.String() + "/128"
+	}
+	return ip + "/32"
+}
+
+// cidrIndex finds the longest CIDR that contains an IP. IPv4 CIDRs are kept in one
 // map per prefix length, so a lookup costs one map access per prefix length in use instead
 // of one test per CIDR.
 type cidrIndex struct {
@@ -548,9 +649,17 @@ type cidrIndex struct {
 }
 
 func newCIDRIndex(cidrs []store.CIDRConfig) *cidrIndex {
+	return buildCIDRIndex(cidrs, true)
+}
+
+func newCIDRIndexAll(cidrs []store.CIDRConfig) *cidrIndex {
+	return buildCIDRIndex(cidrs, false)
+}
+
+func buildCIDRIndex(cidrs []store.CIDRConfig, enabledOnly bool) *cidrIndex {
 	idx := &cidrIndex{v4: make(map[int]map[uint32]string)}
 	for _, cfg := range cidrs {
-		if !cfg.Enabled {
+		if enabledOnly && !cfg.Enabled {
 			continue
 		}
 		_, ipNet, err := net.ParseCIDR(cfg.CIDR)
@@ -670,22 +779,51 @@ func (c *Coordinator) singleIPTargetCIDR(ip string) string {
 }
 
 // DeleteCIDR removes a CIDR configuration and stops monitoring the hosts it enrolled.
-// Hosts discovered in the range are pruned by RebuildTargetList. A single-IP CIDR's
-// target is stored as a static host (which survives pruning), so it is removed here.
+// Hosts discovered in the range are pruned by RebuildTargetList unless another configured
+// CIDR covers them. A single-IP CIDR's target is stored as a static host (which survives
+// pruning), so it is removed here if no remaining configured CIDR covers that IP.
 // Hosts promoted within a larger range are kept.
 func (c *Coordinator) DeleteCIDR(cidr string) error {
+	targetCIDR := strings.TrimSpace(cidr)
 	singleIP := ""
-	if info, err := network.ParseCIDR(cidr, false); err == nil && info.TotalHosts == 1 {
-		singleIP = info.IPs[0]
+	canonical := ""
+	if info, err := network.ParseCIDR(targetCIDR, false); err == nil {
+		canonical = info.CIDR
+		if info.TotalHosts == 1 {
+			singleIP = info.IPs[0]
+		}
 	}
 
-	if err := c.store.DeleteCIDR(cidr); err != nil {
+	existing := c.store.GetCIDRs()
+	matchedKey := ""
+	for _, cfg := range existing {
+		if cfg.CIDR == targetCIDR {
+			matchedKey = cfg.CIDR
+			break
+		}
+	}
+	if matchedKey == "" && canonical != "" {
+		for _, cfg := range existing {
+			if cfg.CIDR == canonical {
+				matchedKey = cfg.CIDR
+				break
+			}
+		}
+	}
+	if matchedKey == "" {
+		return nil
+	}
+
+	if err := c.store.DeleteCIDR(matchedKey); err != nil {
 		return err
 	}
 	if singleIP != "" {
-		if h, ok := c.store.GetDiscoveredHost(singleIP); ok && h.IsStatic {
-			if err := c.store.RemoveDiscoveredHost(singleIP); err != nil {
-				return err
+		remainingIndex := newCIDRIndexAll(c.store.GetCIDRs())
+		if remainingIndex.lookup(singleIP) == "" {
+			if h, ok := c.store.GetDiscoveredHost(singleIP); ok && h.IsStatic {
+				if err := c.store.RemoveDiscoveredHost(singleIP); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -837,10 +975,12 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 	}
 
 	type candidate struct {
-		ip   string
-		cidr string
+		ip        string
+		cidr      string
+		prefixLen int
 	}
 	var targets []candidate
+	seenTarget := make(map[string]int)
 
 	for _, cfg := range cidrs {
 		if !cfg.Enabled {
@@ -856,9 +996,19 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 		}
 
 		for _, ip := range info.IPs {
-			if matched, _, _ := matcher.Matches(ip); !matched {
-				targets = append(targets, candidate{ip: ip, cidr: cfg.CIDR})
+			if matched, _, _ := matcher.Matches(ip); matched {
+				continue
 			}
+			// Deduplicate overlapping CIDRs: probe each IP once and prefer the longest prefix.
+			if idx, dup := seenTarget[ip]; dup {
+				if info.PrefixLen > targets[idx].prefixLen {
+					targets[idx].cidr = cfg.CIDR
+					targets[idx].prefixLen = info.PrefixLen
+				}
+				continue
+			}
+			seenTarget[ip] = len(targets)
+			targets = append(targets, candidate{ip: ip, cidr: cfg.CIDR, prefixLen: info.PrefixLen})
 		}
 	}
 
@@ -1141,21 +1291,25 @@ func (c *Coordinator) hasActiveAlert(ip string) bool {
 	return exists
 }
 
-func (c *Coordinator) handleStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
+func (c *Coordinator) handleEngineStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
 	defer c.invalidateSnapshots()
-
-	// If called standalone outside the engine probe cycle (e.g. in manual calls/tests),
-	// ensure alert manager and engine host state are synchronized.
-	if (newStatus == pinger.StatusDown && !h.AlertActive) || ((newStatus == pinger.StatusUp || newStatus == pinger.StatusExcluded) && (h.AlertActive || c.hasActiveAlert(h.IP))) {
-		c.handleBeforeStateChange(h, oldStatus, newStatus)
-		c.pinger.SetHostAlertState(h.IP, h.AlertActive, h.AlertID, h.AlertAcknowledged, h.AlertAckBy, h.AlertAckNote, h.AlertAckAt, h.AlertStartedAt)
-	}
 
 	c.broadcastEvent("host_state_change", map[string]interface{}{
 		"host":      h,
 		"oldStatus": oldStatus,
 		"newStatus": newStatus,
 	})
+}
+
+func (c *Coordinator) handleStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
+	// Standalone entry point (used by manual calls/tests outside the engine probe cycle):
+	// synchronize alert manager and engine host state before broadcasting.
+	if (newStatus == pinger.StatusDown && !h.AlertActive) || ((newStatus == pinger.StatusUp || newStatus == pinger.StatusExcluded) && (h.AlertActive || c.hasActiveAlert(h.IP))) {
+		c.handleBeforeStateChange(h, oldStatus, newStatus)
+		c.pinger.SetHostAlertState(h.IP, h.AlertActive, h.AlertID, h.AlertAcknowledged, h.AlertAckBy, h.AlertAckNote, h.AlertAckAt, h.AlertStartedAt)
+	}
+
+	c.handleEngineStateChange(h, oldStatus, newStatus)
 }
 
 func (c *Coordinator) handleHostUpdated(h *pinger.HostState) {
@@ -2129,33 +2283,54 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		for i, h := range filtered {
 			items[i] = sortItem{h: h, ip: ipToUint32(h.IP), w: getStatusWeight(h)}
 		}
+		cmpIP := func(a, b sortItem) bool {
+			if a.ip != b.ip {
+				return a.ip < b.ip
+			}
+			return a.h.IP < b.h.IP
+		}
 		sort.Slice(items, func(i, j int) bool {
 			a, b := items[i], items[j]
 			switch sortField {
 			case "ip-asc":
-				return a.ip < b.ip
+				return cmpIP(a, b)
 			case "ip-desc":
-				return a.ip > b.ip
+				if a.ip != b.ip {
+					return a.ip > b.ip
+				}
+				return a.h.IP > b.h.IP
 			case "status":
 				if a.w != b.w {
 					return a.w < b.w
 				}
-				return a.ip < b.ip
+				return cmpIP(a, b)
 			case "latency-desc":
-				return a.h.LatencyMs > b.h.LatencyMs
+				hasA := a.h.Status == pinger.StatusUp && a.h.LatencyMs > 0
+				hasB := b.h.Status == pinger.StatusUp && b.h.LatencyMs > 0
+				if hasA != hasB {
+					return hasA
+				}
+				if hasA && a.h.LatencyMs != b.h.LatencyMs {
+					return a.h.LatencyMs > b.h.LatencyMs
+				}
+				return cmpIP(a, b)
 			case "latency-asc":
-				latA, latB := a.h.LatencyMs, b.h.LatencyMs
-				if latA == 0 {
-					latA = 99999
+				hasA := a.h.Status == pinger.StatusUp && a.h.LatencyMs > 0
+				hasB := b.h.Status == pinger.StatusUp && b.h.LatencyMs > 0
+				if hasA != hasB {
+					return hasA
 				}
-				if latB == 0 {
-					latB = 99999
+				if hasA && a.h.LatencyMs != b.h.LatencyMs {
+					return a.h.LatencyMs < b.h.LatencyMs
 				}
-				return latA < latB
+				return cmpIP(a, b)
 			case "loss":
-				return a.h.PacketLoss > b.h.PacketLoss
+				if a.h.PacketLoss != b.h.PacketLoss {
+					return a.h.PacketLoss > b.h.PacketLoss
+				}
+				return cmpIP(a, b)
 			default:
-				return a.ip < b.ip
+				return cmpIP(a, b)
 			}
 		})
 		for i := range items {
@@ -2212,7 +2387,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 func getSubnetGroupKeyAndParent(h *pinger.HostState) (subnetKey string, parentCIDR string) {
 	cidr := strings.TrimSpace(h.CIDR)
 	if cidr == "" || cidr == "Static" {
-		return h.IP + "/32", cidr
+		return singleHostCIDR(h.IP), cidr
 	}
 
 	_, ipNet, err := net.ParseCIDR(cidr)
@@ -2464,7 +2639,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 		}
 
 		now := time.Now()
-		cidr := ip + "/32"
+		cidr := singleHostCIDR(ip)
 		discovered := s.coord.store.GetDiscoveredHosts()
 		discAt := now
 		if existing, ok := discovered[ip]; ok {
@@ -2829,12 +3004,9 @@ func (s *Server) handleAlertAcknowledge(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Update host state in pinger engine
-	s.coord.pinger.SetHostAlertState(alert.IP, true, alert.ID, true, alert.AcknowledgedBy, alert.AckNote, alert.AcknowledgedAt, &alert.StartedAt)
+	// Update host state in pinger engine only if the host is still DOWN with this alert ID
+	s.coord.pinger.SetHostAlertAck(alert.IP, alert.ID, alert.AcknowledgedBy, alert.AckNote, alert.AcknowledgedAt)
 	s.coord.invalidateSnapshots()
-	if h, ok := s.coord.pinger.GetHost(alert.IP); ok {
-		s.coord.broadcastEvent("host_update", h)
-	}
 
 	writeJSON(w, http.StatusOK, alert)
 }
@@ -2855,10 +3027,7 @@ func (s *Server) handleAlertAcknowledgeAll(w http.ResponseWriter, r *http.Reques
 
 	ackAlerts := s.coord.alerts.AcknowledgeAll(req.AckBy, req.Note)
 	for _, a := range ackAlerts {
-		s.coord.pinger.SetHostAlertState(a.IP, true, a.ID, true, a.AcknowledgedBy, a.AckNote, a.AcknowledgedAt, &a.StartedAt)
-		if h, ok := s.coord.pinger.GetHost(a.IP); ok {
-			s.coord.broadcastEvent("host_update", h)
-		}
+		s.coord.pinger.SetHostAlertAck(a.IP, a.ID, a.AcknowledgedBy, a.AckNote, a.AcknowledgedAt)
 	}
 	s.coord.invalidateSnapshots()
 

@@ -67,7 +67,7 @@ func TestWriteProbeLineProtocol(t *testing.T) {
 	if !strings.Contains(received, "icmp_probe,ip=1.2.3.4,subnet=10.0.0.0/24,alias=myhost") {
 		t.Errorf("unexpected line-protocol output: %q", received)
 	}
-	if !strings.Contains(received, "latency_ms=12.35") {
+	if !strings.Contains(received, "latency_ms=12.346") {
 		t.Errorf("missing latency_ms field: %q", received)
 	}
 	if !strings.Contains(received, "success=1i") {
@@ -499,5 +499,93 @@ func TestWriterStats(t *testing.T) {
 	w.flush()
 	if s := w.Stats(); s.WriteErrors != 1 || s.DroppedLines != 2 {
 		t.Fatalf("unexpected stats after a refused write: %+v", s)
+	}
+}
+
+func TestWriterRetainsPayloadOn429(t *testing.T) {
+	var fail429 atomic.Bool
+	fail429.Store(true)
+	receivedCh := make(chan string, 4)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail429.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		receivedCh <- string(b)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	w := NewWriter(Config{URL: srv.URL + "/", Bucket: "my db", FlushInterval: 80 * time.Millisecond, BatchSize: 1})
+	defer w.Stop()
+
+	w.WriteProbe("10.0.0.42", "", "", 3.1234, true, time.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && w.Stats().ConsecutiveFailures == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := w.Stats(); s.DroppedLines != 0 || s.BufferedBytes == 0 || s.ConsecutiveFailures == 0 || s.LastError.IsZero() {
+		t.Fatalf("expected 429 payload to stay buffered with ConsecutiveFailures > 0, got %+v", s)
+	}
+
+	fail429.Store(false)
+	select {
+	case got := <-receivedCh:
+		if !strings.Contains(got, "10.0.0.42") || !strings.Contains(got, "latency_ms=3.123") {
+			t.Fatalf("expected retained 429 probe with 3-decimal latency, got %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for retained 429 payload after recovery")
+	}
+
+	// Wait for the HTTP 204 response to be processed by flush()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && w.Stats().ConsecutiveFailures != 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s := w.Stats(); s.ConsecutiveFailures != 0 {
+		t.Errorf("expected ConsecutiveFailures reset to 0 after recovery, got %d", s.ConsecutiveFailures)
+	}
+	// Double Stop must not panic
+	w.Stop()
+	w.Stop()
+}
+
+func TestWriterTrimsTrailingSlashAndEscapesBucket(t *testing.T) {
+	type reqInfo struct{ path, query string }
+	ch := make(chan reqInfo, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ch <- reqInfo{r.URL.Path, r.URL.RawQuery}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	w := NewWriter(Config{URL: srv.URL + "///", Bucket: "net stats", FlushInterval: time.Hour, BatchSize: 1})
+	defer w.Stop()
+	w.WriteProbe("10.0.0.1", "", "", 1.0, true, time.Now())
+
+	select {
+	case info := <-ch:
+		if info.path != "/api/v3/write_lp" {
+			t.Fatalf("expected clean path /api/v3/write_lp, got %q", info.path)
+		}
+		if info.query != "db=net+stats" {
+			t.Fatalf("expected escaped bucket query db=net+stats, got %q", info.query)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for request")
+	}
+}
+
+func TestQuerierDoesNotSwallowGeneric404(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	q := NewQuerier(Config{URL: srv.URL, Bucket: "dinis"})
+	if _, err := q.HostHistory(context.Background(), "10.0.0.1", 24*time.Hour, time.Hour); err == nil {
+		t.Fatal("expected generic HTTP 404 'page not found' to return an error, not empty history")
 	}
 }

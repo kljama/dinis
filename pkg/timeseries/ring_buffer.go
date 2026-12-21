@@ -58,6 +58,27 @@ func NewHostRingBuffer(capacity int) *HostRingBuffer {
 	}
 }
 
+// SetCapacity raises the ring buffer's maximum capacity when rollup grace increases,
+// preserving existing samples in chronological order.
+func (rb *HostRingBuffer) SetCapacity(newCap int) {
+	if newCap <= 0 {
+		return
+	}
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if newCap <= rb.capacity {
+		return
+	}
+	if len(rb.samples) == rb.capacity && rb.head != 0 {
+		linear := make([]packedSample, len(rb.samples), grownCap(len(rb.samples), newCap))
+		n := copy(linear, rb.samples[rb.head:])
+		copy(linear[n:], rb.samples[:rb.head])
+		rb.samples = linear
+		rb.head = len(rb.samples)
+	}
+	rb.capacity = newCap
+}
+
 // Push adds a new raw sample to the ring buffer in O(1) time.
 func (rb *HostRingBuffer) Push(timestamp time.Time, latencyMs float64, success bool) {
 	rb.mu.Lock()

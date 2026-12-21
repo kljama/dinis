@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -86,6 +87,15 @@ func (c *Coordinator) Health() HealthReport {
 	case st.SuspectLag > healthSuspectLagDegraded:
 		p.Status = healthDegraded
 		p.Message = fmt.Sprintf("probes of failing hosts are %.0f s behind schedule", st.SuspectLag.Seconds())
+	case st.ScheduledHosts > 0 && st.LocalErrors > 0 && st.LastLocalError.After(st.LastProbe):
+		since := c.startedAt
+		if !st.LastProbe.IsZero() {
+			since = st.LastProbe
+		}
+		if !since.IsZero() && time.Since(since) > healthSuspectLagDegraded {
+			p.Status = healthDegraded
+			p.Message = fmt.Sprintf("probes are failing with local errors (%d total); no host probe completed for %.0f s", st.LocalErrors, time.Since(since).Seconds())
+		}
 	}
 	report := HealthReport{Status: p.Status, Probing: p}
 
@@ -101,6 +111,9 @@ func (c *Coordinator) Health() HealthReport {
 		if ws.BufferedBytes > 0 && time.Since(since) > healthInfluxStale {
 			ih.Status = healthDegraded
 			ih.Message = fmt.Sprintf("no successful write for %.0f s; %d bytes wait in the buffer", time.Since(since).Seconds(), ws.BufferedBytes)
+		} else if ws.ConsecutiveFailures > 0 && time.Since(since) > healthInfluxStale {
+			ih.Status = healthDegraded
+			ih.Message = fmt.Sprintf("last %d InfluxDB writes failed (no successful write for %.0f s)", ws.ConsecutiveFailures, time.Since(since).Seconds())
 		}
 		report.InfluxDB = ih
 		report.Status = worse(report.Status, ih.Status)
@@ -230,7 +243,9 @@ func (m metricWriter) value(name string, v float64, labels ...string) {
 		}
 		m.b.WriteByte('}')
 	}
-	fmt.Fprintf(m.b, " %g\n", v)
+	m.b.WriteByte(' ')
+	m.b.WriteString(strconv.FormatFloat(v, 'g', -1, 64))
+	m.b.WriteByte('\n')
 }
 
 func (m metricWriter) gauge(name, help string, v float64, labels ...string) {

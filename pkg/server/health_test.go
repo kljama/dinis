@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -183,5 +184,109 @@ func TestLastReplySurvivesRestart(t *testing.T) {
 	h2, _ := coord2.pinger.GetHost("127.0.0.1")
 	if h2.LastSeen == nil || !h2.LastSeen.Equal(h.LastSeen.Truncate(0)) {
 		t.Fatalf("expected lastSeen %v after the restart, got %v", h.LastSeen, h2.LastSeen)
+	}
+}
+
+func TestMetricsFullPrecision(t *testing.T) {
+	var b strings.Builder
+	m := metricWriter{&b}
+	const wantTs = 1797855659.123
+	const wantCount = 12345678.0
+	m.gauge("dinis_last_probe_timestamp_seconds", "help", wantTs)
+	m.counter("dinis_probes_total", "help", wantCount)
+	out := b.String()
+
+	parseMetric := func(name string) float64 {
+		t.Helper()
+		for _, line := range strings.Split(out, "\n") {
+			if rest, ok := strings.CutPrefix(line, name+" "); ok {
+				v, err := strconv.ParseFloat(rest, 64)
+				if err != nil {
+					t.Fatalf("failed to parse %s value %q: %v", name, rest, err)
+				}
+				return v
+			}
+		}
+		t.Fatalf("metric %s not found in:\n%s", name, out)
+		return 0
+	}
+	if got := parseMetric("dinis_last_probe_timestamp_seconds"); got != wantTs {
+		t.Errorf("timestamp lost precision: got %f, want %f\n%s", got, wantTs, out)
+	}
+	if got := parseMetric("dinis_probes_total"); got != wantCount {
+		t.Errorf("counter lost precision: got %f, want %f\n%s", got, wantCount, out)
+	}
+}
+
+func TestHealthInfluxDB4xxFailureDegraded(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer influx.Close()
+
+	wr := influxdb.NewWriter(influxdb.Config{URL: influx.URL, Bucket: "dinis", FlushInterval: time.Hour, BatchSize: 1})
+	defer wr.Stop()
+	coord.SetInfluxDB(wr, nil, 60)
+	coord.Start()
+
+	old := healthInfluxStale
+	healthInfluxStale = 0
+	defer func() { healthInfluxStale = old }()
+
+	wr.WriteProbe("10.0.0.1", "", "", 1.5, true, time.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if wr.Stats().ConsecutiveFailures > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ws := wr.Stats(); ws.BufferedBytes != 0 || ws.ConsecutiveFailures == 0 {
+		t.Fatalf("expected dropped 401 batch with ConsecutiveFailures > 0, got %+v", ws)
+	}
+
+	rec := serve(srv, http.MethodGet, "/health", "")
+	var report HealthReport
+	_ = json.Unmarshal(rec.Body.Bytes(), &report)
+	if rec.Code != http.StatusOK || report.Status != healthDegraded || report.InfluxDB == nil || report.InfluxDB.Status != healthDegraded {
+		t.Fatalf("expected degraded health on 401 write failures even when buffer is empty, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHistoryRetentionZeroAndLowUpRatio(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	var lastQuery atomic.Value
+	influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		lastQuery.Store(req["q"])
+		start := time.Now().Add(-3 * time.Hour).Truncate(time.Hour).Unix()
+		_, _ = w.Write([]byte(`[{"bucket_s": ` + itoa(start) + `, "probes": 7200, "replies": 1, "min_ms": 2.0, "max_ms": 2.0,
+			"avg_ms": 2.0, "p50_ms": 2.0, "p95_ms": 2.0, "p99_ms": 2.0, "jitter_ms": null}]`))
+	}))
+	defer influx.Close()
+
+	// retentionDays = 0 leaves retention unmanaged; 60d window must not be clamped to 30d
+	coord.SetInfluxDB(nil, influxdb.NewQuerier(influxdb.Config{URL: influx.URL, Bucket: "dinis"}), 0)
+
+	rec := serve(srv, http.MethodGet, "/api/hosts/127.0.0.1/history?window=1440h", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	q, _ := lastQuery.Load().(string)
+	if !strings.Contains(q, "INTERVAL '5184000 seconds'") {
+		t.Fatalf("expected 60-day window (5184000s) when retentionDays=0, got %s", q)
+	}
+	var pts []timeseries.RollupPoint
+	if err := json.Unmarshal(rec.Body.Bytes(), &pts); err != nil || len(pts) != 1 {
+		t.Fatalf("unexpected points: %v %s", err, rec.Body.String())
+	}
+	if pts[0].UpRatio <= 0 {
+		t.Fatalf("expected non-zero UpRatio for 1/7200 replies, got %v", pts[0].UpRatio)
 	}
 }

@@ -1620,6 +1620,7 @@ body {
 .color-slow { background-color: #f59e0b; }
 .color-degraded { background-color: #f97316; }
 .color-down { background-color: #ef4444; }
+.color-pending { background-color: #64748b; }
 .color-excl { background-color: #334155; }
 
 .matrix-blocks-grid {
@@ -1762,6 +1763,7 @@ body {
   50% { opacity: 0.55; }
 }
 .matrix-cell.cell-ack { background-color: #f59e0b; }
+.matrix-cell.cell-pending { background-color: #64748b; opacity: 0.7; }
 .matrix-cell.cell-excl { background-color: #334155; opacity: 0.5; }
 .matrix-cell.cell-unmonitored { background-color: rgba(255, 255, 255, 0.04); }
 

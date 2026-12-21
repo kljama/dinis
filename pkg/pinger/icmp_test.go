@@ -383,3 +383,26 @@ func TestFailPendingEndsWaitingProbes(t *testing.T) {
 		t.Fatalf("unexpected result %+v", r)
 	}
 }
+
+func TestParsePingOutputRTT(t *testing.T) {
+	cases := []struct {
+		name   string
+		output string
+		want   float64
+		ok     bool
+	}{
+		{"iputils standard", "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=1.23 ms\n", 1.23, true},
+		{"no space before ms", "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.456ms\n", 0.456, true},
+		{"less than threshold", "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time<0.05 ms\n", 0.05, true},
+		{"zero ms", "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.000 ms\n", 0, true},
+		{"missing time", "1 packets transmitted, 1 received\n", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parsePingOutputRTT(tc.output)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("parsePingOutputRTT(%q) = (%v, %v), want (%v, %v)", tc.output, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}

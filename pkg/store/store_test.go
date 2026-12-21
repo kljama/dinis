@@ -652,3 +652,37 @@ func TestLoadOlderFileMigratesDefaultConcurrency(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateCIDRAndExclusionPreserveCreatedAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dinis.json")
+	st, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	orig := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := st.AddOrUpdateCIDR(CIDRConfig{CIDR: "10.20.0.0/24", Description: "v1", Enabled: true, CreatedAt: orig}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddOrUpdateCIDR(CIDRConfig{CIDR: "10.20.0.0/24", Description: "v2", Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range st.GetCIDRs() {
+		if c.CIDR == "10.20.0.0/24" && !c.CreatedAt.Equal(orig) {
+			t.Fatalf("expected CIDR CreatedAt %v to be preserved, got %v", orig, c.CreatedAt)
+		}
+	}
+
+	if err := st.AddOrUpdateExclusion(ExclusionConfig{Rule: "10.20.0.1", Reason: "r1", Enabled: true, CreatedAt: orig}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddOrUpdateExclusion(ExclusionConfig{Rule: "10.20.0.1", Reason: "r2", Enabled: true, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range st.GetExclusions() {
+		if e.Rule == "10.20.0.1" && !e.CreatedAt.Equal(orig) {
+			t.Fatalf("expected exclusion CreatedAt %v to be preserved, got %v", orig, e.CreatedAt)
+		}
+	}
+}

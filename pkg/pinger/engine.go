@@ -154,8 +154,9 @@ type Engine struct {
 	failuresTotal atomic.Uint64
 	lastProbe     atomic.Int64 // UnixNano of the last completed scheduled probe
 	// Probes that failed because of this machine (PingResult.LocalError), and when one was
-	// last logged
+	// last recorded / logged
 	localErrorsTotal atomic.Uint64
+	lastLocalError   atomic.Int64 // UnixNano of the last local error
 	localErrorLogged atomic.Int64
 
 	// Callbacks
@@ -247,7 +248,7 @@ func (e *Engine) UpdateConfig(cfg EngineConfig) {
 	if e.tsStore != nil {
 		e.tsStore.SetRollupGrace(rollupGraceFor(cfg.Timeout))
 	}
-	if e.ctx != nil {
+	if e.ctx != nil && e.ctx.Err() == nil {
 		e.resizeWorkersUnsafe(cfg.Concurrency)
 	}
 	e.schedSyncUnsafe()
@@ -498,6 +499,23 @@ func (e *Engine) SetHostAlertState(ip string, active bool, id string, ack bool, 
 	}
 }
 
+// SetHostAlertAck marks a host's active alert as acknowledged only if the host is still
+// DOWN with the matching alert ID, preventing a late acknowledgement from overwriting a
+// recovered host or a newer outage.
+func (e *Engine) SetHostAlertAck(ip, alertID, ackBy, ackNote string, ackAt *time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	h, ok := e.hosts[ip]
+	if !ok || h.Status != StatusDown || !h.AlertActive || h.AlertID != alertID {
+		return false
+	}
+	h.AlertAcknowledged = true
+	h.AlertAckBy = ackBy
+	h.AlertAckNote = ackNote
+	h.AlertAckAt = ackAt
+	return true
+}
+
 // TriggerSweep makes the dispatcher pick up schedule changes immediately. New hosts are
 // probed within newHostSpread regardless.
 func (e *Engine) TriggerSweep() {
@@ -553,13 +571,13 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	if e.workChan != nil {
 		close(e.workChan)
+		e.workChan = nil
 	}
 	e.mu.Unlock()
 
 	e.workerWg.Wait()
 
 	e.mu.Lock()
-	e.workChan = nil
 	e.workerStops = nil
 	e.sched = make(map[string]*schedEntry)
 	e.healthyQ, e.suspectQ = nil, nil
@@ -748,6 +766,7 @@ func (e *Engine) PingSingle(ctx context.Context, ip string) PingResult {
 func (e *Engine) noteLocalError(res PingResult) {
 	n := e.localErrorsTotal.Add(1)
 	now := time.Now().UnixNano()
+	e.lastLocalError.Store(now)
 	last := e.localErrorLogged.Load()
 	if now-last >= int64(time.Minute) && e.localErrorLogged.CompareAndSwap(last, now) {
 		log.Printf("[DINIS] Probe of %s failed on this machine: %s (%d such probes since the start; they do not count as packet loss)", res.IP, res.Error, n)

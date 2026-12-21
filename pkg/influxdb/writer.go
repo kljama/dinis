@@ -4,19 +4,26 @@ package influxdb
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-const maxBufferSize = 10 << 20 // 10 MB maximum buffer ceiling
+const (
+	maxBufferSize     = 10 << 20 // 10 MB maximum buffer ceiling
+	maxFailureBackoff = 30 * time.Second
+	shutdownFlushWait = 5 * time.Second
+)
 
 // Writer batches and sends line-protocol data to InfluxDB 3 Core.
 type Writer struct {
@@ -32,30 +39,37 @@ type Writer struct {
 	lastDBError time.Time
 
 	// Counters for Stats
-	started      time.Time
-	lastSuccess  atomic.Int64 // UnixNano of the last successful write
-	writeErrors  atomic.Uint64
-	droppedLines atomic.Uint64
+	started             time.Time
+	lastSuccess         atomic.Int64 // UnixNano of the last successful write
+	lastError           atomic.Int64 // UnixNano of the last failed write or setup
+	consecutiveFailures atomic.Uint64
+	writeErrors         atomic.Uint64
+	droppedLines        atomic.Uint64
 
-	mu    sync.Mutex
-	buf   bytes.Buffer
-	count int
+	mu               sync.Mutex
+	buf              bytes.Buffer
+	count            int
+	droppedSinceWarn uint64
+	lastDropWarn     time.Time
 
 	flushInterval time.Duration
 	batchSize     int
 	flushSignal   chan struct{}
 	stopChan      chan struct{}
+	stopOnce      sync.Once
 	wg            sync.WaitGroup
 }
 
 // Stats is a snapshot of the writer for health checks and metrics.
 type Stats struct {
-	BufferedBytes int       // data waiting for the next write
-	LastSuccess   time.Time // zero before the first successful write
-	Started       time.Time
-	WriteErrors   uint64 // writes and database setups that failed after their retries
-	DroppedLines  uint64 // probe results dropped (buffer full, or refused by InfluxDB)
-	DatabaseReady bool   // the database has its retention period (or none is configured)
+	BufferedBytes       int       // data waiting for the next write
+	LastSuccess         time.Time // zero before the first successful write
+	LastError           time.Time // zero if no write/setup has failed
+	ConsecutiveFailures uint64    // failed writes/setups since the last success
+	Started             time.Time
+	WriteErrors         uint64 // writes and database setups that failed after their retries
+	DroppedLines        uint64 // probe results dropped (buffer full, or refused by InfluxDB)
+	DatabaseReady       bool   // the database has its retention period (or none is configured)
 }
 
 // Stats returns a snapshot of the writer.
@@ -64,14 +78,18 @@ func (w *Writer) Stats() Stats {
 	buffered := w.buf.Len()
 	w.mu.Unlock()
 	s := Stats{
-		BufferedBytes: buffered,
-		Started:       w.started,
-		WriteErrors:   w.writeErrors.Load(),
-		DroppedLines:  w.droppedLines.Load(),
-		DatabaseReady: w.dbReady.Load(),
+		BufferedBytes:       buffered,
+		Started:             w.started,
+		ConsecutiveFailures: w.consecutiveFailures.Load(),
+		WriteErrors:         w.writeErrors.Load(),
+		DroppedLines:        w.droppedLines.Load(),
+		DatabaseReady:       w.dbReady.Load(),
 	}
 	if ns := w.lastSuccess.Load(); ns != 0 {
 		s.LastSuccess = time.Unix(0, ns)
+	}
+	if ns := w.lastError.Load(); ns != 0 {
+		s.LastError = time.Unix(0, ns)
 	}
 	return s
 }
@@ -110,7 +128,7 @@ func NewWriter(cfg Config) *Writer {
 	}
 
 	w := &Writer{
-		url:       cfg.URL,
+		url:       strings.TrimRight(cfg.URL, "/"),
 		bucket:    cfg.Bucket,
 		token:     cfg.Token,
 		retention: cfg.RetentionPeriod,
@@ -150,7 +168,7 @@ func (w *Writer) WriteProbe(ip string, alias string, subnet string, latencyMs fl
 		b = appendEscapedTag(b, alias)
 	}
 	b = append(b, " latency_ms="...)
-	b = strconv.AppendFloat(b, latencyMs, 'f', 2, 64)
+	b = strconv.AppendFloat(b, latencyMs, 'f', 3, 64)
 	if success {
 		b = append(b, ",success=1i "...)
 	} else {
@@ -165,7 +183,12 @@ func (w *Writer) WriteProbe(ip string, alias string, subnet string, latencyMs fl
 		w.count++
 	} else {
 		w.droppedLines.Add(1)
-		log.Printf("[INFLUXDB] Buffer ceiling reached (%d bytes); dropping newest probe metric to prevent OOM", maxBufferSize)
+		w.droppedSinceWarn++
+		if now := time.Now(); now.Sub(w.lastDropWarn) >= time.Minute {
+			log.Printf("[INFLUXDB] Buffer ceiling reached (%d bytes); dropped %d probe metrics since last warning to prevent OOM", maxBufferSize, w.droppedSinceWarn)
+			w.lastDropWarn = now
+			w.droppedSinceWarn = 0
+		}
 	}
 	shouldSignal := w.count >= w.batchSize
 	w.mu.Unlock()
@@ -180,9 +203,13 @@ func (w *Writer) WriteProbe(ip string, alias string, subnet string, latencyMs fl
 
 // Stop gracefully flushes remaining data and stops the background loop.
 func (w *Writer) Stop() {
-	close(w.stopChan)
-	w.wg.Wait()
-	w.flush()
+	w.stopOnce.Do(func() {
+		close(w.stopChan)
+		w.wg.Wait()
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushWait)
+		defer cancel()
+		w.flushWithContext(ctx, 1)
+	})
 }
 
 func (w *Writer) flushLoop() {
@@ -190,14 +217,64 @@ func (w *Writer) flushLoop() {
 	ticker := time.NewTicker(w.flushInterval)
 	defer ticker.Stop()
 
+	baseBackoff := w.flushInterval
+	if baseBackoff > 2*time.Second {
+		baseBackoff = 2 * time.Second
+	}
+	if baseBackoff < 50*time.Millisecond {
+		baseBackoff = 50 * time.Millisecond
+	}
+
+	var backoff time.Duration
+	var nextRetry time.Time
+	var retryTimer *time.Timer
+	var retryC <-chan time.Time
+	defer func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+	}()
+
+	tryFlush := func() {
+		if !nextRetry.IsZero() && time.Now().Before(nextRetry) {
+			return
+		}
+		if w.flushWithContext(context.Background(), 3) {
+			backoff = 0
+			nextRetry = time.Time{}
+			if retryTimer != nil {
+				retryTimer.Stop()
+			}
+			retryC = nil
+			return
+		}
+		if backoff == 0 {
+			backoff = baseBackoff
+		} else {
+			backoff *= 2
+			if backoff > maxFailureBackoff {
+				backoff = maxFailureBackoff
+			}
+		}
+		nextRetry = time.Now().Add(backoff)
+		if retryTimer == nil {
+			retryTimer = time.NewTimer(backoff)
+		} else {
+			retryTimer.Reset(backoff)
+		}
+		retryC = retryTimer.C
+	}
+
 	for {
 		select {
 		case <-w.stopChan:
 			return
 		case <-ticker.C:
-			w.flush()
+			tryFlush()
 		case <-w.flushSignal:
-			w.flush()
+			tryFlush()
+		case <-retryC:
+			tryFlush()
 		}
 	}
 }
@@ -231,9 +308,9 @@ func (w *Writer) retainFailedPayload(payload []byte) {
 // ensureDatabase creates the database with the retention period, or sets the retention period
 // of an existing database. It returns an error only if InfluxDB is not reachable or fails, so
 // the call is repeated; other problems are logged and writes start anyway.
-func (w *Writer) ensureDatabase() error {
+func (w *Writer) ensureDatabase(ctx context.Context) error {
 	body, _ := json.Marshal(map[string]string{"db": w.bucket, "retention_period": w.retention})
-	status, msg, err := w.configureDatabase(http.MethodPost, body)
+	status, msg, err := w.configureDatabase(ctx, http.MethodPost, body)
 	if err != nil {
 		return err
 	}
@@ -243,7 +320,7 @@ func (w *Writer) ensureDatabase() error {
 		return nil
 	case status == http.StatusConflict:
 		// The database exists: apply the retention period to it
-		status, msg, err = w.configureDatabase(http.MethodPut, body)
+		status, msg, err = w.configureDatabase(ctx, http.MethodPut, body)
 		if err != nil {
 			return err
 		}
@@ -252,15 +329,15 @@ func (w *Writer) ensureDatabase() error {
 			return nil
 		}
 	}
-	if status >= 500 {
+	if status >= 500 || status == http.StatusTooManyRequests {
 		return fmt.Errorf("status %d: %s", status, msg)
 	}
 	log.Printf("[INFLUXDB] Warning: could not set retention period %s on database %q (status %d: %s); writing without it", w.retention, w.bucket, status, msg)
 	return nil
 }
 
-func (w *Writer) configureDatabase(method string, body []byte) (int, string, error) {
-	req, err := http.NewRequest(method, w.url+"/api/v3/configure/database", bytes.NewReader(body))
+func (w *Writer) configureDatabase(ctx context.Context, method string, body []byte) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, method, w.url+"/api/v3/configure/database", bytes.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
@@ -277,11 +354,24 @@ func (w *Writer) configureDatabase(method string, body []byte) (int, string, err
 	return resp.StatusCode, string(bytes.TrimSpace(msg)), nil
 }
 
+func (w *Writer) recordFailure() {
+	w.writeErrors.Add(1)
+	w.consecutiveFailures.Add(1)
+	w.lastError.Store(time.Now().UnixNano())
+}
+
 func (w *Writer) flush() {
+	w.flushWithContext(context.Background(), 3)
+}
+
+func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
 	w.mu.Lock()
 	if w.buf.Len() == 0 {
 		w.mu.Unlock()
-		return
+		return true
 	}
 	payload := make([]byte, w.buf.Len())
 	copy(payload, w.buf.Bytes())
@@ -290,27 +380,27 @@ func (w *Writer) flush() {
 	w.mu.Unlock()
 
 	if !w.dbReady.Load() {
-		if err := w.ensureDatabase(); err != nil {
-			w.writeErrors.Add(1)
+		if err := w.ensureDatabase(ctx); err != nil {
+			w.recordFailure()
 			if time.Since(w.lastDBError) >= time.Minute {
 				log.Printf("[INFLUXDB] Database setup failed, data stays buffered: %v", err)
 				w.lastDBError = time.Now()
 			}
 			w.retainFailedPayload(payload)
-			return
+			return false
 		}
 		w.dbReady.Store(true)
 	}
 
-	endpoint := fmt.Sprintf("%s/api/v3/write_lp?db=%s", w.url, w.bucket)
+	endpoint := fmt.Sprintf("%s/api/v3/write_lp?db=%s", w.url, url.QueryEscape(w.bucket))
 
-	// Attempt write with up to 2 retries for transient connection errors
-	for attempt := 0; attempt < 3; attempt++ {
-		req, err := http.NewRequest("POST", endpoint, bytes.NewReader(payload))
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(payload))
 		if err != nil {
 			log.Printf("[INFLUXDB] Failed to create request: %v", err)
+			w.recordFailure()
 			w.retainFailedPayload(payload)
-			return
+			return false
 		}
 		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 		if w.token != "" {
@@ -319,14 +409,14 @@ func (w *Writer) flush() {
 
 		resp, err := w.client.Do(req)
 		if err != nil {
-			if attempt < 2 {
+			if attempt < maxAttempts-1 && ctx.Err() == nil {
 				time.Sleep(time.Duration(50*(attempt+1)) * time.Millisecond)
 				continue
 			}
 			log.Printf("[INFLUXDB] Write failed after retries: %v", err)
-			w.writeErrors.Add(1)
+			w.recordFailure()
 			w.retainFailedPayload(payload)
-			return
+			return false
 		}
 
 		// Drain and close body for this attempt so the HTTP connection can be reused
@@ -335,24 +425,26 @@ func (w *Writer) flush() {
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			w.lastSuccess.Store(time.Now().UnixNano())
-			return
+			w.consecutiveFailures.Store(0)
+			return true
 		}
 
-		// Transient server error: retry
-		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500) && attempt < 2 {
+		// Transient server error or rate limit: retry
+		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500) && attempt < maxAttempts-1 && ctx.Err() == nil {
 			time.Sleep(time.Duration(50*(attempt+1)) * time.Millisecond)
 			continue
 		}
 
 		log.Printf("[INFLUXDB] Write returned status %d", resp.StatusCode)
-		w.writeErrors.Add(1)
-		if resp.StatusCode >= 500 {
+		w.recordFailure()
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			w.retainFailedPayload(payload)
 		} else {
 			w.droppedLines.Add(uint64(bytes.Count(payload, []byte{'\n'})))
 		}
-		return
+		return false
 	}
+	return false
 }
 
 // appendEscapedTag appends tag string s to dst, escaping '\', ' ', ',', and '=' per line-protocol spec,

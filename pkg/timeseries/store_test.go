@@ -902,3 +902,104 @@ func TestRollupGrace(t *testing.T) {
 		t.Fatalf("expected bucket 12:00 rolled up after the grace, got %v", got)
 	}
 }
+
+func TestRollupGraceExpandsRingBufferCapacity(t *testing.T) {
+	st := NewStoreWithLimit(10)
+	ip := "10.0.0.1"
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	// Pre-fill and wrap an existing buffer at default capacity (128)
+	for i := 0; i < 150; i++ {
+		st.Record(ip, base.Add(-10*time.Minute+time.Duration(i)*500*time.Millisecond), 1.0, true)
+	}
+
+	// Raise grace to 31s (max timeout 30s + 1s): existing buffer must expand without losing order
+	st.SetRollupGrace(31 * time.Second)
+
+	// Record 120 samples in [12:00, 12:01) and 64 samples in [12:01, 12:01:32) at 0.5s interval
+	for i := 0; i < 184; i++ {
+		st.Record(ip, base.Add(time.Duration(i)*500*time.Millisecond), 2.5, true)
+	}
+
+	st.computeMinuteRollups(base, base.Add(time.Minute))
+	pts := st.getOrCreateMinuteSeries(ip).GetAll()
+	if len(pts) != 1 {
+		t.Fatalf("expected 1 minute point, got %d", len(pts))
+	}
+	if pts[0].SampleCount != 120 {
+		t.Fatalf("expected all 120 samples of minute 12:00 to be preserved during 31s grace, got %d", pts[0].SampleCount)
+	}
+}
+
+func TestRollupDueBucketsBackwardClockJump(t *testing.T) {
+	base := time.Date(2026, 1, 1, 12, 10, 0, 0, time.UTC)
+	var got []time.Time
+	record := func(start, _ time.Time) { got = append(got, start) }
+
+	// Wall clock jumps backward 10 minutes from 12:10 to 12:00:05 while nextEnd is 12:11:00
+	next := rollupDueBuckets(base.Add(-10*time.Minute+5*time.Second), base.Add(time.Minute), time.Minute, defaultRollupGrace, record)
+	wantNext := base.Add(-9 * time.Minute)
+	if !next.Equal(wantNext) {
+		t.Fatalf("expected nextEnd to realign to %v after backward clock jump, got %v", wantNext, next)
+	}
+	// Bucket 12:00 rolls up as soon as 12:01 + grace arrives instead of stalling for 10 minutes
+	next = rollupDueBuckets(wantNext.Add(defaultRollupGrace), next, time.Minute, defaultRollupGrace, record)
+	if len(got) != 1 || !got[0].Equal(base.Add(-10*time.Minute)) {
+		t.Fatalf("expected bucket 12:00 to roll up immediately after realigning, got %v", got)
+	}
+}
+
+func TestRollupSeriesLowUpRatioDoesNotRoundToZero(t *testing.T) {
+	rs := NewRollupSeries(2, time.Hour)
+	rs.Append(RollupPoint{
+		Timestamp:     time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+		SampleCount:   7200,
+		UpRatio:       1.0 / 7200.0,
+		PacketLossPct: 7199.0 / 7200.0 * 100.0,
+		AvgLatencyMs:  1.5,
+	})
+	pts := rs.GetAll()
+	if len(pts) != 1 || pts[0].UpRatio <= 0 {
+		t.Fatalf("expected non-zero UpRatio after pack/unpack for 1/7200 replies, got %+v", pts)
+	}
+}
+
+func TestRemoveHostDuringRollupDoesNotResurrectOrphans(t *testing.T) {
+	st := NewStoreWithLimit(10)
+	ip := "10.0.0.99"
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	st.Record(ip, base.Add(10*time.Second), 5.0, true)
+	st.RemoveHost(ip)
+	st.computeMinuteRollups(base, base.Add(time.Minute))
+	st.computeHourRollups(base, base.Add(time.Hour))
+
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	if len(st.aggs) != 0 || len(st.minuteSeries) != 0 || len(st.hourSeries) != 0 {
+		t.Fatalf("expected no orphaned series after RemoveHost, got aggs=%d min=%d hour=%d",
+			len(st.aggs), len(st.minuteSeries), len(st.hourSeries))
+	}
+}
+
+func TestOutliersDeterministicSorting(t *testing.T) {
+	st := NewStoreWithLimit(20)
+	now := time.Now()
+	ips := []string{"10.0.0.10", "10.0.0.2", "10.0.0.1", "10.0.0.20"}
+	for _, ip := range ips {
+		// Identical loss (50%) and latency so tie-breaker determines order
+		st.Record(ip, now, 10.0, true)
+		st.Record(ip, now.Add(time.Second), 0, false)
+	}
+	want := []string{"10.0.0.1", "10.0.0.2", "10.0.0.10", "10.0.0.20"}
+	for run := 0; run < 10; run++ {
+		got := st.GetTopOutliers(10, nil)
+		if len(got) != len(want) {
+			t.Fatalf("expected %d outliers, got %d", len(want), len(got))
+		}
+		for i := range want {
+			if got[i].IP != want[i] {
+				t.Fatalf("run %d: index %d = %s, want %s", run, i, got[i].IP, want[i])
+			}
+		}
+	}
+}
