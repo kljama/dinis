@@ -89,12 +89,31 @@ func DefaultSettings() AppSettings {
 	}
 }
 
-// schemaVersion is the version of the data file. Version 1 raised the default concurrency
-// from 100 to 1000: a file without a version that still has the old default gets the new one.
-// Version 2 turned off the down-probe back-off (default 300 s -> 0): a file of an older
-// version that still has 300 gets 0, so DOWN hosts keep their probe rate and a recovery is
-// found within one interval.
-const schemaVersion = 2
+// SchemaVersion is the version of the data file and of the settings in a configuration file.
+// Each version that changes a default is a step in MigrateSettings:
+//   - Version 1 raised the default concurrency from 100 to 1000.
+//   - Version 2 turned off the down-probe back-off (default 300 s -> 0), so DOWN hosts keep
+//     their probe rate and a recovery is found within one interval.
+const SchemaVersion = 2
+
+// MigrateSettings updates settings that were written by an older version (fromVersion): a
+// setting that still has the default of that version gets the current default. A value that
+// is not the old default was set by an operator and stays. has reports whether the source
+// holds a setting (by its JSON name); a setting that the source does not hold is not changed.
+// It returns the JSON names of the changed settings.
+func MigrateSettings(s *AppSettings, fromVersion int, has func(key string) bool) []string {
+	defaults := DefaultSettings()
+	var changed []string
+	if fromVersion < 1 && has("concurrency") && s.Concurrency == 100 {
+		s.Concurrency = defaults.Concurrency
+		changed = append(changed, "concurrency")
+	}
+	if fromVersion < 2 && has("downProbeIntervalSec") && s.DownProbeIntervalSec == 300 {
+		s.DownProbeIntervalSec = defaults.DownProbeIntervalSec
+		changed = append(changed, "downProbeIntervalSec")
+	}
+	return changed
+}
 
 // StoreData represents the root persisted JSON structure.
 type StoreData struct {
@@ -144,7 +163,7 @@ func NewStore(filePath string) (*Store, error) {
 			HostMeta:        make(map[string]HostMeta),
 			DiscoveredHosts: make(map[string]DiscoveredHost),
 			Settings:        DefaultSettings(),
-			SchemaVersion:   schemaVersion,
+			SchemaVersion:   SchemaVersion,
 		},
 	}
 
@@ -243,17 +262,11 @@ func (s *Store) load() error {
 		data.Settings.MaxMetricHosts = defaults.MaxMetricHosts
 	}
 	// The next save writes the new version; until then this runs again at each start.
-	if data.SchemaVersion < 1 {
-		if data.Settings.Concurrency == 100 {
-			data.Settings.Concurrency = defaults.Concurrency
-		}
-		data.SchemaVersion = 1
-	}
-	if data.SchemaVersion < 2 {
-		if data.Settings.DownProbeIntervalSec == 300 {
-			data.Settings.DownProbeIntervalSec = defaults.DownProbeIntervalSec
-		}
-		data.SchemaVersion = 2
+	// A setting that the file does not hold already has the current default here, so each
+	// setting counts as present.
+	if data.SchemaVersion < SchemaVersion {
+		MigrateSettings(&data.Settings, data.SchemaVersion, func(string) bool { return true })
+		data.SchemaVersion = SchemaVersion
 	}
 
 	s.data = data

@@ -82,7 +82,7 @@ By default, DINIS probes `DOWN` hosts at their normal interval. Thus DINIS finds
 
 Optional back-off: if you set `downProbeIntervalSec` to a value that is longer than the normal interval, DINIS probes a host that is `DOWN` for more than `downProbeIntervalSec` seconds (and whose last probe failed) only each `downProbeIntervalSec` seconds. This saves probes during long outages. But DINIS finds a recovery up to `downProbeIntervalSec` seconds late, so outages in the alerts and in InfluxDB are longer than the real outages. Use it only if more hosts fail at the same time than the workers can probe.
 
-Versions before data file version 2 had a default of 300 seconds. When DINIS loads an older data file that still has 300, it sets the value to `0`. Other values do not change.
+Versions before data file version 2 had a default of 300 seconds. When DINIS loads an older data file that still has 300, it sets the value to `0`. Other values do not change. The import of an older [configuration file](#configuration-file) does the same.
 
 ### Alerts
 
@@ -490,6 +490,7 @@ The response shows the number of rows, of changed hosts (`updated`), and of host
 ```json
 {
   "version": 1,
+  "schemaVersion": 2,
   "exportedAt": "2026-10-12T15:41:16Z",
   "settings": {"intervalSec": 60, "timeoutMs": 1000, "failThreshold": 2},
   "cidrs": [
@@ -505,12 +506,13 @@ The response shows the number of rows, of changed hosts (`updated`), and of host
 
 - The file replaces all CIDRs and all exclusion rules. DINIS deletes the CIDRs and the rules that are not in the file. The file must contain `cidrs` and `exclusions`. An empty list deletes all entries.
 - A setting that is not in the file keeps its value. DINIS changes values that are out of range to the nearest permitted value, as for `/api/settings`.
+- `schemaVersion` tells which defaults the file was written with. A file without `schemaVersion` is from a DINIS version before 2. If such a file has `downProbeIntervalSec` set to `300` (the old default), DINIS uses the current default `0`, and the preview lists this under `notes`. Thus you can import an old file after an upgrade without changes to it. To keep the back-off at 300 seconds with a file that you write yourself, add `"schemaVersion": 2`.
 - If a deleted CIDR is a single IP address, DINIS also deletes its static host.
 - CIDRs and rules that stay keep their creation time.
 - For each new enabled CIDR, DINIS starts a discovery sweep if `autoDiscovery` is `true`.
 - If the file has an error, DINIS returns `400` with the list of errors. DINIS changes nothing.
 
-`POST /api/config/preview` shows the changes and the errors of a file. DINIS changes nothing. The response lists the added, the deleted, and the changed CIDRs and rules, and the changed settings.
+`POST /api/config/preview` shows the changes and the errors of a file. DINIS changes nothing. The response lists the added, the deleted, and the changed CIDRs and rules, the changed settings, and the old defaults that DINIS replaced (`notes`).
 
 ```bash
 curl -o dinis-config.json http://localhost:8080/api/config

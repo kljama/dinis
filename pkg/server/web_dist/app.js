@@ -2912,7 +2912,8 @@
         listLines('Exclusion rules added', ch.exclusions.added) +
         listLines('Exclusion rules removed', ch.exclusions.removed) +
         listLines('Exclusion rules changed', ch.exclusions.changed) +
-        listLines('Settings changed', ch.settings);
+        listLines('Settings changed', ch.settings) +
+        listLines('Notes', ch.notes || []);
       if (!confirm(`Replace the configuration? ${plural(ch.total, 'change', 'changes')}:\n${summary}`)) return;
 
       const applied = await send('/api/config', 'PUT');

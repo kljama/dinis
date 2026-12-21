@@ -134,7 +134,7 @@ func TestConfigExportPreviewApply(t *testing.T) {
 		!strings.Contains(rec.Header().Get("Content-Disposition"), "dinis-config.json") {
 		t.Fatalf("unexpected export %d %s", rec.Code, rec.Body.String())
 	}
-	if file["version"] != float64(1) || len(file["cidrs"].([]any)) != 2 || len(file["exclusions"].([]any)) != 1 ||
+	if file["version"] != float64(1) || file["schemaVersion"] != float64(store.SchemaVersion) || len(file["cidrs"].([]any)) != 2 || len(file["exclusions"].([]any)) != 1 ||
 		file["settings"].(map[string]any)["intervalSec"] != float64(60) {
 		t.Fatalf("unexpected export %s", rec.Body.String())
 	}
@@ -194,6 +194,102 @@ func TestConfigExportPreviewApply(t *testing.T) {
 	}
 	if ex := coord.store.GetExclusions(); len(ex) != 1 || ex[0].Reason != "spare" || !ex[0].CreatedAt.Equal(created) {
 		t.Fatalf("unexpected exclusions %+v", ex)
+	}
+}
+
+// A configuration file from a version before 2 holds the old default downProbeIntervalSec 300.
+// Importing it after an upgrade must give the same settings as the upgrade of the data file.
+func TestConfigImportMigratesOldDefaults(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	// fileWith exports the current configuration and changes its settings: nil deletes a key
+	fileWith := func(schemaVersion int, settings map[string]any) string {
+		t.Helper()
+		var file map[string]any
+		if err := json.Unmarshal(serve(srv, http.MethodGet, "/api/config", "").Body.Bytes(), &file); err != nil {
+			t.Fatal(err)
+		}
+		if schemaVersion == 0 {
+			delete(file, "schemaVersion")
+		} else {
+			file["schemaVersion"] = schemaVersion
+		}
+		s := file["settings"].(map[string]any)
+		for k, v := range settings {
+			if v == nil {
+				delete(s, k)
+			} else {
+				s[k] = v
+			}
+		}
+		raw, _ := json.Marshal(file)
+		return string(raw)
+	}
+	preview := func(body string) ConfigChanges {
+		t.Helper()
+		rec := serve(srv, http.MethodPost, "/api/config/preview", body)
+		var ch ConfigChanges
+		if err := json.Unmarshal(rec.Body.Bytes(), &ch); err != nil || rec.Code != http.StatusOK || !ch.Valid {
+			t.Fatalf("unexpected preview %d %s", rec.Code, rec.Body.String())
+		}
+		return ch
+	}
+	apply := func(body string) store.AppSettings {
+		t.Helper()
+		if rec := serve(srv, http.MethodPut, "/api/config", body); rec.Code != http.StatusOK {
+			t.Fatalf("unexpected apply %d %s", rec.Code, rec.Body.String())
+		}
+		return coord.store.GetSettings()
+	}
+	setDown := func(v int) {
+		t.Helper()
+		s := coord.store.GetSettings()
+		s.DownProbeIntervalSec = v
+		if err := coord.store.UpdateSettings(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Old file with the old default: no change, a note, and the back-off stays off
+	old := fileWith(0, map[string]any{"downProbeIntervalSec": 300})
+	ch := preview(old)
+	if ch.Total != 0 || len(ch.Settings) != 0 || len(ch.Notes) != 1 || !strings.HasPrefix(ch.Notes[0], "downProbeIntervalSec:") {
+		t.Fatalf("expected no change and one note, got %+v", ch)
+	}
+	if got := apply(old).DownProbeIntervalSec; got != 0 {
+		t.Fatalf("old file: expected downProbeIntervalSec 0, got %d", got)
+	}
+
+	// Old file with the old default replaces an operator's own value with the current default
+	setDown(600)
+	if ch := preview(old); strings.Join(ch.Settings, ",") != "downProbeIntervalSec: 600 → 0" {
+		t.Fatalf("expected 600 → 0, got %+v", ch)
+	}
+	setDown(0)
+
+	// The version 1 step (concurrency 100 -> 1000) was never applied to imports
+	if got := apply(fileWith(0, map[string]any{"concurrency": 100})).Concurrency; got != 100 {
+		t.Fatalf("old file: expected concurrency 100 to be kept, got %d", got)
+	}
+
+	// Old file with an operator's own value keeps it
+	if got := apply(fileWith(0, map[string]any{"downProbeIntervalSec": 600})).DownProbeIntervalSec; got != 600 {
+		t.Fatalf("old file: expected own value 600, got %d", got)
+	}
+
+	// Current file: 300 is an operator's choice
+	cur := fileWith(store.SchemaVersion, map[string]any{"downProbeIntervalSec": 300})
+	if ch := preview(cur); len(ch.Notes) != 0 || strings.Join(ch.Settings, ",") != "downProbeIntervalSec: 600 → 300" {
+		t.Fatalf("current file: unexpected preview %+v", ch)
+	}
+	if got := apply(cur).DownProbeIntervalSec; got != 300 {
+		t.Fatalf("current file: expected 300, got %d", got)
+	}
+
+	// Old file without the setting keeps the current value, also when it is the old default
+	if got := apply(fileWith(0, map[string]any{"downProbeIntervalSec": nil})).DownProbeIntervalSec; got != 300 {
+		t.Fatalf("old file without the setting: expected 300 to be kept, got %d", got)
 	}
 }
 

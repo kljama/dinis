@@ -602,6 +602,29 @@ func TestLoadOlderFileTurnsOffDownProbeBackoff(t *testing.T) {
 	}
 }
 
+func TestMigrateSettingsOnlyChangesHeldOldDefaults(t *testing.T) {
+	all := func(string) bool { return true }
+	none := func(string) bool { return false }
+
+	s := AppSettings{Concurrency: 100, DownProbeIntervalSec: 300}
+	if got := MigrateSettings(&s, 0, all); strings.Join(got, ",") != "concurrency,downProbeIntervalSec" ||
+		s.Concurrency != 1000 || s.DownProbeIntervalSec != 0 {
+		t.Fatalf("from version 0: got %v %+v", got, s)
+	}
+	s = AppSettings{Concurrency: 100, DownProbeIntervalSec: 300}
+	if got := MigrateSettings(&s, 1, all); strings.Join(got, ",") != "downProbeIntervalSec" || s.Concurrency != 100 {
+		t.Fatalf("from version 1: got %v %+v", got, s)
+	}
+	s = AppSettings{Concurrency: 100, DownProbeIntervalSec: 300}
+	if got := MigrateSettings(&s, SchemaVersion, all); len(got) != 0 || s.DownProbeIntervalSec != 300 {
+		t.Fatalf("current version: got %v %+v", got, s)
+	}
+	s = AppSettings{Concurrency: 100, DownProbeIntervalSec: 300}
+	if got := MigrateSettings(&s, 0, none); len(got) != 0 || s.Concurrency != 100 || s.DownProbeIntervalSec != 300 {
+		t.Fatalf("settings not held by the source: got %v %+v", got, s)
+	}
+}
+
 func TestLoadOlderFileMigratesDefaultConcurrency(t *testing.T) {
 	cases := []struct {
 		name string
