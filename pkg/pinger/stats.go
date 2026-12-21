@@ -23,8 +23,8 @@ type Stats struct {
 	LocalErrors    uint64
 	LastLocalError time.Time // time of the last local error; zero if none
 	ProbeMode      string    // ModePingSocket, ModeRawSocket or ModePingCommand; empty before the first probe
-	LateReplies uint64 // echo replies that matched no waiting probe (late or duplicate)
-	RxDropped   uint64 // packets the kernel dropped because the socket buffer was full
+	LateReplies    uint64    // echo replies that matched no waiting probe (late or duplicate)
+	RxDropped      uint64    // packets the kernel dropped because the socket buffer was full
 }
 
 // Stats returns a snapshot of the engine state.
