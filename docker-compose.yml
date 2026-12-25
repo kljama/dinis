@@ -95,7 +95,7 @@ services:
     logging: *default-logging
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.31-alpine
     container_name: dinis-nginx
     ports:
       # Port 80 only sends a redirect to HTTPS
@@ -120,7 +120,7 @@ services:
   # One-shot job: makes a self-signed certificate if the certificate directory is empty.
   # It never replaces tls.crt and tls.key when they exist.
   nginx-certs:
-    image: alpine/openssl:3.5.4
+    image: alpine/openssl:3.5.10
     container_name: dinis-nginx-certs
     entrypoint: ["/bin/sh", "/gen-self-signed.sh"]
     environment:
