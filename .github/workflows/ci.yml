@@ -18,10 +18,23 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v7
 
+      # Test with the Go version of the Docker builder stage. Dependabot updates the
+      # Dockerfile only, so CI reads the version from there and never drifts.
+      - name: Read Go Version from Dockerfile
+        id: go-version
+        run: |
+          VERSION=$(sed -nE 's/^FROM[[:space:]]+golang:([0-9]+\.[0-9]+(\.[0-9]+)?)[^[:space:]]*.*/\1/p' Dockerfile | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "No 'FROM golang:<version>' line found in Dockerfile"
+            exit 1
+          fi
+          echo "Go version from Dockerfile: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version: ${{ steps.go-version.outputs.version }}
           check-latest: true
 
       - name: Verify Code Formatting (gofmt)
@@ -54,11 +67,18 @@ jobs:
 
       - name: Validate Nginx Configuration
         run: |
+          # Use the image tags from docker-compose.yml. Dependabot updates compose only,
+          # so CI reads the tags from there and never tests an old version.
+          CONFIG=$(docker compose config --format json)
+          NGINX_IMAGE=$(echo "$CONFIG" | jq -er '.services.nginx.image')
+          CERTS_IMAGE=$(echo "$CONFIG" | jq -er '.services["nginx-certs"].image')
+          echo "nginx image: $NGINX_IMAGE"
+          echo "certificate job image: $CERTS_IMAGE"
           # nginx -t loads the certificate, so make the self-signed one first (same job as in Compose)
           docker run --rm \
             -v $(pwd)/docker/nginx/gen-self-signed.sh:/gen-self-signed.sh:ro \
             -v $(pwd)/docker/nginx/certs:/certs \
-            --entrypoint /bin/sh alpine/openssl:3.5.4 /gen-self-signed.sh
+            --entrypoint /bin/sh "$CERTS_IMAGE" /gen-self-signed.sh
           docker run --rm \
             --add-host dinis:127.0.0.1 \
             --add-host influxdb3:127.0.0.1 \
@@ -66,7 +86,7 @@ jobs:
             -v $(pwd)/docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro \
             -v $(pwd)/docker/nginx/conf.d:/etc/nginx/conf.d:ro \
             -v $(pwd)/docker/nginx/certs:/etc/nginx/certs:ro \
-            nginx:1.27-alpine nginx -t
+            "$NGINX_IMAGE" nginx -t
 
       - name: Validate Docker Compose Config
         run: docker compose config
