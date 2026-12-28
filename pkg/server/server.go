@@ -946,7 +946,7 @@ func (c *Coordinator) updateNextRunUnsafe(intervalMin int) {
 		c.discoveryStatus.NextRun = nil
 		return
 	}
-	next := c.lastFullSweep.Add(time.Duration(intervalMin) * time.Minute)
+	next := c.lastFullSweep.Add(discoveryInterval(intervalMin))
 	c.discoveryStatus.NextRun = &next
 }
 
@@ -1225,7 +1225,7 @@ func (c *Coordinator) discoveryLoop() {
 			}
 
 			// Counted from the last full sweep: single-CIDR sweeps don't postpone it
-			if lastFull.IsZero() || time.Since(lastFull) >= time.Duration(s.DiscoveryIntervalMin)*time.Minute {
+			if lastFull.IsZero() || time.Since(lastFull) >= discoveryInterval(s.DiscoveryIntervalMin) {
 				c.RequestDiscovery("")
 			}
 		}
@@ -2356,14 +2356,13 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	start := (page - 1) * limit
-	if start > total {
-		start = total
+	// A page after the last page is empty. The comparison comes before the multiplication:
+	// with a very large page number, (page-1)*limit overflows to 0 or to a negative number.
+	start := total
+	if page-1 <= total/limit {
+		start = min((page-1)*limit, total)
 	}
-	end := start + limit
-	if end > total {
-		end = total
-	}
+	end := min(start+limit, total)
 
 	pagedHosts := filtered[start:end]
 	if lightweight {
@@ -2599,6 +2598,9 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		history := s.coord.pinger.GetTimeseriesStore().GetHostHistory(ip, windowDur)
+		if history == nil {
+			history = []timeseries.RollupPoint{} // an empty JSON array, not null
+		}
 		writeJSON(w, http.StatusOK, history)
 
 	case "ping":
@@ -3046,7 +3048,20 @@ const (
 	// to unused addresses; each creates an ARP and a conntrack entry, so more would only fill
 	// these kernel tables faster.
 	maxDiscoveryConcurrency = 256
+	// maxDiscoveryIntervalMin is the longest time between two automatic discovery sweeps
+	// (365 days).
+	maxDiscoveryIntervalMin = 365 * 24 * 60
 )
+
+// discoveryInterval converts the discoveryIntervalMin setting to a duration. It limits the
+// value: above about 292 years the multiplication overflows time.Duration to a negative
+// number. Then the next run was in the past, and a full sweep started each minute.
+func discoveryInterval(intervalMin int) time.Duration {
+	if intervalMin > maxDiscoveryIntervalMin {
+		intervalMin = maxDiscoveryIntervalMin
+	}
+	return time.Duration(intervalMin) * time.Minute
+}
 
 // normalizeSettings brings each setting into its valid range. Zero or negative values of
 // timeoutMs, failThreshold, concurrency and maxMetricHosts become the default.
@@ -3083,6 +3098,9 @@ func normalizeSettings(req store.AppSettings) store.AppSettings {
 	}
 	if req.DiscoveryIntervalMin < 0 {
 		req.DiscoveryIntervalMin = 0
+	}
+	if req.DiscoveryIntervalMin > maxDiscoveryIntervalMin {
+		req.DiscoveryIntervalMin = maxDiscoveryIntervalMin
 	}
 	if req.MaxMetricHosts <= 0 {
 		req.MaxMetricHosts = 10000

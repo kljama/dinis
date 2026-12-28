@@ -355,7 +355,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 | Parameter | Values |
 |---|---|
-| `page` | The page number. The first page is 1. |
+| `page` | The page number. The first page is 1. A page after the last page contains no hosts. |
 | `limit` | The number of hosts on each page. The default is 50. The maximum is 500. |
 | `status` | `all`, `up`, `down` (not acknowledged), `ack` (acknowledged `DOWN` hosts), `pending`, `excluded` |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
@@ -557,7 +557,7 @@ If a value is out of range, DINIS uses the nearest value in the range. If `timeo
 | `failThreshold` | `2` | 1–100 | The number of failed probes in sequence before the status changes to `DOWN`. |
 | `recoveryThreshold` | `2` | 1–100 | The number of replies in sequence before a `DOWN` host changes to `UP`. `1` resolves the alert at the first reply. |
 | `concurrency` | `1000` | 1–10000 | The number of probes at the same time. DINIS uses a new value immediately. A data file from an earlier version with the earlier default `100` changes to `1000`. |
-| `discoveryIntervalMin` | `240` | 0 or more | The minutes between two automatic discovery sweeps. `0` stops the automatic sweeps. |
+| `discoveryIntervalMin` | `240` | 0–525600 | The minutes between two automatic discovery sweeps. `0` stops the automatic sweeps. The maximum is 365 days. |
 | `autoDiscovery` | `true` | — | If `true`, DINIS starts a sweep when DINIS starts and when you add a CIDR. |
 | `maxMetricHosts` | `10000` | 500–500000 | The maximum number of hosts with a latency history. |
 | `downProbeIntervalSec` | `0` | 0–86400 | The probe interval for hosts that are `DOWN` for longer than this time. `0` (default) probes `DOWN` hosts at their normal interval. Refer to [Probe capacity during outages](#probe-capacity-during-outages). |

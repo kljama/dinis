@@ -144,12 +144,16 @@ func (c *Coordinator) planHostImport(data []byte) (HostImportResult, []store.Hos
 		if err == io.EOF {
 			break
 		}
-		line, _ := cr.FieldPos(0)
 		if err != nil {
 			res.InvalidN++
-			addProblem(&res.Invalid, fmt.Sprintf("line %d: %v", line, err))
+			addProblem(&res.Invalid, csvErrorText(err))
+			var pe *csv.ParseError
+			if !errors.As(err, &pe) {
+				break // not an error of one row: the reader cannot continue
+			}
 			continue
 		}
+		line, _ := cr.FieldPos(0)
 		if len(rec) == 1 && strings.TrimSpace(rec[0]) == "" {
 			continue // empty line
 		}
@@ -203,6 +207,17 @@ func addProblem(list *[]string, s string) {
 	if len(*list) < maxImportProblems {
 		*list = append(*list, s)
 	}
+}
+
+// csvErrorText describes a row that the CSV reader could not read, with the line where the
+// row starts. The line comes from the error: the reader has no field positions for a row
+// that failed in its first field, and csv.Reader.FieldPos panics for such a row.
+func csvErrorText(err error) string {
+	var pe *csv.ParseError
+	if errors.As(err, &pe) {
+		return fmt.Sprintf("line %d: %v", pe.StartLine, err)
+	}
+	return err.Error()
 }
 
 // detectDelimiter returns ';' if the header line has more semicolons than commas, else ','.
