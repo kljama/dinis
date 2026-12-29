@@ -828,7 +828,7 @@
 
   // Authentication Helpers & Fetch Wrapper
   // The token comes only from the token dialog. Do not read it from the URL of the page: the
-  // request for the page then has the token, and a proxy writes it to its access log.
+  // request for the page then has the token, and a proxy can write it to its access log.
   function getAPIToken() {
     return localStorage.getItem('dinis_api_token') || '';
   }
