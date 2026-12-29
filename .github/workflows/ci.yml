@@ -83,9 +83,30 @@ jobs:
       # The step can also fail for a pull request that changes no code: the vulnerability
       # database has a new entry, or the runner cannot read the database. This job is a
       # required check, so no pull request can be merged while the step fails. If the runner
-      # cannot read the database, run the job again.
+      # cannot read the database, run the job again. For a new entry, a release of Go with
+      # the correction is necessary. If only a newer Go line has it, change the Dockerfile.
       - name: Known Vulnerabilities (govulncheck)
         run: go tool -modfile=tools/go.mod govulncheck ./...
+
+      # The go line of go.mod is the oldest release of Go for DINIS. With an older release,
+      # the go command stops, or it gets the release of the go line first (Go 1.21 and
+      # later). This step runs govulncheck with the release of the go line. If the runner
+      # has a newer release, the go command downloads the older one for this step.
+      # If the step fails for a vulnerability, raise the go line of go.mod to a release that
+      # has the correction. CI and the Go image of the Dockerfile must have that release or
+      # a newer one: if they do not have it, wait for them.
+      - name: Known Vulnerabilities with the Oldest Go Release of go.mod (govulncheck)
+        run: |
+          OLDEST=$(go list -m -f '{{.GoVersion}}')
+          case "$OLDEST" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *)
+              echo "::error file=go.mod::The go line of go.mod must have a full release of Go, for example 1.27.5. It has \"$OLDEST\"."
+              exit 1
+              ;;
+          esac
+          echo "The go line of go.mod: $OLDEST"
+          GOTOOLCHAIN="go$OLDEST" go tool -modfile=tools/go.mod govulncheck ./...
 
       - name: Enable ICMP Socket Access
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
