@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -58,6 +59,36 @@ func filterFlag(value string) ([]string, error) {
 		return nil, fmt.Errorf("the value %q has no item", value)
 	}
 	return items, nil
+}
+
+// listenAddress returns the address on which DINIS listens. An IPv6 address can have
+// brackets or not: "::1" and "[::1]" give "[::1]:port". Before, DINIS made the address as
+// host:port, and "-host ::1" stopped it with "too many colons in address".
+//
+// The address is different from host:port only for a host that has a colon and does not
+// start with a bracket. Before, DINIS always stopped with such a host. Now the listener
+// gets exactly this host: an IPv6 address works, and the listener looks for each other
+// text as a name. For each other host, also a host that is not valid, the address is the
+// same as before. So listenAddress never gives the listener another host than the value of
+// the operator. (A first version removed a pair of brackets around each host. "[[]]" then
+// gave "[]:port", which is an address with no host: all interfaces.)
+func listenAddress(host string, port int) string {
+	if strings.HasPrefix(host, "[") {
+		return host + ":" + strconv.Itoa(port)
+	}
+	// net.JoinHostPort puts a host with a colon in brackets
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// listenerURL returns the text of the log line for the address of the listener. For a
+// listener on one address, the text is the URL of that address. A listener on all
+// interfaces has no address for a URL, so the text is the URL for a browser on this system.
+func listenerURL(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok && tcp.IP.IsUnspecified() {
+		return fmt.Sprintf("http://localhost:%d (all interfaces)", tcp.Port)
+	}
+	// In a URL, the % before the zone of an IPv6 address is %25
+	return "http://" + strings.ReplaceAll(addr.String(), "%", "%25")
 }
 
 func main() {
@@ -185,15 +216,27 @@ func main() {
 		log.Printf("[DINIS] Trusted proxies configured: %v", trustedProxies)
 	}
 
+	// Open the listener before the monitoring starts. If DINIS cannot listen (another process
+	// has the port, or the host is not an address of this system), it stops here: it sends no
+	// probe, and it does not say that it listens.
+	addr := listenAddress(*hostFlag, *portFlag)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("[DINIS] Cannot listen on %q (-host, DINIS_HOST, -port, DINIS_PORT): %v", addr, err)
+	}
+
+	// Catch SIGINT and SIGTERM before the monitoring starts. A signal that comes during the
+	// start then stops DINIS in the usual way, with the final save.
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+
 	coord.Start()
 	if influxWriter != nil {
 		defer influxWriter.Stop()
 	}
 	defer coord.Stop()
 
-	addr := fmt.Sprintf("%s:%d", *hostFlag, *portFlag)
 	httpServer := &http.Server{
-		Addr:              addr,
 		Handler:           srvHandler,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -202,17 +245,16 @@ func main() {
 	// wait for open dashboards
 	httpServer.RegisterOnShutdown(coord.CloseStreams)
 
-	// Background HTTP server listener
+	// Background HTTP server. The log line gives the address of the open listener, with its
+	// real port (for example with -port 0).
+	log.Printf("[DINIS] Web Dashboard listening at %s", listenerURL(listener.Addr()))
 	go func() {
-		log.Printf("[DINIS] Web Dashboard listening at http://localhost:%d (or http://%s)", *portFlag, addr)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[DINIS] HTTP server failed: %v", err)
 		}
 	}()
 
 	// Graceful shutdown on SIGINT / SIGTERM
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	<-sigChan
 
 	log.Println("[DINIS] Shutting down gracefully...")
