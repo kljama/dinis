@@ -592,9 +592,9 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files in place of the built-in files. |
 | `-api-token` | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `-allowed-hosts` | `DINIS_ALLOWED_HOSTS` | `""` | A list of accepted `Host` header values, with commas between the items. This gives protection against DNS rebinding. DINIS always accepts `localhost`, `127.0.0.1`, and `::1`. The value `*` accepts all hosts. |
-| `-allowed-client-ips` | `DINIS_ALLOWED_CLIENT_IPS` | `""` | A list of client IPs and CIDRs that can use the dashboard and the API, with commas between the items. DINIS always accepts loopback addresses. |
-| `-trusted-proxies` | `DINIS_TRUSTED_PROXIES` | `""` | A list of proxy IPs and CIDRs, with commas between the items. DINIS trusts the `X-Forwarded-For`, `X-Real-IP`, and `X-Forwarded-Host` headers from these proxies. The presets `docker` and `private` are the same. They trust all private ranges and loopback ranges. Refer to [Security](#security). |
-| `-allowed-origins` | `DINIS_ALLOWED_ORIGINS` | `""` | A list of accepted CORS origins, with commas between the items. DINIS always accepts origins with the same host. DINIS also accepts `localhost` and `127.0.0.1` origins on all ports. |
+| `-allowed-client-ips` | `DINIS_ALLOWED_CLIENT_IPS` | `""` | A list of client IPs and CIDRs that can use the dashboard and the API, with commas between the items. DINIS always accepts loopback addresses. If an item is not an IP address or a CIDR, DINIS does not start. |
+| `-trusted-proxies` | `DINIS_TRUSTED_PROXIES` | `""` | A list of proxy IPs and CIDRs, with commas between the items. DINIS trusts the `X-Forwarded-For`, `X-Real-IP`, and `X-Forwarded-Host` headers from these proxies. The presets `docker` and `private` are the same. They trust all private ranges and loopback ranges. If an item is not valid, DINIS does not start. Refer to [Security](#security). |
+| `-allowed-origins` | `DINIS_ALLOWED_ORIGINS` | `""` | A list of accepted origins of other web pages, with commas between the items, for example `https://dashboard.example.net`. A page of an accepted origin can read the API in the browser (CORS) and can change data. DINIS always accepts origins with the same host and port. DINIS also accepts `localhost` and `127.0.0.1` origins on all ports. The value `*` accepts all origins. Refer to [Requests from other web pages](#requests-from-other-web-pages). |
 | `-max-metric-hosts` | `DINIS_MAX_METRIC_HOSTS` | `0` | The maximum number of hosts with a latency history. `0` keeps the saved setting. The default of the saved setting is 10,000. A different value replaces the saved setting at each start. |
 | `-influxdb-url` | `INFLUXDB3_URL` | `""` | The URL of InfluxDB 3 Core, for example `http://localhost:8181`. If it is empty, the export is off. |
 | `-influxdb-bucket` | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. |
@@ -618,8 +618,8 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `DINIS_ALLOWED_HOSTS` | `""` | The accepted `Host` header values. |
 | `DINIS_ALLOWED_CLIENT_IPS` | `""` | The client IPs and CIDRs that can use DINIS. |
-| `DINIS_TRUSTED_PROXIES` | `docker` | The trusted proxies. The `docker` preset trusts all private ranges. |
-| `DINIS_ALLOWED_ORIGINS` | `""` | The accepted CORS origins. |
+| `DINIS_TRUSTED_PROXIES` | `172.30.0.0/24` | The trusted proxies. The default is the network of the Compose stack, where Nginx operates. |
+| `DINIS_ALLOWED_ORIGINS` | `""` | The accepted origins of other web pages. |
 | `DINIS_MAX_METRIC_HOSTS` | `""` | The maximum number of hosts with a latency history. If it is empty, DINIS keeps the saved setting. |
 | `INFLUXDB3_URL` | `http://influxdb3:8181` | The InfluxDB endpoint. In Docker Compose, the export is on by default. The Explorer connection also uses this value. |
 | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. The Explorer connection also uses this value. |
@@ -731,11 +731,32 @@ The default settings are for a safe test network. Before you use DINIS on a diff
 
 - **Set `DINIS_API_TOKEN`.** If you do not set a token, all persons who can connect to the dashboard can change the CIDRs, the exclusions, and the settings. They can also make DINIS ping any address.
 - **Set `DINIS_ALLOWED_HOSTS` to the host names that you use for DINIS.** This gives protection against DNS rebinding attacks from web pages in the browser of an operator.
-- **Set `DINIS_TRUSTED_PROXIES` to a smaller range.** The `docker` and `private` presets trust all private addresses. Because of this, each client on a private network can send a false `X-Forwarded-For` header. With this header, the client can pass the `DINIS_ALLOWED_CLIENT_IPS` filter. In Docker Compose, set this variable to the Compose network (`172.30.0.0/24`).
+- **Set `DINIS_TRUSTED_PROXIES` to the address of your proxy.** DINIS reads the address of the client from the `X-Forwarded-For` header of a trusted proxy, and it uses this address for the `DINIS_ALLOWED_CLIENT_IPS` filter.
+  - The `docker` and `private` presets trust all private addresses. A client with a private address can then send a false `X-Forwarded-For` header and pass the filter. This is possible if the client can connect to DINIS directly, or if the proxy adds its address to the header of the client and does not replace the header.
+  - In the Docker Compose stack, the default is the Compose network (`172.30.0.0/24`). Nginx replaces the `X-Forwarded-For` header of the client with the address that it sees.
+  - In some Docker configurations (for example rootless Docker), Nginx sees the same Docker address for all clients. If you set `DINIS_ALLOWED_CLIENT_IPS` in such a configuration, DINIS refuses all clients.
+  - If a different proxy is in front of Nginx, Nginx sees the address of that proxy. Refer to the comment in `docker/nginx/conf.d/default.conf`.
 - **Protect InfluxDB.**
   - Set a strong `INFLUXDB3_TOKEN`. Do not use the placeholder from `.env.example`.
   - Docker publishes port 8181 on all interfaces. If you do not set a token, InfluxDB accepts reads and writes without authentication.
 - **Limit the access to port 8888.** The InfluxDB Explorer has no login, and its configured connection uses the admin token.
+
+### Requests from other web pages
+
+A web page of a different site can send requests to DINIS from the browser of an operator. The browser has network access to DINIS, also when the site does not. DINIS has these protections:
+
+- **Requests that change data.** DINIS refuses a `POST`, `PUT`, or `DELETE` request with the status `403` if a browser sent it from a page of a different origin. This is a protection against cross-site request forgery. The dashboard, `curl`, and scripts are not browser pages of a different origin, so DINIS accepts their requests.
+- **Requests that read data.** DINIS sends the answer, but the browser does not give it to the page, because DINIS sends no CORS headers for the origin of the page.
+- **Accepted origins.** A page of an origin in `DINIS_ALLOWED_ORIGINS` can read and change data. DINIS also accepts pages on `localhost`. Do not use the value `*` without `DINIS_API_TOKEN`.
+
+The browser tells DINIS in the `Sec-Fetch-Site` header if a request comes from a page of a different origin. A browser does not send this header to a plain HTTP address, and an old browser never sends it. DINIS then compares the `Origin` header with the host of the request.
+
+For this comparison behind a reverse proxy, DINIS must know the host that the browser used. The proxy must do one of these things:
+
+- It sends the `Host` header of the client, with the port.
+- It sends the `X-Forwarded-Host` header, and the address of the proxy is in `DINIS_TRUSTED_PROXIES`.
+
+If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses the changes that you make in the dashboard. You can then also add the address of the dashboard to `DINIS_ALLOWED_ORIGINS`. The Nginx configuration of the Docker Compose stack sends the two headers.
 
 ## Project structure
 
@@ -749,6 +770,7 @@ The default settings are for a safe test network. Before you use DINIS on a diff
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
 ├── data/                 # Default directory for the data file and the alert state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
+├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx
 ├── .github/workflows/    # CI: gofmt, go vet, tests with the race detector, configuration checks, end-to-end test
 └── pkg/
     ├── alerts/           # Alert life cycle: start, acknowledgement, resolution, history, export for restarts

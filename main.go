@@ -109,13 +109,8 @@ func main() {
 		log.Printf("[DINIS] InfluxDB export enabled -> %s (bucket: %s, retention: %d days)", *influxURLFlag, *influxBucketFlag, *influxRetentionFlag)
 	}
 
-	coord.Start()
-	if influxWriter != nil {
-		defer influxWriter.Stop()
-	}
-	defer coord.Stop()
-
-	// Initialize HTTP server
+	// Initialize HTTP server. The access lists are checked before the probes start: DINIS
+	// does not start with a list that has an invalid item.
 	srvHandler := server.NewServer(coord, *staticFlag)
 	srvHandler.SetVersion(version)
 	if *apiTokenFlag != "" {
@@ -143,7 +138,9 @@ func main() {
 		for i := range ips {
 			ips[i] = strings.TrimSpace(ips[i])
 		}
-		srvHandler.SetAllowedClientIPs(ips)
+		if err := srvHandler.SetAllowedClientIPs(ips); err != nil {
+			log.Fatalf("[DINIS] Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): %v", err)
+		}
 		log.Printf("[DINIS] Client IP filter configured: %v", ips)
 	}
 	if *trustedProxiesFlag != "" {
@@ -151,9 +148,17 @@ func main() {
 		for i := range proxies {
 			proxies[i] = strings.TrimSpace(proxies[i])
 		}
-		srvHandler.SetTrustedProxies(proxies)
+		if err := srvHandler.SetTrustedProxies(proxies); err != nil {
+			log.Fatalf("[DINIS] Invalid trusted proxies (-trusted-proxies, DINIS_TRUSTED_PROXIES): %v", err)
+		}
 		log.Printf("[DINIS] Trusted proxies configured: %v", proxies)
 	}
+
+	coord.Start()
+	if influxWriter != nil {
+		defer influxWriter.Stop()
+	}
+	defer coord.Stop()
 
 	addr := fmt.Sprintf("%s:%d", *hostFlag, *portFlag)
 	httpServer := &http.Server{
