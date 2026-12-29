@@ -827,16 +827,9 @@
   }
 
   // Authentication Helpers & Fetch Wrapper
+  // The token comes only from the token dialog. Do not read it from the URL of the page: the
+  // request for the page then has the token, and a proxy can write it to its access log.
   function getAPIToken() {
-    const params = new URLSearchParams(window.location.search);
-    if (params.has('token')) {
-      const t = params.get('token');
-      localStorage.setItem('dinis_api_token', t);
-      params.delete('token');
-      const newQuery = params.toString() ? `?${params.toString()}` : '';
-      window.history.replaceState({}, document.title, window.location.pathname + newQuery + window.location.hash);
-      return t;
-    }
     return localStorage.getItem('dinis_api_token') || '';
   }
 

@@ -1884,7 +1884,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	// The Referer header of a browser then has only the origin of the page, not its query string
+	w.Header().Set("Referrer-Policy", "strict-origin")
 
 	// Public health check for Docker and Kubernetes: no authentication, no client filters
 	if r.URL.Path == "/health" || r.URL.Path == "/api/health" {
