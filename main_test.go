@@ -42,6 +42,14 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 	}{
 		{"client IP filter", []string{"-allowed-client-ips", "192.168.1.0/24, 10.0.0.0/33"}, "Invalid client IP filter"},
 		{"trusted proxies", []string{"-trusted-proxies", "docker,nonsense"}, "Invalid trusted proxies"},
+		// A filter that is set and has no item. Before, DINIS started without the client IP
+		// filter, and the log said that the filter was configured.
+		{"client IP filter with no item", []string{"-allowed-client-ips", ","},
+			`Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): the value "," has no item`},
+		{"client IP filter of only a space", []string{"-allowed-client-ips", " "},
+			`Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): the value " " has no item`},
+		{"allowed hosts with no item", []string{"-allowed-hosts", " , "},
+			`Invalid allowed hosts (-allowed-hosts, DINIS_ALLOWED_HOSTS): the value " , " has no item`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
@@ -77,9 +85,35 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 	}
 }
 
+// The lists of the two access filters (allowed hosts, allowed client IPs) use filterFlag. A
+// filter that is set must have an item: a value such as "," or " " is an error. An empty
+// value is a filter that is not set.
+func TestFilterFlag(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		items   int
+		wantErr bool
+	}{
+		{"", 0, false},
+		{"a", 1, false},
+		{"a, b,", 2, false},
+		{",", 0, true},
+		{" ", 0, true},
+		{" , ,", 0, true},
+	} {
+		items, err := filterFlag(tc.value)
+		if (err != nil) != tc.wantErr || len(items) != tc.items {
+			t.Errorf("filterFlag(%q) = %q, %v; expected %d item(s) and an error: %v", tc.value, items, err, tc.items, tc.wantErr)
+		}
+		if err != nil && !strings.Contains(err.Error(), "has no item") {
+			t.Errorf("filterFlag(%q): expected the error to say that the value has no item, got: %v", tc.value, err)
+		}
+	}
+}
+
 // The four lists of main (allowed hosts, allowed origins, client IPs, trusted proxies) use
-// splitList. It removes the spaces around each item. It does not remove an empty item: the
-// server ignores an empty item of each list.
+// splitList. It removes the spaces around each item, and it removes an empty item: a comma
+// at the end of a list does not make an item.
 func TestSplitList(t *testing.T) {
 	for _, tc := range []struct {
 		list string
@@ -88,9 +122,11 @@ func TestSplitList(t *testing.T) {
 		{"a", []string{"a"}},
 		{"a, b", []string{"a", "b"}},
 		{" a , b\n", []string{"a", "b"}},
-		{"a,,b", []string{"a", "", "b"}},
-		{" ", []string{""}},
-		{"", []string{""}},
+		{"a,,b", []string{"a", "b"}},
+		{"a,", []string{"a"}},
+		{",", nil},
+		{" ", nil},
+		{"", nil},
 	} {
 		got := splitList(tc.list)
 		if len(got) != len(tc.want) {

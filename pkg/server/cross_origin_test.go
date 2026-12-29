@@ -328,3 +328,72 @@ func TestInvalidClientIPRuleDoesNotOpenTheFilter(t *testing.T) {
 		}
 	}
 }
+
+// A client IP filter that has items must have a rule. Before, a list with only empty items
+// gave a filter with no rule, and a filter with no rule accepts all clients. Such a list is
+// an error now, and the filter of before stays in use.
+func TestClientIPFilterWithOnlyEmptyItemsIsAnError(t *testing.T) {
+	for _, rules := range [][]string{{""}, {" "}, {"", "  "}} {
+		if err := CheckAllowedClientIPs(rules); err == nil {
+			t.Errorf("CheckAllowedClientIPs(%q): expected an error", rules)
+		}
+
+		srv, _, cleanup := setupTestServer(t)
+		if err := srv.SetAllowedClientIPs([]string{"192.168.1.50"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.SetAllowedClientIPs(rules); err == nil {
+			t.Errorf("SetAllowedClientIPs(%q): expected an error", rules)
+		}
+		for remoteAddr, want := range map[string]int{
+			"192.168.1.50:40000": http.StatusOK,
+			"203.0.113.9:40000":  http.StatusForbidden,
+		} {
+			req := httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+			req.RemoteAddr = remoteAddr
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("after SetAllowedClientIPs(%q), client %s: expected %d, got %d", rules, remoteAddr, want, rec.Code)
+			}
+		}
+		cleanup()
+	}
+
+	// No list is not an error. It is a filter that is not set: DINIS accepts all clients.
+	if err := CheckAllowedClientIPs(nil); err != nil {
+		t.Errorf("CheckAllowedClientIPs(nil): expected no error, got %v", err)
+	}
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	if err := srv.SetAllowedClientIPs(nil); err != nil {
+		t.Errorf("SetAllowedClientIPs(nil): expected no error, got %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+	req.RemoteAddr = "203.0.113.9:40000"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("no filter, client 203.0.113.9: expected 200, got %d", rec.Code)
+	}
+
+	// A list of trusted proxies with only empty items gives trust to no proxy. That is the
+	// safe result, so it is not an error.
+	if err := CheckTrustedProxies([]string{"", " "}); err != nil {
+		t.Errorf("CheckTrustedProxies with only empty items: expected no error, got %v", err)
+	}
+	if err := srv.SetAllowedClientIPs([]string{"192.168.1.50"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.SetTrustedProxies([]string{"", " "}); err != nil {
+		t.Errorf("SetTrustedProxies with only empty items: expected no error, got %v", err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+	req.RemoteAddr = "172.30.0.5:40000"
+	req.Header.Set("X-Forwarded-For", "192.168.1.50")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("no trusted proxy, client 172.30.0.5 with X-Forwarded-For of an allowed client: expected 403, got %d", rec.Code)
+	}
+}

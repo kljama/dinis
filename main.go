@@ -38,12 +38,26 @@ func envIntOrDefault(key string, fallback int) int {
 }
 
 // splitList returns the items of a list with commas, without the spaces around each item.
+// An empty item is not an item: a comma at the end of a list does not make one.
 func splitList(list string) []string {
-	items := strings.Split(list, ",")
-	for i := range items {
-		items[i] = strings.TrimSpace(items[i])
+	var items []string
+	for _, item := range strings.Split(list, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
 	}
 	return items
+}
+
+// filterFlag returns the items of the list of an access filter (allowed hosts, allowed
+// client IPs). A filter that is set must have an item. A value such as "," or " " has none:
+// DINIS would start without the filter, and the operator would think that it is on.
+func filterFlag(value string) ([]string, error) {
+	items := splitList(value)
+	if value != "" && len(items) == 0 {
+		return nil, fmt.Errorf("the value %q has no item", value)
+	}
+	return items, nil
 }
 
 func main() {
@@ -70,11 +84,22 @@ func main() {
 	}
 
 	// Check the access lists first. DINIS does not start with a list that has an invalid
-	// item, and a start that DINIS refuses must not open or change the data file.
-	allowedClientIPs := splitList(*allowedClientIPsFlag)
-	if err := server.CheckAllowedClientIPs(allowedClientIPs); err != nil {
+	// item, or with a filter that is set and has no item. A start that DINIS refuses must
+	// not open or change the data file.
+	allowedHosts, err := filterFlag(*allowedHostsFlag)
+	if err != nil {
+		log.Fatalf("[DINIS] Invalid allowed hosts (-allowed-hosts, DINIS_ALLOWED_HOSTS): %v", err)
+	}
+	allowedClientIPs, err := filterFlag(*allowedClientIPsFlag)
+	if err == nil {
+		err = server.CheckAllowedClientIPs(allowedClientIPs)
+	}
+	if err != nil {
 		log.Fatalf("[DINIS] Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): %v", err)
 	}
+	// These two lists give trust. A value with no item gives trust to no origin and to no
+	// proxy, the same as no value.
+	allowedOrigins := splitList(*allowedOriginsFlag)
 	trustedProxies := splitList(*trustedProxiesFlag)
 	if err := server.CheckTrustedProxies(trustedProxies); err != nil {
 		log.Fatalf("[DINIS] Invalid trusted proxies (-trusted-proxies, DINIS_TRUSTED_PROXIES): %v", err)
@@ -136,23 +161,21 @@ func main() {
 		srvHandler.SetAPIToken(*apiTokenFlag)
 		log.Println("[DINIS] API token authentication enabled for REST endpoints")
 	}
-	if *allowedHostsFlag != "" {
-		hosts := splitList(*allowedHostsFlag)
-		srvHandler.SetAllowedHosts(hosts)
-		log.Printf("[DINIS] Allowed hosts configured: %v", hosts)
+	if len(allowedHosts) > 0 {
+		srvHandler.SetAllowedHosts(allowedHosts)
+		log.Printf("[DINIS] Allowed hosts configured: %v", allowedHosts)
 	}
-	if *allowedOriginsFlag != "" {
-		origins := splitList(*allowedOriginsFlag)
-		srvHandler.SetAllowedOrigins(origins)
-		log.Printf("[DINIS] Allowed CORS origins configured: %v", origins)
+	if len(allowedOrigins) > 0 {
+		srvHandler.SetAllowedOrigins(allowedOrigins)
+		log.Printf("[DINIS] Allowed CORS origins configured: %v", allowedOrigins)
 	}
-	if *allowedClientIPsFlag != "" {
+	if len(allowedClientIPs) > 0 {
 		if err := srvHandler.SetAllowedClientIPs(allowedClientIPs); err != nil {
 			log.Fatalf("[DINIS] Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): %v", err)
 		}
 		log.Printf("[DINIS] Client IP filter configured: %v", allowedClientIPs)
 	}
-	if *trustedProxiesFlag != "" {
+	if len(trustedProxies) > 0 {
 		if err := srvHandler.SetTrustedProxies(trustedProxies); err != nil {
 			log.Fatalf("[DINIS] Invalid trusted proxies (-trusted-proxies, DINIS_TRUSTED_PROXIES): %v", err)
 		}
