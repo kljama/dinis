@@ -271,24 +271,6 @@ func (s *Store) getOrCreateMinuteSeries(ip string) *RollupSeries {
 	return rs
 }
 
-func (s *Store) getOrCreateAgg(ip string) *hostAgg {
-	s.mu.RLock()
-	a, ok := s.aggs[ip]
-	s.mu.RUnlock()
-	if ok {
-		return a
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if a, ok := s.aggs[ip]; ok {
-		return a
-	}
-	a = &hostAgg{}
-	s.aggs[ip] = a
-	return a
-}
-
 func (s *Store) getOrCreateHourSeries(ip string) *RollupSeries {
 	s.mu.RLock()
 	rs, ok := s.hourSeries[ip]
