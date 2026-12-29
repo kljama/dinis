@@ -133,7 +133,7 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
 
 ## Prerequisites
 
-- **Go 1.27.5 or a later version.** A build of DINIS from the source code needs this version or a later one. It is the `go` line of `go.mod`. For each pull request, CI runs `govulncheck` with this version, and the run fails if this version has a known vulnerability in code that DINIS calls. If the Go on your system is older (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`. Use the newest release of your Go line: `go.mod` cannot refuse an early release of a newer Go line.
+- **Go 1.27.5 or a later version.** A build of DINIS from the source code needs this version or a later one. It is the `go` line of `go.mod`. For each pull request, CI runs `govulncheck` with this version, and the run fails if this version has a known vulnerability in code that DINIS calls. If the Go on your system is older (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`. If you have a newer Go, for example Go 1.28, use its newest release. `go.mod` cannot refuse an early one: it also permits Go 1.28.0, and Go 1.28.1 can correct a vulnerability that Go 1.28.0 has.
 - **Permission for ICMP sockets on Linux.** If possible, DINIS uses an unprivileged ping socket. If this is not possible, DINIS uses a raw socket. Use one of these options:
   - Option 1, unprivileged ICMP:
     ```bash
