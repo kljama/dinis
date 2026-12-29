@@ -1524,10 +1524,21 @@ func (s *Server) SetAllowedClientIPs(rules []string) error {
 	return nil
 }
 
-// SetTrustedProxies configures reverse proxy IPs/CIDRs that are permitted to provide X-Forwarded-For, X-Real-IP, and X-Forwarded-Host.
-// It accepts individual IPs (e.g. "127.0.0.1"), CIDR ranges (e.g. "172.16.0.0/12"), or the preset "docker" / "private".
-// If an item is not valid, it returns an error and does not change the list.
-func (s *Server) SetTrustedProxies(rules []string) error {
+// CheckAllowedClientIPs returns an error if an item of a client IP filter is not valid.
+// main uses it to refuse the start before DINIS opens the data file.
+func CheckAllowedClientIPs(rules []string) error {
+	_, _, err := parseIPRules(rules)
+	return err
+}
+
+// CheckTrustedProxies returns an error if an item of a list of trusted proxies is not valid.
+func CheckTrustedProxies(rules []string) error {
+	_, _, err := parseIPRules(expandProxyPresets(rules))
+	return err
+}
+
+// expandProxyPresets replaces the presets "docker" and "private" with their address ranges.
+func expandProxyPresets(rules []string) []string {
 	var expanded []string
 	for _, rule := range rules {
 		rule = strings.TrimSpace(rule)
@@ -1544,8 +1555,14 @@ func (s *Server) SetTrustedProxies(rules []string) error {
 		}
 		expanded = append(expanded, rule)
 	}
+	return expanded
+}
 
-	ips, nets, err := parseIPRules(expanded)
+// SetTrustedProxies configures reverse proxy IPs/CIDRs that are permitted to provide X-Forwarded-For, X-Real-IP, and X-Forwarded-Host.
+// It accepts individual IPs (e.g. "127.0.0.1"), CIDR ranges (e.g. "172.16.0.0/12"), or the preset "docker" / "private".
+// If an item is not valid, it returns an error and does not change the list.
+func (s *Server) SetTrustedProxies(rules []string) error {
+	ips, nets, err := parseIPRules(expandProxyPresets(rules))
 	if err != nil {
 		return err
 	}
@@ -1737,9 +1754,9 @@ func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
 		return false
 	}
 
-	// Match request Host header (same host and port).
+	// The origin is the host of the request (same host and port).
 	// If allowed hosts are configured, enforce that reqHost is in the allowed list.
-	if u.Host != "" && strings.EqualFold(u.Host, reqHost) {
+	if u.Host != "" && sameOriginHost(origin, reqHost) {
 		if len(s.allowedHosts) > 0 && !s.isAllowedHostName(reqHost) {
 			return false
 		}
@@ -1747,6 +1764,43 @@ func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
 	}
 
 	return false
+}
+
+// sameOriginHost reports if the host of the origin is the host of the request. The two can
+// have a different form: a host name has no case, and each of them can be with or without
+// the default port of the scheme of the origin.
+func sameOriginHost(origin, reqHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || reqHost == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, reqHost) {
+		return true
+	}
+	defaultPort := ""
+	switch u.Scheme {
+	case "http":
+		defaultPort = "80"
+	case "https":
+		defaultPort = "443"
+	default:
+		return false
+	}
+	originName, originPort := splitHostPort(u.Host, defaultPort)
+	reqName, reqPort := splitHostPort(reqHost, defaultPort)
+	return originPort == reqPort && strings.EqualFold(originName, reqName)
+}
+
+// splitHostPort returns the host and the port of hostport. If hostport has no port, the
+// port is defaultPort.
+func splitHostPort(hostport, defaultPort string) (host, port string) {
+	if h, p, err := net.SplitHostPort(hostport); err == nil {
+		if p == "" {
+			p = defaultPort
+		}
+		return h, p
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]"), defaultPort
 }
 
 // isCrossSiteWrite reports if a browser sent this request from a page of another origin,
@@ -1769,7 +1823,14 @@ func (s *Server) isCrossSiteWrite(r *http.Request, reqHost string) bool {
 	if s.crossOrigin.Check(check) == nil {
 		return false
 	}
-	return !s.isTrustedOrigin(r.Header.Get("Origin"))
+	origin := r.Header.Get("Origin")
+	// Without Sec-Fetch-Site, the check compared the Origin with the host as text. The same
+	// host can have another form, for example from a proxy (see sameOriginHost). With
+	// Sec-Fetch-Site, the browser made the decision, and DINIS does not compare the hosts.
+	if r.Header.Get("Sec-Fetch-Site") == "" && sameOriginHost(origin, reqHost) {
+		return false
+	}
+	return !s.isTrustedOrigin(origin)
 }
 
 // maxRequestBodyBytes limits incoming request JSON bodies to 1 MB to prevent memory exhaustion DoS attacks.
@@ -1815,13 +1876,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// CORS headers and preflight. They come before the token check: a browser sends the
 	// preflight without the token, and a page can read a 401 response only with these headers.
+	// Only an allowed origin gets the headers, so each response depends on the Origin header:
+	// a cache must not give a response for one origin to a page of another origin.
+	w.Header().Add("Vary", "Origin")
 	origin := r.Header.Get("Origin")
 	if origin != "" {
 		if s.isAllowedOrigin(origin, reqHost) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
-			w.Header().Set("Vary", "Origin")
 		} else if r.Method == http.MethodOptions {
 			http.Error(w, "Forbidden: CORS origin not allowed", http.StatusForbidden)
 			return

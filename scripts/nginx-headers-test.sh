@@ -15,8 +15,9 @@
 #
 # Usage: scripts/nginx-headers-test.sh [directory with nginx.conf and conf.d]
 set -eu
+# A relative directory is relative to the directory of the caller
+CONF_DIR=$(cd "${1:-$(dirname "$0")/../docker/nginx}" && pwd)
 cd "$(dirname "$0")/.."
-CONF_DIR=$(cd "${1:-docker/nginx}" && pwd)
 
 NGINX_IMAGE=$(docker compose config --format json | jq -er '.services.nginx.image')
 CERTS_IMAGE=$(docker compose config --format json | jq -er '.services["nginx-certs"].image')
@@ -24,6 +25,9 @@ echo "nginx image: $NGINX_IMAGE"
 
 CERTS=$(mktemp -d)
 trap 'rm -rf "$CERTS"' EXIT
+# Not all shells call the EXIT trap after a signal. With these traps, they do.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if ! OUT=$(docker run --rm \
   -v "$(pwd)/docker/nginx/gen-self-signed.sh:/gen-self-signed.sh:ro" \
   -v "$CERTS:/certs" \

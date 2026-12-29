@@ -768,7 +768,7 @@ A web page of a different site can send requests to DINIS from the browser of an
 - **Requests that read data.** DINIS sends the answer, but the browser does not give it to the page, because DINIS sends no CORS headers for the origin of the page.
 - **Accepted origins.** A page of an origin in `DINIS_ALLOWED_ORIGINS` can read and change data. DINIS also accepts pages on `localhost`. Do not use the value `*` without `DINIS_API_TOKEN`.
 
-The browser tells DINIS in the `Sec-Fetch-Site` header if a request comes from a page of a different origin. A browser does not send this header to a plain HTTP address, and an old browser never sends it. DINIS then compares the `Origin` header with the host of the request.
+The browser tells DINIS in the `Sec-Fetch-Site` header if a request comes from a page of a different origin. A browser does not send this header to a plain HTTP address, and an old browser never sends it. DINIS then compares the `Origin` header with the host of the request. Capital and small letters are equal in this comparison. The default port (80 for `http`, 443 for `https`) can be there or not.
 
 For this comparison behind a reverse proxy, DINIS must know the host that the browser used. The proxy must do one of these things:
 
