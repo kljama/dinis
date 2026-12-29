@@ -83,9 +83,42 @@ jobs:
       # The step can also fail for a pull request that changes no code: the vulnerability
       # database has a new entry, or the runner cannot read the database. This job is a
       # required check, so no pull request can be merged while the step fails. If the runner
-      # cannot read the database, run the job again.
+      # cannot read the database, run the job again. For a new entry, get a release of Go
+      # with the correction (if only a newer Go line has it, change the Dockerfile), or
+      # change DINIS so that it does not call that code.
       - name: Known Vulnerabilities (govulncheck)
         run: go tool -modfile=tools/go.mod govulncheck ./...
+
+      # The go line of go.mod is the oldest release of Go for DINIS. With an older release,
+      # the go command stops, or it gets the release of the go line first (Go 1.21 and
+      # later). This step runs govulncheck with the release of the go line. If the runner
+      # has a newer release, the go command downloads the older one for this step.
+      # If the step fails for a vulnerability, raise the go line of go.mod to a release that
+      # has the correction. CI and the Go image of the Dockerfile must have that release or
+      # a newer one: if they do not have it, wait for them. If the runner cannot download
+      # the release or cannot read the vulnerability database, run the job again.
+      # The limit of this step: it does not look at the releases above the go line. A go
+      # line of Go 1.27 also permits each release of a newer Go line (1.28.0, 1.28.1, ...),
+      # and an early one of them can have a vulnerability that a later one corrects.
+      - name: Known Vulnerabilities with the Oldest Go Release of go.mod (govulncheck)
+        run: |
+          OLDEST=$(go list -m -f '{{.GoVersion}}')
+          if [[ ! "$OLDEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=go.mod::The go line of go.mod must have a full release of Go, for example 1.27.5. It has \"$OLDEST\"."
+            exit 1
+          fi
+          echo "The go line of go.mod: $OLDEST"
+          GOTOOLCHAIN="go$OLDEST" go tool -modfile=tools/go.mod govulncheck ./...
+
+      # The section "Prerequisites" of the README names the release of the go line of go.mod
+      - name: Go Release in the README
+        run: |
+          OLDEST=$(go list -m -f '{{.GoVersion}}')
+          if ! grep -q -F "**Go $OLDEST or a later version.**" README.md; then
+            echo "::error file=README.md::The README must have the text \"**Go $OLDEST or a later version.**\". $OLDEST is the go line of go.mod."
+            exit 1
+          fi
+          echo "The README names Go $OLDEST"
 
       - name: Enable ICMP Socket Access
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
