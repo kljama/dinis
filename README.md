@@ -648,7 +648,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `DINIS_ALLOWED_CLIENT_IPS` | `""` | The client IPs and CIDRs that can use DINIS. |
 | `DINIS_TRUSTED_PROXIES` | `172.30.0.0/24` | The trusted proxies. The default is the network of the Compose stack, where Nginx operates. |
 | `DINIS_ALLOWED_ORIGINS` | `""` | The accepted origins of other web pages. |
-| `DINIS_MAX_METRIC_HOSTS` | `""` | The maximum number of hosts with a latency history. If it is empty, DINIS keeps the saved setting. |
+| `DINIS_MAX_METRIC_HOSTS` | `""` | The maximum number of hosts with a latency history (500–500000). If it is empty, DINIS keeps the saved setting. |
 | `INFLUXDB3_URL` | `http://influxdb3:8181` | The InfluxDB endpoint. In Docker Compose, the export is on by default. The Explorer connection also uses this value. |
 | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. The Explorer connection also uses this value. |
 | `INFLUXDB3_TOKEN` | `""` | The InfluxDB admin token. InfluxDB accepts only tokens that start with `apiv3_`. The Explorer connection also uses this value. **If the token is empty, InfluxDB operates without authentication.** |

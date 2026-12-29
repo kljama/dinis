@@ -130,7 +130,11 @@ func TestDiscoveryIntervalHasUpperLimit(t *testing.T) {
 }
 
 // A value over the limit in the data file (written by hand or by an older version) does not
-// put the next run in the past.
+// put the next run in the past. At the start, DINIS brings the value into its range: the
+// discovery status and the store have the limit. updateNextRunUnsafe also limits a value
+// that is over the limit, so the test also gives it the value of the file and the largest
+// int. The largest int is the value that shows a function without the limit: its overflow
+// gives a negative duration. The overflow of the value of the file gives a positive one.
 func TestDiscoveryIntervalFromDataFileIsLimited(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dinis.json")
 	raw := `{"schemaVersion":2,"settings":{"discoveryIntervalMin":9000000000000000000,"intervalSec":60,"timeoutMs":1000,"failThreshold":2,"concurrency":10,"maxMetricHosts":10000}}`
@@ -148,14 +152,20 @@ func TestDiscoveryIntervalFromDataFileIsLimited(t *testing.T) {
 	if got := coord.GetDiscoveryStatus().IntervalMin; got != maxDiscoveryIntervalMin {
 		t.Errorf("expected the interval of the status to be limited to %d, got %d", maxDiscoveryIntervalMin, got)
 	}
+	inStore := st.GetSettings().DiscoveryIntervalMin
+	if inStore != maxDiscoveryIntervalMin {
+		t.Errorf("expected the interval of the store to be limited to %d, got %d", maxDiscoveryIntervalMin, inStore)
+	}
 	now := time.Now()
-	coord.discMu.Lock()
-	coord.lastFullSweep = now
-	coord.updateNextRunUnsafe(st.GetSettings().DiscoveryIntervalMin)
-	next := coord.discoveryStatus.NextRun
-	coord.discMu.Unlock()
-	if next == nil || !next.After(now) {
-		t.Errorf("expected the next run after the last full sweep (%v), got %v", now, next)
+	for _, intervalMin := range []int{inStore, 9000000000000000000, math.MaxInt} {
+		coord.discMu.Lock()
+		coord.lastFullSweep = now
+		coord.updateNextRunUnsafe(intervalMin)
+		next := coord.discoveryStatus.NextRun
+		coord.discMu.Unlock()
+		if next == nil || !next.After(now) {
+			t.Errorf("updateNextRunUnsafe(%d): expected the next run after the last full sweep (%v), got %v", intervalMin, now, next)
+		}
 	}
 }
 

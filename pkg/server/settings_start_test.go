@@ -99,14 +99,21 @@ func TestSavedSettingsOutsideTheirRangesAreCorrectedAtTheStart(t *testing.T) {
 	if got := coord.GetDiscoveryStatus().IntervalMin; got != settingsInTheirRanges.DiscoveryIntervalMin {
 		t.Errorf("the discovery interval in use is %d minutes, expected %d", got, settingsInTheirRanges.DiscoveryIntervalMin)
 	}
-	// The log names each setting that DINIS changed, with the two values
-	for _, want := range []string{
-		"maxMetricHosts: 100 → 500", "intervalSec: 0.1 → 0.5", "timeoutMs: 99999 → 30000",
-		"discoveryIntervalMin: 999999999 → 525600",
-	} {
-		if !strings.Contains(logged.String(), want) {
-			t.Errorf("expected the log to have %q, got: %s", want, logged.String())
+	// The log names each setting that DINIS changed, with the two values: one line for each
+	// of the 9 settings with a range. autoDiscovery has no range and no line.
+	changes := []string{
+		"concurrency: 50000 → 10000", "confirmProbeSec: 999999 → 3600",
+		"discoveryIntervalMin: 999999999 → 525600", "downProbeIntervalSec: 999999 → 86400",
+		"failThreshold: 500 → 100", "intervalSec: 0.1 → 0.5", "maxMetricHosts: 100 → 500",
+		"recoveryThreshold: 500 → 100", "timeoutMs: 99999 → 30000",
+	}
+	for _, want := range changes {
+		if !strings.Contains(logged.String(), "DINIS uses the nearest value in the range: "+want+"\n") {
+			t.Errorf("expected the log to have a line that ends with %q, got: %s", want, logged.String())
 		}
+	}
+	if got := strings.Count(logged.String(), "A saved setting is outside its range"); got != len(changes) {
+		t.Errorf("the log has %d lines about a saved setting outside its range, expected %d: %s", got, len(changes), logged.String())
 	}
 }
 

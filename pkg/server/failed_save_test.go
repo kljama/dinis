@@ -50,7 +50,8 @@ func newServerWithDataFile(t *testing.T) (*Server, *Coordinator, string) {
 }
 
 // newServerFromDataFile returns a server that starts with a copy of a data file. It is much
-// faster than newServerWithDataFile: DINIS reads the file and saves nothing.
+// faster than newServerWithDataFile: DINIS reads the file, and it saves nothing if each
+// setting of the file is in its range.
 func newServerFromDataFile(t *testing.T, content []byte) (*Server, *Coordinator, string) {
 	t.Helper()
 	dataPath := filepath.Join(t.TempDir(), "dinis.json")
