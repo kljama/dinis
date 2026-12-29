@@ -3,19 +3,37 @@ name: CI
 # No paths-ignore: the three jobs are required status checks of the branch main. GitHub
 # cannot merge a pull request that gets no run of a required check, so CI also runs for a
 # change of only the documentation.
+#
+# The branch protection of main has the names of the three jobs ("Go Lint & Tests",
+# "Validate Docker & Nginx", "E2E Integration Test"). After a change of a name, GitHub waits
+# for a check with the old name, and no pull request can be merged. Change the name in the
+# branch protection in the same step.
 on:
   push:
     branches: [ main ]
   pull_request:
     branches: [ main ]
 
+# The jobs only read the repository
+permissions:
+  contents: read
+
+# A new commit of a pull request stops the run of its older commit. A run for the branch
+# main is never stopped: each commit of main gets its result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Go Lint & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
+      # Each action has the commit of its release, with the version in the comment.
+      # Dependabot updates the two together.
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Test with the Go version of the Docker builder stage. Dependabot updates the
       # Dockerfile only, so CI reads the version from there and never drifts.
@@ -31,10 +49,12 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.go-version.outputs.version }}
           check-latest: true
+          # The module of DINIS has no go.sum. The key of the cache comes from the tools.
+          cache-dependency-path: tools/go.sum
 
       - name: Verify Code Formatting (gofmt)
         run: |
@@ -48,11 +68,31 @@ jobs:
       - name: Static Analysis (go vet)
         run: go vet ./...
 
+      # The other steps build for amd64, where an int has 64 bits. With 32 bits, a constant
+      # above 2147483647 in a place for an int does not compile.
+      - name: Static Analysis for a 32-bit Platform (go vet)
+        run: GOARCH=386 go vet ./...
+
+      # staticcheck and govulncheck are not part of Go. The module in tools/ has their
+      # versions, and Dependabot updates them.
+      - name: Static Analysis (staticcheck)
+        run: go tool -modfile=tools/go.mod staticcheck ./...
+
+      # govulncheck fails for a known vulnerability in code that DINIS calls. This job has the
+      # newest release of the Go line of the Dockerfile (check-latest above).
+      - name: Known Vulnerabilities (govulncheck)
+        run: go tool -modfile=tools/go.mod govulncheck ./...
+
       - name: Enable ICMP Socket Access
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 
+      # -count=1: Go does not take the result of a test from the cache of an earlier run
       - name: Run Tests with Race Detector
-        run: go test -v -race -coverprofile=coverage.txt -covermode=atomic ./...
+        run: go test -count=1 -v -race -coverprofile=coverage.txt -covermode=atomic ./...
+
+      # The race detector does not support a 32-bit platform
+      - name: Run Tests for a 32-bit Platform
+        run: GOARCH=386 CGO_ENABLED=0 go test -count=1 ./...
 
       - name: Run Alert Benchmarks
         run: go test -bench=. -run=^$ ./pkg/alerts
@@ -60,9 +100,10 @@ jobs:
   validate-configs:
     name: Validate Docker & Nginx
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Validate Nginx Configuration
         run: |
@@ -101,6 +142,7 @@ jobs:
   e2e:
     name: E2E Integration Test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [test, validate-configs]
     env:
       # The stack publishes its ports only on 127.0.0.1. On some runners, a process of the
@@ -112,7 +154,7 @@ jobs:
       NGINX_EXPLORER_PORT: 127.0.0.1:8888
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Enable Host ICMP Capabilities
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
@@ -144,7 +186,7 @@ jobs:
           curl -f -s http://localhost:8181/health || exit 1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
 
