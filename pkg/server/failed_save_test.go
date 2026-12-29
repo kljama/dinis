@@ -2,10 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -142,39 +145,53 @@ func difference(nameA, a, nameB, b string) string {
 	return nameA + ": ..." + part(a) + "...\n" + nameB + ": ..." + part(b) + "..."
 }
 
+// replacementConfigFile is a configuration file that changes the settings, the CIDRs and the
+// exclusion rules of the data file of newServerWithDataFile.
+const replacementConfigFile = `{"version": 1, "settings": {"intervalSec": 30, "discoveryIntervalMin": 7, "maxMetricHosts": 777},
+		"cidrs": [{"cidr": "203.0.113.0/30", "description": "only this one", "enabled": true}],
+		"exclusions": []}`
+
+// requestsThatSave has a request for each place in which a handler saves a change of an
+// operator. Each request changes the data file of newServerWithDataFile. No URL has a
+// query.
+var requestsThatSave = []struct {
+	name, method, url, body string
+}{
+	{"add a CIDR", http.MethodPost, "/api/cidrs", `{"cidr":"203.0.113.0/30","description":"new"}`},
+	{"change a CIDR", http.MethodPut, "/api/cidrs", `{"cidr":"192.0.2.0/28","description":"changed","enabled":false}`},
+	{"delete a CIDR", http.MethodDelete, "/api/cidrs", `{"cidr":"192.0.2.0/28"}`},
+	{"delete a single-IP CIDR with its host", http.MethodDelete, "/api/cidrs", `{"cidr":"198.51.100.7/32"}`},
+	{"add an exclusion rule", http.MethodPost, "/api/exclusions", `{"rule":"192.0.2.3","reason":"new"}`},
+	{"delete an exclusion rule", http.MethodDelete, "/api/exclusions", `{"rule":"192.0.2.9"}`},
+	{"change the text of a host", http.MethodPut, "/api/hosts/192.0.2.5/meta", `{"alias":"changed","notes":"changed"}`},
+	{"import the text of hosts", http.MethodPost, "/api/hosts/import", "ip,alias,notes\n192.0.2.5,imported,from a file\n192.0.2.6,second,x\n"},
+	{"change the settings", http.MethodPut, "/api/settings", `{"intervalSec":5,"autoDiscovery":false,"discoveryIntervalMin":7,"maxMetricHosts":777}`},
+	{"stop monitoring a host", http.MethodDelete, "/api/hosts/192.0.2.5/enrollment", ""},
+	{"make a host a static target", http.MethodPost, "/api/hosts/192.0.2.6/promote", ""},
+	{"apply a configuration file", http.MethodPost, "/api/config", replacementConfigFile},
+}
+
+// seedDataFile returns the content of the data file of newServerWithDataFile. A test gives it
+// to newServerFromDataFile, so that each of its requests gets its own server with this data.
+func seedDataFile(t *testing.T) []byte {
+	t.Helper()
+	_, _, seedPath := newServerWithDataFile(t)
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seed
+}
+
 // A request that changes data gets 500 if DINIS cannot save the change. Then the change
 // must not be made: DINIS has the data of before in memory, it monitors the same hosts, the
 // probe engine and the discovery schedule have the settings of before, and the next save
 // that works does not write the change to the data file. Before, DINIS answered 500 and
 // kept the change in memory, and the next save wrote it.
 func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
-	const configFile = `{"version": 1, "settings": {"intervalSec": 30, "discoveryIntervalMin": 7, "maxMetricHosts": 777},
-		"cidrs": [{"cidr": "203.0.113.0/30", "description": "only this one", "enabled": true}],
-		"exclusions": []}`
+	seed := seedDataFile(t)
 
-	// Each request gets its own server, which starts with a copy of this data file
-	_, _, seedPath := newServerWithDataFile(t)
-	seed, err := os.ReadFile(seedPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, tc := range []struct {
-		name, method, url, body string
-	}{
-		{"add a CIDR", http.MethodPost, "/api/cidrs", `{"cidr":"203.0.113.0/30","description":"new"}`},
-		{"change a CIDR", http.MethodPut, "/api/cidrs", `{"cidr":"192.0.2.0/28","description":"changed","enabled":false}`},
-		{"delete a CIDR", http.MethodDelete, "/api/cidrs", `{"cidr":"192.0.2.0/28"}`},
-		{"delete a single-IP CIDR with its host", http.MethodDelete, "/api/cidrs", `{"cidr":"198.51.100.7/32"}`},
-		{"add an exclusion rule", http.MethodPost, "/api/exclusions", `{"rule":"192.0.2.3","reason":"new"}`},
-		{"delete an exclusion rule", http.MethodDelete, "/api/exclusions", `{"rule":"192.0.2.9"}`},
-		{"change the text of a host", http.MethodPut, "/api/hosts/192.0.2.5/meta", `{"alias":"changed","notes":"changed"}`},
-		{"import the text of hosts", http.MethodPost, "/api/hosts/import", "ip,alias,notes\n192.0.2.5,imported,from a file\n192.0.2.6,second,x\n"},
-		{"change the settings", http.MethodPut, "/api/settings", `{"intervalSec":5,"autoDiscovery":false,"discoveryIntervalMin":7,"maxMetricHosts":777}`},
-		{"stop monitoring a host", http.MethodDelete, "/api/hosts/192.0.2.5/enrollment", ""},
-		{"make a host a static target", http.MethodPost, "/api/hosts/192.0.2.6/promote", ""},
-		{"apply a configuration file", http.MethodPost, "/api/config", configFile},
-	} {
+	for _, tc := range requestsThatSave {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, coord, dataPath := newServerFromDataFile(t, seed)
 			savedBefore, runningBefore := stateInMemory(t, coord)
@@ -223,6 +240,88 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 				t.Errorf("the data file has the change of the request that got 500\n%s", difference("before", before, "in file", got))
 			}
 		})
+	}
+}
+
+// The text of a save error has the path of the data file. A request that DINIS cannot save
+// must not get it: the answer has a text of DINIS, with the error of the operating system
+// and no path. The log gets one line with the request and the full error. Before, the
+// answer was the text of the save error, and DINIS wrote a line to the log for only 2 of
+// these requests.
+func TestRequestThatCannotBeSavedGetsNoPathAndWritesTheLog(t *testing.T) {
+	seed := seedDataFile(t)
+	wantAnswer := "DINIS cannot save the change (" + syscall.EISDIR.Error() + "), and it did not make the change. The log of DINIS has the full error."
+
+	for _, tc := range requestsThatSave {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, dataPath := newServerFromDataFile(t, seed)
+			logged := captureLog(t)
+
+			// Each save fails: the store cannot make its temporary file, because a directory
+			// has that name
+			tmp := dataPath + ".tmp"
+			if err := os.Mkdir(tmp, 0755); err != nil {
+				t.Fatal(err)
+			}
+			rec := serve(srv, tc.method, tc.url, tc.body)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("expected 500, got %d: %s", rec.Code, rec.Body.String())
+			}
+
+			var answer struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+				t.Fatalf("the answer is not JSON: %v: %s", err, rec.Body.String())
+			}
+			if answer.Error != wantAnswer {
+				t.Errorf("the answer has the error %q, expected %q", answer.Error, wantAnswer)
+			}
+			for _, part := range []string{filepath.Dir(dataPath), filepath.Base(dataPath), ".tmp"} {
+				if strings.Contains(rec.Body.String(), part) {
+					t.Errorf("the answer has %q, a part of the path of the data file: %s", part, rec.Body.String())
+				}
+			}
+
+			// The log has the request and the full error, with the path
+			wantLine := fmt.Sprintf("[DINIS] Cannot save the change of the request %s %q: failed to create tmp file: open %s: %s. DINIS did not make the change.\n", tc.method, tc.url, tmp, syscall.EISDIR.Error())
+			if got := logged.String(); !strings.HasSuffix(got, wantLine) || strings.Count(got, "\n") != 1 {
+				t.Errorf("expected one line in the log, which ends with %q, got %d lines: %s", wantLine, strings.Count(got, "\n"), got)
+			}
+		})
+	}
+}
+
+// The handler of /api/hosts/ does not look at the text after the action of a path, so a
+// client decides the length and the content of such a path. The line in the log for a
+// failed save has only the start of the path, in quotes. So a client cannot write a line of
+// its own to the log, and it cannot make the log grow fast while saves fail.
+func TestFailedSaveLogsOnlyTheStartOfALongPath(t *testing.T) {
+	srv, _, dataPath := newServerWithDataFile(t)
+	logged := captureLog(t)
+	if err := os.Mkdir(dataPath+".tmp", 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	url := "/api/hosts/192.0.2.5/meta/%0A2026%2F12%2F29%20%5BDINIS%5D%20a%20line%20of%20the%20client/" + strings.Repeat("a", 5000) + "/the-end-of-the-path"
+	rec := serve(srv, http.MethodPut, url, `{"alias":"changed"}`)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	got := logged.String()
+	if strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, ". DINIS did not make the change.\n") {
+		t.Fatalf("expected one line in the log, got %d lines: %.500q", strings.Count(got, "\n"), got)
+	}
+	wantStart := `[DINIS] Cannot save the change of the request PUT "/api/hosts/192.0.2.5/meta/\n2026/12/29 [DINIS] a line of the client/aaaa`
+	if !strings.Contains(got, wantStart) {
+		t.Errorf("expected the line of the log to have %q, got: %.500q", wantStart, got)
+	}
+	if strings.Contains(got, "the-end-of-the-path") {
+		t.Errorf("the log has the end of a path of %d characters: %.500q", len(url), got)
+	}
+	if len(got) > 1000 {
+		t.Errorf("the line of the log has %d characters for a path of %d characters, expected only the start of the path", len(got), len(url))
 	}
 }
 

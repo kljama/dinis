@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"dinis/pkg/alerts"
@@ -2132,6 +2133,49 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// saveErrorAnswer returns the text of the 500 answer for a change that DINIS cannot save.
+// The text of a save error has the path of the data file, and a client of the API does not
+// get it. The answer has only the error of the operating system (for example "no space left
+// on device"): that is a fixed text of the system, and it tells the operator what to
+// correct. The log has the full error.
+func saveErrorAnswer(err error) string {
+	cause := ""
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		cause = " (" + errno.Error() + ")"
+	}
+	return "DINIS cannot save the change" + cause + ", and it did not make the change. The log of DINIS has the full error."
+}
+
+// maxLoggedPathLen is the maximum length of the path of a request in a line of the log, in
+// bytes. The longest path of the API has fewer than 100 bytes.
+const maxLoggedPathLen = 200
+
+// loggedPath returns the path of a request for a line of the log: in quotes, and only its
+// first maxLoggedPathLen bytes. A client decides the content and the length of a path: the
+// handler of /api/hosts/ does not look at the text after the action. In quotes, a line
+// break of the path cannot start a new line in the log. With the maximum, one request
+// cannot write a long text to the log: the result has a maximum of 4*maxLoggedPathLen+5
+// bytes, because a byte that is not part of a printable character can become 4 characters
+// in quotes.
+func loggedPath(r *http.Request) string {
+	path := r.URL.Path
+	if len(path) <= maxLoggedPathLen {
+		return strconv.Quote(path)
+	}
+	return strconv.Quote(path[:maxLoggedPathLen]) + "..."
+}
+
+// writeSaveError answers a request whose change DINIS cannot save: 500 with the text of
+// saveErrorAnswer. It also writes the request and the full error to the log, because the
+// answer does not have the full error. The store makes a change of an operator only if it
+// can save the change (changeUnsafe in pkg/store), so the two texts say that DINIS did not
+// make the change. Each such request gets its own line: the number of lines has no limit.
+func writeSaveError(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("[DINIS] Cannot save the change of the request %s %s: %v. DINIS did not make the change.", r.Method, loggedPath(r), err)
+	writeError(w, http.StatusInternalServerError, saveErrorAnswer(err))
+}
+
 // errDataAfterJSONValue is the error for a request body with data after its JSON value.
 var errDataAfterJSONValue = errors.New("the body has data after the JSON value")
 
@@ -2828,8 +2872,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if err := s.coord.store.RemoveDiscoveredHost(ip); err != nil {
-			log.Printf("[DINIS] Error removing host %s: %v", ip, err)
-			writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to un-enroll host: %v", err))
+			writeSaveError(w, r, err)
 			return
 		}
 		// The rebuild stops monitoring the host and closes its alert (reason "removed")
@@ -2878,8 +2921,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			LastDiscovered: now,
 			IsStatic:       true,
 		}); err != nil {
-			log.Printf("[DINIS] Error promoting host %s: %v", ip, err)
-			writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to promote host: %v", err))
+			writeSaveError(w, r, err)
 			return
 		}
 		s.coord.RebuildTargetList()
@@ -2914,7 +2956,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, h)
@@ -2982,7 +3024,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.store.AddOrUpdateCIDR(cidrCfg); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 
@@ -3058,7 +3100,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.store.AddOrUpdateCIDR(*targetCfg); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 
@@ -3084,7 +3126,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.DeleteCIDR(cidr); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 
@@ -3142,7 +3184,7 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.store.AddOrUpdateExclusion(exclCfg); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 
@@ -3172,7 +3214,7 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusNotFound, fmt.Sprintf("No exclusion rule %q", rule))
 				return
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 
@@ -3495,7 +3537,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		req = normalizeSettings(req)
 
 		if err := s.coord.applySettings(req); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeSaveError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, req)
