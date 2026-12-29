@@ -6,41 +6,99 @@ import (
 )
 
 // listenAddress makes the address of the listener from -host and -port. An IPv6 address
-// can have brackets or not.
+// without brackets gets brackets. Each other host is used as it is, also if it is not
+// valid: the listener then refuses it, as before.
 func TestListenAddress(t *testing.T) {
 	for _, tc := range []struct {
 		host string
 		port int
 		want string
-		// valid: net.SplitHostPort accepts the address
-		valid bool
 	}{
-		{"0.0.0.0", 8080, "0.0.0.0:8080", true},
-		{"127.0.0.1", 9000, "127.0.0.1:9000", true},
-		{"localhost", 8080, "localhost:8080", true},
+		{"0.0.0.0", 8080, "0.0.0.0:8080"},
+		{"127.0.0.1", 9000, "127.0.0.1:9000"},
+		{"localhost", 8080, "localhost:8080"},
 		// No host: all interfaces
-		{"", 8080, ":8080", true},
-		{"::1", 8080, "[::1]:8080", true},
-		{"[::1]", 8080, "[::1]:8080", true},
-		{"::", 80, "[::]:80", true},
-		{"[::]", 80, "[::]:80", true},
-		{"fe80::1%eth0", 8080, "[fe80::1%eth0]:8080", true},
-		{"[fe80::1%eth0]", 8080, "[fe80::1%eth0]:8080", true},
-		// listenAddress does not remove spaces: the host is used as it is
-		{" 127.0.0.1", 8080, " 127.0.0.1:8080", true},
-		{" ", 8080, " :8080", true},
-		// Only a complete pair of brackets is removed. This address is not valid, and the
-		// listener refuses it.
-		{"[::1", 8080, "[[::1]:8080", false},
+		{"", 8080, ":8080"},
+		// An IPv6 address without brackets gets brackets
+		{"::1", 8080, "[::1]:8080"},
+		{"::", 80, "[::]:80"},
+		{"fe80::1%eth0", 8080, "[fe80::1%eth0]:8080"},
+		// A host that starts with a bracket is used as it is
+		{"[::1]", 8080, "[::1]:8080"},
+		{"[::]", 80, "[::]:80"},
+		{"[fe80::1%eth0]", 8080, "[fe80::1%eth0]:8080"},
+		{"[127.0.0.1]", 8080, "[127.0.0.1]:8080"},
+		{"[]", 8080, "[]:8080"},
+		{"[[]]", 8080, "[[]]:8080"},
+		{"[[127.0.0.1]]", 8080, "[[127.0.0.1]]:8080"},
+		{"[[::1]]", 8080, "[[::1]]:8080"},
+		{"[::1", 8080, "[::1:8080"},
+		// listenAddress does not remove spaces
+		{" 127.0.0.1", 8080, " 127.0.0.1:8080"},
+		{" ", 8080, " :8080"},
+		// A host with a port is not an address. It has a colon, so it gets brackets, and the
+		// listener then looks for a host with the name "127.0.0.1:9000".
+		{"127.0.0.1:9000", 8080, "[127.0.0.1:9000]:8080"},
 	} {
-		got := listenAddress(tc.host, tc.port)
-		if got != tc.want {
+		if got := listenAddress(tc.host, tc.port); got != tc.want {
 			t.Errorf("listenAddress(%q, %d) = %q, expected %q", tc.host, tc.port, got, tc.want)
 		}
-		if _, _, err := net.SplitHostPort(got); (err == nil) != tc.valid {
-			t.Errorf("listenAddress(%q, %d) = %q: net.SplitHostPort gives the error %v, expected a valid address: %v", tc.host, tc.port, got, err, tc.valid)
-		}
 	}
+}
+
+// FuzzListenAddress checks that listenAddress never gives the listener another host than
+// the host of the operator. For example, it must not make an address with no host from a
+// host that DINIS refused: no host is all interfaces, and by default DINIS has no
+// authentication.
+//
+// The test compares the address with the address that DINIS made before (host:port). The
+// two can be different only if net.SplitHostPort refuses the old address, as for
+// "-host ::1": DINIS did not start with such a host. net.SplitHostPort then also refuses
+// the new address, or the host of the new address is exactly the text of the operator.
+//
+// A first version of listenAddress removed a pair of brackets around each host. With
+// "-host [[]]" the address was then "[]:8080", which has no host, and DINIS listened on
+// all interfaces. With the old address "[[]]:8080", DINIS does not start.
+//
+// go test runs the hosts of the list. To look for more hosts:
+//
+//	go test -run '^$' -fuzz '^FuzzListenAddress$' -fuzztime 30s .
+func FuzzListenAddress(f *testing.F) {
+	for _, host := range []string{
+		// Hosts that worked before
+		"", "0.0.0.0", "127.0.0.1", "192.0.2.10", "localhost", "dinis.example",
+		"[::1]", "[::]", "[fe80::1%eth0]", "[2001:db8::1]",
+		"[]", "[0.0.0.0]", "[127.0.0.1]", "[localhost]",
+		// IPv6 addresses without brackets
+		"::1", "::", "fe80::1%eth0", "2001:db8::1", "::ffff:192.0.2.1",
+		// Spaces and a tab
+		" ", "  ", " 127.0.0.1", "127.0.0.1 ", " ::1", "::1 ", " [::1]", "[::1] ", "\u0009",
+		// More than one pair of brackets, and brackets with no pair
+		"[[]]", "[[0.0.0.0]]", "[[127.0.0.1]]", "[[localhost]]", "[[::1]]", "[[[]]]",
+		"[", "]", "][", "[::1", "::1]", "[]]", "[[]", "[::1]]", "[[::1]",
+		// A host with a port, a path, a list or a scheme
+		"127.0.0.1:9000", "[::1]:9000", "localhost:8080", ":", ":8080", "[]:8080",
+		"127.0.0.1/8", "127.0.0.1,::1", "http://127.0.0.1", "a:b", "[a:b]", "[:]", "a]:b[c",
+	} {
+		f.Add(host)
+	}
+	f.Fuzz(func(t *testing.T, host string) {
+		before := host + ":8080"
+		got := listenAddress(host, 8080)
+		if got == before {
+			return
+		}
+		if _, _, err := net.SplitHostPort(before); err == nil {
+			t.Fatalf("listenAddress(%q, 8080) = %q. The address before was %q, and net.SplitHostPort accepts it, so the address must not change", host, got, before)
+		}
+		gotHost, gotPort, err := net.SplitHostPort(got)
+		if err != nil {
+			return
+		}
+		if gotHost != host || gotPort != "8080" {
+			t.Fatalf("listenAddress(%q, 8080) = %q: the listener gets the host %q and the port %q, expected the host %q and the port 8080", host, got, gotHost, gotPort, host)
+		}
+	})
 }
 
 // listenerURL makes the text of the log line from the address of the listener. For a

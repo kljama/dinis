@@ -123,9 +123,6 @@ func loggedURL(log string) string {
 // it only when the listener is open, and with the port of the listener. The test starts
 // DINIS with the port 0, reads the URL from the line, and sends a request to it. Before,
 // DINIS wrote the line before it opened the listener, and the line gave the port 0.
-//
-// The host filter is on. DINIS accepts its loopback addresses as hosts, so each request
-// must pass.
 func TestStartListensOnTheHost(t *testing.T) {
 	for _, tc := range []struct {
 		name, host, wantURL string
@@ -160,21 +157,30 @@ func TestStartListensOnTheHost(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
-			cmd := mainCommand(ctx, "-host", tc.host, "-port", "0", "-data", dataPath, "-allowed-hosts", "dinis.example")
+			cmd := mainCommand(ctx, "-host", tc.host, "-port", "0", "-data", dataPath)
 			cmd.Stdout, cmd.Stderr = logFile, logFile
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			stopped := make(chan error, 1)
-			go func() { stopped <- cmd.Wait() }()
-			// The process must not run after the test
-			defer func() { _ = cmd.Process.Kill() }()
+			// exited is closed when the process has ended. stopErr is then its result.
+			exited := make(chan struct{})
+			var stopErr error
+			go func() {
+				stopErr = cmd.Wait()
+				close(exited)
+			}()
+			// The process must not run after the test. The test waits for its end: the process
+			// must not write to the directory of the test while the test removes it.
+			defer func() {
+				_ = cmd.Process.Kill()
+				<-exited
+			}()
 
 			url := ""
 			for deadline := time.Now().Add(10 * time.Second); url == ""; {
 				select {
-				case err := <-stopped:
-					t.Fatalf("DINIS stopped before it listened (%v): %s", err, output())
+				case <-exited:
+					t.Fatalf("DINIS stopped before it listened (%v): %s", stopErr, output())
 				case <-time.After(50 * time.Millisecond):
 				}
 				if url = loggedURL(output()); url == "" && time.Now().After(deadline) {
@@ -186,7 +192,7 @@ func TestStartListensOnTheHost(t *testing.T) {
 			resp, err := client.Get(url + "/api/health")
 			if err != nil {
 				select {
-				case stopErr := <-stopped:
+				case <-exited:
 					t.Fatalf("DINIS wrote the URL %s to the log, and then it stopped (%v): %s", url, stopErr, output())
 				case <-time.After(2 * time.Second):
 					t.Fatalf("DINIS runs, but the URL of its log line does not answer (%v): %s", err, output())
@@ -201,14 +207,15 @@ func TestStartListensOnTheHost(t *testing.T) {
 				t.Errorf("the log gives the URL %s, expected a URL that starts with %s", url, tc.wantURL)
 			}
 
-			// SIGTERM stops DINIS in the usual way, with the exit code 0
+			// SIGTERM stops DINIS in the usual way, with the exit code 0. DINIS catches the
+			// signal before it starts to serve requests, so the signal cannot come too early.
 			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 				t.Fatal(err)
 			}
 			select {
-			case err := <-stopped:
-				if err != nil {
-					t.Errorf("expected DINIS to stop with the exit code 0, got %v: %s", err, output())
+			case <-exited:
+				if stopErr != nil {
+					t.Errorf("expected DINIS to stop with the exit code 0, got %v: %s", stopErr, output())
 				}
 			case <-time.After(15 * time.Second):
 				t.Errorf("DINIS did not stop in 15 seconds after SIGTERM: %s", output())

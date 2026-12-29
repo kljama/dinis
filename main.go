@@ -63,13 +63,20 @@ func filterFlag(value string) ([]string, error) {
 
 // listenAddress returns the address on which DINIS listens. An IPv6 address can have
 // brackets or not: "::1" and "[::1]" give "[::1]:port". Before, DINIS made the address as
-// host:port, and "-host ::1" stopped it with "too many colons in address". The function
-// changes nothing else in the host (spaces stay, for example): if the listener refused a
-// host before, and the host is not an IPv6 address, the listener still refuses it.
+// host:port, and "-host ::1" stopped it with "too many colons in address".
+//
+// The address is different from host:port only for a host that has a colon and does not
+// start with a bracket. Before, DINIS always stopped with such a host. Now the listener
+// gets exactly this host: an IPv6 address works, and the listener looks for each other
+// text as a name. For each other host, also a host that is not valid, the address is the
+// same as before. So listenAddress never gives the listener another host than the value of
+// the operator. (A first version removed a pair of brackets around each host. "[[]]" then
+// gave "[]:port", which is an address with no host: all interfaces.)
 func listenAddress(host string, port int) string {
-	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		host = host[1 : len(host)-1]
+	if strings.HasPrefix(host, "[") {
+		return host + ":" + strconv.Itoa(port)
 	}
+	// net.JoinHostPort puts a host with a colon in brackets
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
@@ -218,6 +225,11 @@ func main() {
 		log.Fatalf("[DINIS] Cannot listen on %q (-host, DINIS_HOST, -port, DINIS_PORT): %v", addr, err)
 	}
 
+	// Catch SIGINT and SIGTERM before the monitoring starts. A signal that comes during the
+	// start then stops DINIS in the usual way, with the final save.
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+
 	coord.Start()
 	if influxWriter != nil {
 		defer influxWriter.Stop()
@@ -243,8 +255,6 @@ func main() {
 	}()
 
 	// Graceful shutdown on SIGINT / SIGTERM
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	<-sigChan
 
 	log.Println("[DINIS] Shutting down gracefully...")
