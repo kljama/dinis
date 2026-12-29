@@ -161,7 +161,14 @@ jobs:
         run: GOARCH=386 CGO_ENABLED=0 go test -count=1 ./...
 
       # The tests with the build tag "netns" need a raw socket and a network with addresses
-      # that do not answer. scripts/netns-test.sh makes them in a network namespace of its own.
+      # that do not answer. scripts/netns-test.sh makes them in a network namespace of its own,
+      # and for that it needs a new user namespace. The runner does not permit it
+      # (kernel.apparmor_restrict_unprivileged_userns is 1 on Ubuntu 26.04), and the script
+      # stops. This step permits it on the runner, which is a virtual machine for this job
+      # only.
+      - name: Permit User Namespaces on the Runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # A test of that file skips if it does not find its network, and "go test" also passes
       # if the -run pattern of the script matches no test. So this step counts: each test
       # function with the name TestNetns... must pass.
