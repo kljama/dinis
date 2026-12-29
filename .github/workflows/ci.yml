@@ -231,8 +231,9 @@ jobs:
       # with tokens, the data file, the TLS key of nginx. This step makes the files of this
       # kind that the checkout does not have. It fails if the build context has a file that
       # is not Go code, or if it does not have each file of the Go code (DINIS embeds the
-      # files of the dashboard, and a build without one of them gives no error). The second
-      # check is the complete one: it also fails if the pattern of the first one is wrong.
+      # files of the dashboard, and a build without one of them gives no error). If grep
+      # cannot read the pattern of the Go code, the first check finds no file; the second
+      # check fails then, because its list of the Go code is empty.
       # A build with only "COPY . /" and a local output writes the files of the context to a
       # directory.
       - name: Files of the Docker Build Context

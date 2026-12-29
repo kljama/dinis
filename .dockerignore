@@ -1,5 +1,6 @@
-# The Docker build of DINIS needs only the Go code: go.mod, the Go files of this
-# directory, and pkg/ (with the files of the dashboard, which DINIS embeds).
+# The Docker build of DINIS needs only the Go code: go.mod (and go.sum, if there is one),
+# the Go files of this directory, and pkg/ (with the files of the dashboard, which DINIS
+# embeds).
 #
 # The build context has only these names. All other files and directories of this
 # directory stay out of it. On the system of a user that is, for example, .git, .env (it
