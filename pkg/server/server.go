@@ -2654,11 +2654,6 @@ func getSubnetGroupKeyAndParent(h *pinger.HostState) (subnetKey string, parentCI
 	return cidr, cidr
 }
 
-func getSubnetGroupKey(h *pinger.HostState) string {
-	key, _ := getSubnetGroupKeyAndParent(h)
-	return key
-}
-
 func (s *Server) handleSubnetsMatrix(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")

@@ -1656,11 +1656,6 @@ func TestCIDRIntervalEndpointsAndSSEHeartbeat(t *testing.T) {
 	coord.Start()
 	defer coord.Stop()
 
-	sseReq := httptest.NewRequest(http.MethodGet, "/api/stream", nil)
-	sseCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	sseReq = sseReq.WithContext(sseCtx)
-
 	sseServer := httptest.NewServer(srv)
 	defer sseServer.Close()
 

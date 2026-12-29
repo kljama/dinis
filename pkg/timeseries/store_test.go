@@ -943,7 +943,7 @@ func TestRollupDueBucketsBackwardClockJump(t *testing.T) {
 		t.Fatalf("expected nextEnd to realign to %v after backward clock jump, got %v", wantNext, next)
 	}
 	// Bucket 12:00 rolls up as soon as 12:01 + grace arrives instead of stalling for 10 minutes
-	next = rollupDueBuckets(wantNext.Add(defaultRollupGrace), next, time.Minute, defaultRollupGrace, record)
+	rollupDueBuckets(wantNext.Add(defaultRollupGrace), next, time.Minute, defaultRollupGrace, record)
 	if len(got) != 1 || !got[0].Equal(base.Add(-10*time.Minute)) {
 		t.Fatalf("expected bucket 12:00 to roll up immediately after realigning, got %v", got)
 	}

@@ -8,6 +8,15 @@ updates:
       go-modules:
         patterns: ["*"]
 
+  # staticcheck and govulncheck for CI: a module of its own, not a dependency of DINIS
+  - package-ecosystem: "gomod"
+    directory: "/tools"
+    schedule:
+      interval: "weekly"
+    groups:
+      go-tools:
+        patterns: ["*"]
+
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
