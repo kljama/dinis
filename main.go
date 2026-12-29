@@ -37,6 +37,15 @@ func envIntOrDefault(key string, fallback int) int {
 	return fallback
 }
 
+// splitList returns the items of a list with commas, without the spaces around each item.
+func splitList(list string) []string {
+	items := strings.Split(list, ",")
+	for i := range items {
+		items[i] = strings.TrimSpace(items[i])
+	}
+	return items
+}
+
 func main() {
 	portFlag := flag.Int("port", envIntOrDefault("DINIS_PORT", 8080), "HTTP Web UI and API listen port (DINIS_PORT)")
 	hostFlag := flag.String("host", envOrDefault("DINIS_HOST", "0.0.0.0"), "HTTP listen host address (DINIS_HOST)")
@@ -50,7 +59,7 @@ func main() {
 	allowedHostsFlag := flag.String("allowed-hosts", os.Getenv("DINIS_ALLOWED_HOSTS"), "Comma-separated list of allowed HTTP Host header values (DINIS_ALLOWED_HOSTS)")
 	allowedClientIPsFlag := flag.String("allowed-client-ips", os.Getenv("DINIS_ALLOWED_CLIENT_IPS"), "Comma-separated list of allowed client IPs/CIDRs for Web UI and API access (DINIS_ALLOWED_CLIENT_IPS)")
 	trustedProxiesFlag := flag.String("trusted-proxies", os.Getenv("DINIS_TRUSTED_PROXIES"), "Comma-separated list of trusted proxy IPs/CIDRs or preset ('docker'/'private') permitted to provide X-Forwarded-For/Host (DINIS_TRUSTED_PROXIES)")
-	allowedOriginsFlag := flag.String("allowed-origins", os.Getenv("DINIS_ALLOWED_ORIGINS"), "Comma-separated list of allowed CORS origins (DINIS_ALLOWED_ORIGINS)")
+	allowedOriginsFlag := flag.String("allowed-origins", os.Getenv("DINIS_ALLOWED_ORIGINS"), "Comma-separated list of origins of other web pages that can read the API in a browser (CORS) and change data; '*' accepts all origins (DINIS_ALLOWED_ORIGINS)")
 	maxMetricHostsFlag := flag.Int("max-metric-hosts", envIntOrDefault("DINIS_MAX_METRIC_HOSTS", 0), "Maximum hosts retained in the in-memory metric store; 0 keeps the stored setting (DINIS_MAX_METRIC_HOSTS)")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
@@ -58,6 +67,17 @@ func main() {
 	if *versionFlag {
 		fmt.Printf("DINIS ICMP Network Monitor v%s\n", version)
 		os.Exit(0)
+	}
+
+	// Check the access lists first. DINIS does not start with a list that has an invalid
+	// item, and a start that DINIS refuses must not open or change the data file.
+	allowedClientIPs := splitList(*allowedClientIPsFlag)
+	if err := server.CheckAllowedClientIPs(allowedClientIPs); err != nil {
+		log.Fatalf("[DINIS] Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): %v", err)
+	}
+	trustedProxies := splitList(*trustedProxiesFlag)
+	if err := server.CheckTrustedProxies(trustedProxies); err != nil {
+		log.Fatalf("[DINIS] Invalid trusted proxies (-trusted-proxies, DINIS_TRUSTED_PROXIES): %v", err)
 	}
 
 	// Resolve data directory
@@ -109,8 +129,7 @@ func main() {
 		log.Printf("[DINIS] InfluxDB export enabled -> %s (bucket: %s, retention: %d days)", *influxURLFlag, *influxBucketFlag, *influxRetentionFlag)
 	}
 
-	// Initialize HTTP server. The access lists are checked before the probes start: DINIS
-	// does not start with a list that has an invalid item.
+	// Initialize HTTP server
 	srvHandler := server.NewServer(coord, *staticFlag)
 	srvHandler.SetVersion(version)
 	if *apiTokenFlag != "" {
@@ -118,40 +137,26 @@ func main() {
 		log.Println("[DINIS] API token authentication enabled for REST endpoints")
 	}
 	if *allowedHostsFlag != "" {
-		hosts := strings.Split(*allowedHostsFlag, ",")
-		for i := range hosts {
-			hosts[i] = strings.TrimSpace(hosts[i])
-		}
+		hosts := splitList(*allowedHostsFlag)
 		srvHandler.SetAllowedHosts(hosts)
 		log.Printf("[DINIS] Allowed hosts configured: %v", hosts)
 	}
 	if *allowedOriginsFlag != "" {
-		origins := strings.Split(*allowedOriginsFlag, ",")
-		for i := range origins {
-			origins[i] = strings.TrimSpace(origins[i])
-		}
+		origins := splitList(*allowedOriginsFlag)
 		srvHandler.SetAllowedOrigins(origins)
 		log.Printf("[DINIS] Allowed CORS origins configured: %v", origins)
 	}
 	if *allowedClientIPsFlag != "" {
-		ips := strings.Split(*allowedClientIPsFlag, ",")
-		for i := range ips {
-			ips[i] = strings.TrimSpace(ips[i])
-		}
-		if err := srvHandler.SetAllowedClientIPs(ips); err != nil {
+		if err := srvHandler.SetAllowedClientIPs(allowedClientIPs); err != nil {
 			log.Fatalf("[DINIS] Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): %v", err)
 		}
-		log.Printf("[DINIS] Client IP filter configured: %v", ips)
+		log.Printf("[DINIS] Client IP filter configured: %v", allowedClientIPs)
 	}
 	if *trustedProxiesFlag != "" {
-		proxies := strings.Split(*trustedProxiesFlag, ",")
-		for i := range proxies {
-			proxies[i] = strings.TrimSpace(proxies[i])
-		}
-		if err := srvHandler.SetTrustedProxies(proxies); err != nil {
+		if err := srvHandler.SetTrustedProxies(trustedProxies); err != nil {
 			log.Fatalf("[DINIS] Invalid trusted proxies (-trusted-proxies, DINIS_TRUSTED_PROXIES): %v", err)
 		}
-		log.Printf("[DINIS] Trusted proxies configured: %v", proxies)
+		log.Printf("[DINIS] Trusted proxies configured: %v", trustedProxies)
 	}
 
 	coord.Start()
