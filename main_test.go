@@ -97,9 +97,20 @@ func TestFilterFlag(t *testing.T) {
 		{"", 0, false},
 		{"a", 1, false},
 		{"a, b,", 2, false},
+		{",a", 1, false},
+		{"*,", 1, false},
 		{",", 0, true},
 		{" ", 0, true},
 		{" , ,", 0, true},
+		// strings.TrimSpace also removes a tab (U+0009), a line end and a no-break space
+		{"\u0009", 0, true},
+		{"\n", 0, true},
+		{"\u00a0", 0, true},
+		{" ,\u0009,\u00a0", 0, true},
+		// It does not remove a zero-width space, so this value has one item. As a client IP,
+		// CheckAllowedClientIPs refuses the item. In the list of hosts, the item keeps the
+		// filter on.
+		{"\u200b", 1, false},
 	} {
 		items, err := filterFlag(tc.value)
 		if (err != nil) != tc.wantErr || len(items) != tc.items {

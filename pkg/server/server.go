@@ -1479,6 +1479,10 @@ func (s *Server) SetAllowedOrigins(origins []string) {
 }
 
 // SetAllowedHosts configures explicit allowed Host header values for DNS rebinding protection.
+// A list with no item turns the filter off. A list with only empty items keeps the filter
+// on: DINIS then accepts only the loopback names. So a caller that removes the empty items
+// must not call it with the empty result of a value that was set. main stops the start for
+// such a value.
 func (s *Server) SetAllowedHosts(hosts []string) {
 	s.allowedHosts = hosts
 }
@@ -1701,8 +1705,9 @@ func (s *Server) isAllowedHostName(reqHost string) bool {
 	// Check against explicitly configured allowed hosts
 	for _, ah := range s.allowedHosts {
 		if strings.TrimSpace(ah) == "" {
-			// An empty item (for example from a comma at the end of the list) is not a host.
-			// It must not be equal to the empty host name of a Host header such as ":8080".
+			// An empty item is not a host. It must not be equal to the empty host name of a
+			// Host header such as ":8080". main removes the empty items of -allowed-hosts,
+			// so this is for another caller of SetAllowedHosts.
 			continue
 		}
 		if ah == "*" || strings.EqualFold(ah, reqHost) || strings.EqualFold(ah, hostName) {

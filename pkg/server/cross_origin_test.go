@@ -396,4 +396,18 @@ func TestClientIPFilterWithOnlyEmptyItemsIsAnError(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("no trusted proxy, client 172.30.0.5 with X-Forwarded-For of an allowed client: expected 403, got %d", rec.Code)
 	}
+
+	// With the proxy in the list, the same request is a request of the allowed client. So
+	// the 403 above came from the list that gives trust to no proxy.
+	if err := srv.SetTrustedProxies([]string{"172.30.0.5"}); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+	req.RemoteAddr = "172.30.0.5:40000"
+	req.Header.Set("X-Forwarded-For", "192.168.1.50")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("trusted proxy 172.30.0.5 with X-Forwarded-For of an allowed client: expected 200, got %d", rec.Code)
+	}
 }
