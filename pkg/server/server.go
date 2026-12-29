@@ -1749,14 +1749,9 @@ func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
 		return true
 	}
 
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-
 	// The origin is the host of the request (same host and port).
 	// If allowed hosts are configured, enforce that reqHost is in the allowed list.
-	if u.Host != "" && sameOriginHost(origin, reqHost) {
+	if sameOriginHost(origin, reqHost) {
 		if len(s.allowedHosts) > 0 && !s.isAllowedHostName(reqHost) {
 			return false
 		}
@@ -1769,16 +1764,19 @@ func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
 // sameOriginHost reports if the host of the origin is the host of the request. The two can
 // have a different form: a host name has no case, and each of them can be with or without
 // the default port of the scheme of the origin.
+//
+// The origin must have the form that a browser sends for a web page: http://host or
+// https://host, with or without a port, and nothing more.
 func sameOriginHost(origin, reqHost string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || reqHost == "" {
 		return false
 	}
-	if strings.EqualFold(u.Host, reqHost) {
-		return true
+	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
 	}
 	defaultPort := ""
-	switch u.Scheme {
+	switch u.Scheme { // url.Parse changes the scheme to lower case
 	case "http":
 		defaultPort = "80"
 	case "https":
@@ -1800,7 +1798,11 @@ func splitHostPort(hostport, defaultPort string) (host, port string) {
 		}
 		return h, p
 	}
-	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]"), defaultPort
+	// No port. An IPv6 address without a port can be in brackets.
+	if strings.HasPrefix(hostport, "[") && strings.HasSuffix(hostport, "]") {
+		hostport = hostport[1 : len(hostport)-1]
+	}
+	return hostport, defaultPort
 }
 
 // isCrossSiteWrite reports if a browser sent this request from a page of another origin,

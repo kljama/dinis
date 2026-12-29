@@ -137,18 +137,12 @@ func main() {
 		log.Println("[DINIS] API token authentication enabled for REST endpoints")
 	}
 	if *allowedHostsFlag != "" {
-		hosts := strings.Split(*allowedHostsFlag, ",")
-		for i := range hosts {
-			hosts[i] = strings.TrimSpace(hosts[i])
-		}
+		hosts := splitList(*allowedHostsFlag)
 		srvHandler.SetAllowedHosts(hosts)
 		log.Printf("[DINIS] Allowed hosts configured: %v", hosts)
 	}
 	if *allowedOriginsFlag != "" {
-		origins := strings.Split(*allowedOriginsFlag, ",")
-		for i := range origins {
-			origins[i] = strings.TrimSpace(origins[i])
-		}
+		origins := splitList(*allowedOriginsFlag)
 		srvHandler.SetAllowedOrigins(origins)
 		log.Printf("[DINIS] Allowed CORS origins configured: %v", origins)
 	}

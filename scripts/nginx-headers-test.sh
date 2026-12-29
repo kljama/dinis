@@ -15,9 +15,10 @@
 #
 # Usage: scripts/nginx-headers-test.sh [directory with nginx.conf and conf.d]
 set -eu
-# A relative directory is relative to the directory of the caller
-CONF_DIR=$(cd "${1:-$(dirname "$0")/../docker/nginx}" && pwd)
-cd "$(dirname "$0")/.."
+# A relative directory is relative to the directory of the caller. With CDPATH, "cd" can
+# print the directory: the script must not get that text.
+CONF_DIR=$(CDPATH= cd -- "${1:-$(dirname -- "$0")/../docker/nginx}" && pwd)
+CDPATH= cd -- "$(dirname -- "$0")/.."
 
 NGINX_IMAGE=$(docker compose config --format json | jq -er '.services.nginx.image')
 CERTS_IMAGE=$(docker compose config --format json | jq -er '.services["nginx-certs"].image')
@@ -26,6 +27,7 @@ echo "nginx image: $NGINX_IMAGE"
 CERTS=$(mktemp -d)
 trap 'rm -rf "$CERTS"' EXIT
 # Not all shells call the EXIT trap after a signal. With these traps, they do.
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if ! OUT=$(docker run --rm \

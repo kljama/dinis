@@ -1,10 +1,58 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
+
+// sameOriginHost compares the host and the port of an origin with the host of the request.
+// The origin must have the form that a browser sends for a web page.
+func TestSameOriginHostForms(t *testing.T) {
+	for _, tc := range []struct {
+		origin, host string
+		want         bool
+	}{
+		{"http://dinis.lan", "dinis.lan", true},
+		{"http://dinis.lan", "DINIS.LAN", true},
+		{"HTTP://dinis.lan", "dinis.lan:80", true},
+		{"https://dinis.lan:443", "dinis.lan", true},
+		{"http://dinis.lan:8080", "dinis.lan:8080", true},
+		{"http://[2001:db8::a]:8080", "[2001:DB8::A]:8080", true},
+		{"http://[2001:db8::a]", "[2001:db8::a]:80", true},
+		// An IPv6 host without brackets has no port
+		{"http://[2001:db8::a]", "2001:db8::a", true},
+		{"http://[2001:db8::a]:8080", "2001:db8::a", false},
+		{"http://[2001:db8::a]:8080", "[2001:db8::a]", false},
+		{"http://[2001:db8::a]", "[2001:db8::a]:8080", false},
+		// Brackets that are not a pair are a part of the name
+		{"http://dinis.lan", "[dinis.lan", false},
+		{"http://dinis.lan", "dinis.lan]", false},
+		// Ports are compared as text. A name with a dot at the end is another name.
+		{"http://dinis.lan:080", "dinis.lan:80", false},
+		{"http://dinis.lan.", "dinis.lan", false},
+		{"https://dinis.lan", "dinis.lan:80", false},
+		{"http://dinis.lan", "", false},
+		// Not the form of an origin of a web page
+		{"", "dinis.lan", false},
+		{"null", "null", false},
+		{"dinis.lan", "dinis.lan", false},
+		{"ftp://dinis.lan", "dinis.lan", false},
+		{"ftp://DINIS.lan", "dinis.lan", false},
+		{"http://user@dinis.lan", "dinis.lan", false},
+		{"http://dinis.lan/", "dinis.lan", false},
+		{"http://dinis.lan/page", "dinis.lan", false},
+		{"http://dinis.lan?x=1", "dinis.lan", false},
+		{"http://dinis.lan#x", "dinis.lan", false},
+	} {
+		if got := sameOriginHost(tc.origin, tc.host); got != tc.want {
+			t.Errorf("sameOriginHost(%q, %q) = %v, expected %v", tc.origin, tc.host, got, tc.want)
+		}
+	}
+}
 
 // A browser sends no Sec-Fetch-Site header to a plain HTTP address. DINIS then compares the
 // Origin header with the host of the request. The same host can have a different form: a
@@ -70,6 +118,8 @@ func TestOtherPortOrHostIsStillCrossSite(t *testing.T) {
 		{"another host that starts with the same name", "dinis.lan.evil.example", "http://dinis.lan"},
 		{"another host, the same port", "dinis.lan:80", "http://evil.example"},
 		{"a scheme without a default port", "dinis.lan:80", "ftp://dinis.lan"},
+		{"a scheme that is not http or https, the host name has another case", "dinis.lan", "ftp://DINIS.lan"},
+		{"an Origin with a user name, the host name has another case", "dinis.lan", "http://user@Dinis.lan"},
 		{"an Origin without a host", "dinis.lan", "http://"},
 	}
 	for _, tc := range cases {
@@ -132,7 +182,140 @@ func TestEachResponseVariesWithTheOrigin(t *testing.T) {
 			if got := rec.Header().Values("Vary"); len(got) != 1 || got[0] != "Origin" {
 				t.Errorf("GET %s with the Origin %q: expected one header \"Vary: Origin\", got %q", target, origin, got)
 			}
+			// The response is not the same for each origin: only the allowed origin gets the
+			// CORS headers
+			wantCORS := ""
+			if origin == "https://dash.example" {
+				wantCORS = origin
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != wantCORS {
+				t.Errorf("GET %s with the Origin %q: expected Access-Control-Allow-Origin %q, got %q", target, origin, wantCORS, got)
+			}
 		}
+	}
+}
+
+// The answers that DINIS sends after the CORS check without a call of a handler have the
+// header too: a request without the token, a preflight, and a refused preflight.
+func TestAnswersWithoutAHandlerVaryWithTheOrigin(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.SetAPIToken("secret-token")
+	srv.SetAllowedOrigins([]string{"https://dash.example"})
+
+	for _, tc := range []struct {
+		name, method, target, origin string
+		want                         int
+	}{
+		{"no token", http.MethodGet, "/api/summary", "https://dash.example", http.StatusUnauthorized},
+		{"no token and no Origin", http.MethodGet, "/api/summary", "", http.StatusUnauthorized},
+		{"the event stream without a ticket", http.MethodGet, "/api/stream", "https://dash.example", http.StatusUnauthorized},
+		{"preflight of an allowed origin", http.MethodOptions, "/api/exclusions", "https://dash.example", http.StatusOK},
+		{"preflight of another origin", http.MethodOptions, "/api/exclusions", "https://evil.example", http.StatusForbidden},
+	} {
+		headers := map[string]string{}
+		if tc.origin != "" {
+			headers["Origin"] = tc.origin
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, browserRequest(tc.method, tc.target, "dinis.lan", "", headers))
+		if rec.Code != tc.want {
+			t.Errorf("%s: expected %d, got %d: %s", tc.name, tc.want, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+			t.Errorf("%s: expected one header \"Vary: Origin\", got %q", tc.name, got)
+		}
+	}
+}
+
+// The event stream sets its own headers. It keeps "Vary: Origin".
+func TestEventStreamVariesWithTheOrigin(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected an event stream, got %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if got := resp.Header.Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+		t.Errorf("expected one header \"Vary: Origin\", got %q", got)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("expected no CORS header for an origin that is not allowed, got %q", got)
+	}
+}
+
+// The CORS headers use the same comparison as the check of a request that changes data. The
+// dashboard on the host of DINIS gets them, also if the host has another form.
+func TestSameHostInAnotherFormGetsTheCORSHeaders(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	for _, tc := range []struct {
+		name, host, origin string
+		want               bool
+	}{
+		{"the same text", "dinis.lan", "http://dinis.lan", true},
+		{"the host has the default port of HTTP", "dinis.lan:80", "http://dinis.lan", true},
+		{"the host name has another case", "Dinis.LAN:8080", "http://dinis.lan:8080", true},
+		{"HTTP origin, the host has the port of HTTPS", "dinis.lan:443", "http://dinis.lan", false},
+		{"the host has another port", "dinis.lan:8080", "http://dinis.lan", false},
+		{"another host", "dinis.lan", "http://evil.example", false},
+		{"an origin that is not http or https", "dinis.lan", "ftp://dinis.lan", false},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, browserRequest(http.MethodGet, "/api/summary", tc.host, "",
+			map[string]string{"Origin": tc.origin}))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: expected 200, got %d", tc.name, rec.Code)
+		}
+		want := ""
+		if tc.want {
+			want = tc.origin
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("%s: expected Access-Control-Allow-Origin %q, got %q", tc.name, want, got)
+		}
+	}
+}
+
+// With a list of allowed hosts, an origin gets the CORS headers as "the host of the request"
+// only if that host is in the list. ServeHTTP refuses a request to another host before the
+// CORS headers, and isAllowedOrigin makes the same check.
+func TestAllowedHostsLimitTheSameHostOrigin(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.SetAllowedHosts([]string{"dinis.lan"})
+
+	if !srv.isAllowedOrigin("http://dinis.lan", "dinis.lan:80") {
+		t.Error("expected the origin on an allowed host to be allowed")
+	}
+	if srv.isAllowedOrigin("http://other.lan", "other.lan:80") {
+		t.Error("expected the origin on a host that is not in the list to be refused")
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, browserRequest(http.MethodGet, "/api/summary", "other.lan", "",
+		map[string]string{"Origin": "http://other.lan"}))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("request to a host that is not in the list: expected 403, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("request to a host that is not in the list: expected no CORS header, got %q", got)
 	}
 }
 
