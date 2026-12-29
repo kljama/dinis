@@ -13,15 +13,33 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  # One run each week for the branch main, with no change in the repository (the cron line:
+  # Monday, 05:17 UTC; GitHub can start it later). It shows what changed outside of the
+  # repository: a new entry of the Go vulnerability database (the two govulncheck steps),
+  # a new release of the Go line of the Dockerfile, and new images for the tags of the
+  # Dockerfile and of docker-compose.yml. GitHub sends a message about a run that fails to
+  # the person who changed this cron line last, or who turned the schedule on again after
+  # that, if this person has such messages on. In a public repository, GitHub stops the
+  # schedule after 60 days with no activity in the repository.
+  schedule:
+    - cron: '17 5 * * 1'
+  # A person with write access to the repository can start a run for a branch: the button
+  # "Run workflow", or the API. Such a run makes checks with the names of the three jobs
+  # for the head commit of the branch.
+  workflow_dispatch:
 
 # The jobs only read the repository
 permissions:
   contents: read
 
-# A new commit of a pull request stops the run of its older commit. A run for the branch
-# main is never stopped: each commit of main gets its result.
+# The runs of one pull request have one group, and a new run stops the older one (the usual
+# case: a new commit). Each other kind of run (a push, the run of each week, a run that a
+# person starts) has a group of its own for each commit, and no run of these kinds is
+# stopped while it runs: each push to main gets its result. Two runs of one of these kinds
+# for the same commit do not run at the same time: the second one waits, and a third one
+# takes the place of the one that waits.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -94,9 +112,11 @@ jobs:
       # later). This step runs govulncheck with the release of the go line. If the runner
       # has a newer release, the go command downloads the older one for this step.
       # If the step fails for a vulnerability, raise the go line of go.mod to a release that
-      # has the correction. CI and the Go image of the Dockerfile must have that release or
-      # a newer one: if they do not have it, wait for them. If the runner cannot download
-      # the release or cannot read the vulnerability database, run the job again.
+      # has the correction (or change DINIS so that it does not call that code). CI and the
+      # Go image of the Dockerfile must have that release or a newer one: if they do not
+      # have it, wait for them. If the runner cannot download the release or cannot read
+      # the vulnerability database, run the job again. If the download fails each time with
+      # "toolchain not available", the go line names a release that does not exist.
       # The limit of this step: it does not look at the releases above the go line. A go
       # line of Go 1.27 also permits each release of a newer Go line (1.28.0, 1.28.1, ...),
       # and an early one of them can have a vulnerability that a later one corrects.
