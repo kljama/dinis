@@ -193,6 +193,43 @@ jobs:
       - name: Validate Docker Compose Config
         run: docker compose config
 
+      # .dockerignore: the build of DINIS gets only go.mod, the Go files of the root directory,
+      # and pkg/ (the Go code). On the system of a user, the directory has more: .git, .env
+      # with tokens, the data file, the TLS key of nginx. This step makes the files of this
+      # kind that the checkout does not have. It fails if the build context has a file that
+      # is not Go code, or if it does not have each file of the Go code (DINIS embeds the
+      # files of the dashboard, and a build without one of them gives no error). The second
+      # check is the complete one: it also fails if the pattern of the first one is wrong.
+      # A build with only "COPY . /" and a local output writes the files of the context to a
+      # directory.
+      - name: Files of the Docker Build Context
+        run: |
+          # Files that the system of a user has, and that the build must not get
+          cp .env.example .env
+          echo '{}' > data/dinis.json
+          mkdir -p __pycache__ docker/nginx/certs
+          echo x > __pycache__/verify_e2e.pyc
+          [ -s docker/nginx/certs/tls.key ] || echo key > docker/nginx/certs/tls.key
+          # The Go code: the same list as in .dockerignore
+          GO_CODE='(go\.mod|go\.sum|[^/]+\.go|pkg/.+)'
+          printf 'FROM scratch\nCOPY . /\n' > "$RUNNER_TEMP/context.Dockerfile"
+          docker build -f "$RUNNER_TEMP/context.Dockerfile" --output "type=local,dest=$RUNNER_TEMP/context" .
+          (cd "$RUNNER_TEMP/context" && find . ! -type d | sort) > "$RUNNER_TEMP/context.txt"
+          echo "The build context has $(wc -l < "$RUNNER_TEMP/context.txt") files"
+          if grep -v -E "^\./$GO_CODE\$" "$RUNNER_TEMP/context.txt" > "$RUNNER_TEMP/not-go.txt"; then
+            echo "Files that are not Go code: $(wc -l < "$RUNNER_TEMP/not-go.txt"). In .git: $(grep -c '^\./\.git/' "$RUNNER_TEMP/not-go.txt" || true). The other ones:"
+            grep -v '^\./\.git/' "$RUNNER_TEMP/not-go.txt" || true
+            echo "::error file=.dockerignore::The Docker build context has files that the build of DINIS does not need. The log has the list."
+            exit 1
+          fi
+          # -z: git gives each name as it is. Without -z, it puts a name with a character that
+          # is not ASCII in quotes.
+          git ls-files -z | tr '\0' '\n' | grep -E "^$GO_CODE\$" | sed 's|^|./|' | sort > "$RUNNER_TEMP/go-code.txt"
+          if ! diff "$RUNNER_TEMP/go-code.txt" "$RUNNER_TEMP/context.txt"; then
+            echo "::error file=.dockerignore::The Docker build context does not have the same Go code as the repository. The log has the difference."
+            exit 1
+          fi
+
       - name: Build Docker Image
         run: docker build -t dinis:ci .
 

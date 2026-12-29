@@ -1,11 +1,10 @@
 # Stage 1: Build
 FROM golang:1.27-alpine AS builder
 
-RUN apk add --no-cache git
-
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
+# .dockerignore: the build context has only go.mod, the Go files of this directory, and pkg/
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /dinis .
 
