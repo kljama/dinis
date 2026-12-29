@@ -241,8 +241,8 @@ func TestStartStopsIfItCannotListen(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("expected the exit code 1, got %v: %s", err, out)
 	}
-	if want := "Cannot listen on 127.0.0.1:" + port; !strings.Contains(string(out), want) {
-		t.Errorf("expected the message %q, got: %s", want, out)
+	if want := `Cannot listen on "127.0.0.1:` + port + `"`; !strings.Contains(string(out), want) {
+		t.Errorf("expected the message %s, got: %s", want, out)
 	}
 	if strings.Contains(string(out), "listening at") {
 		t.Errorf("DINIS said that it listens, but it could not listen: %s", out)

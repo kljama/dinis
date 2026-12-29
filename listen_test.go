@@ -26,9 +26,9 @@ func TestListenAddress(t *testing.T) {
 		{"[::]", 80, "[::]:80", true},
 		{"fe80::1%eth0", 8080, "[fe80::1%eth0]:8080", true},
 		{"[fe80::1%eth0]", 8080, "[fe80::1%eth0]:8080", true},
-		// Spaces around the host, for example from an environment variable
-		{" ::1 ", 8080, "[::1]:8080", true},
-		{" 127.0.0.1", 8080, "127.0.0.1:8080", true},
+		// listenAddress does not remove spaces: the host is used as it is
+		{" 127.0.0.1", 8080, " 127.0.0.1:8080", true},
+		{" ", 8080, " :8080", true},
 		// Only a complete pair of brackets is removed. This address is not valid, and the
 		// listener refuses it.
 		{"[::1", 8080, "[[::1]:8080", false},
@@ -58,6 +58,8 @@ func TestListenerURL(t *testing.T) {
 		{&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9000}, "http://127.0.0.1:9000"},
 		{&net.TCPAddr{IP: net.ParseIP("::1"), Port: 9000}, "http://[::1]:9000"},
 		{&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 80}, "http://192.0.2.10:80"},
+		// An address with a zone: the % is %25 in a URL
+		{&net.TCPAddr{IP: net.ParseIP("fe80::1"), Port: 8080, Zone: "eth0"}, "http://[fe80::1%25eth0]:8080"},
 	} {
 		if got := listenerURL(tc.addr); got != tc.want {
 			t.Errorf("listenerURL(%v) = %q, expected %q", tc.addr, got, tc.want)

@@ -63,9 +63,10 @@ func filterFlag(value string) ([]string, error) {
 
 // listenAddress returns the address on which DINIS listens. An IPv6 address can have
 // brackets or not: "::1" and "[::1]" give "[::1]:port". Before, DINIS made the address as
-// host:port, and "-host ::1" stopped it with "too many colons in address".
+// host:port, and "-host ::1" stopped it with "too many colons in address". The function
+// changes nothing else in the host (spaces stay, for example): if the listener refused a
+// host before, and the host is not an IPv6 address, the listener still refuses it.
 func listenAddress(host string, port int) string {
-	host = strings.TrimSpace(host)
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = host[1 : len(host)-1]
 	}
@@ -79,7 +80,8 @@ func listenerURL(addr net.Addr) string {
 	if tcp, ok := addr.(*net.TCPAddr); ok && tcp.IP.IsUnspecified() {
 		return fmt.Sprintf("http://localhost:%d (all interfaces)", tcp.Port)
 	}
-	return "http://" + addr.String()
+	// In a URL, the % before the zone of an IPv6 address is %25
+	return "http://" + strings.ReplaceAll(addr.String(), "%", "%25")
 }
 
 func main() {
@@ -213,7 +215,7 @@ func main() {
 	addr := listenAddress(*hostFlag, *portFlag)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		log.Fatalf("[DINIS] Cannot listen on %s (-host, DINIS_HOST, -port, DINIS_PORT): %v", addr, err)
+		log.Fatalf("[DINIS] Cannot listen on %q (-host, DINIS_HOST, -port, DINIS_PORT): %v", addr, err)
 	}
 
 	coord.Start()
