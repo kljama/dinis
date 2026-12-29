@@ -132,9 +132,9 @@ func TestDiscoveryIntervalHasUpperLimit(t *testing.T) {
 // A value over the limit in the data file (written by hand or by an older version) does not
 // put the next run in the past. At the start, DINIS brings the value into its range: the
 // discovery status and the store have the limit. updateNextRunUnsafe also limits a value
-// that is over the limit, so the test also gives it the value of the file and the largest
-// int. The largest int is the value that shows a function without the limit: its overflow
-// gives a negative duration. The overflow of the value of the file gives a positive one.
+// that is over the limit, so the test also gives it the largest int. The overflow of the
+// largest int gives a negative duration, so it shows a function without the limit. The
+// value of the file does not show it: its overflow gives a positive duration.
 func TestDiscoveryIntervalFromDataFileIsLimited(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dinis.json")
 	raw := `{"schemaVersion":2,"settings":{"discoveryIntervalMin":9000000000000000000,"intervalSec":60,"timeoutMs":1000,"failThreshold":2,"concurrency":10,"maxMetricHosts":10000}}`
@@ -157,7 +157,7 @@ func TestDiscoveryIntervalFromDataFileIsLimited(t *testing.T) {
 		t.Errorf("expected the interval of the store to be limited to %d, got %d", maxDiscoveryIntervalMin, inStore)
 	}
 	now := time.Now()
-	for _, intervalMin := range []int{inStore, 9000000000000000000, math.MaxInt} {
+	for _, intervalMin := range []int{inStore, math.MaxInt} {
 		coord.discMu.Lock()
 		coord.lastFullSweep = now
 		coord.updateNextRunUnsafe(intervalMin)
