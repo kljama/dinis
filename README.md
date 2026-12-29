@@ -364,8 +364,9 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 #### Request bodies
 
-- A JSON request body is one JSON value. Only white space can come after the value. If DINIS cannot read the body, DINIS returns `400` and changes nothing.
-- The maximum size of a body is 1 MB. For a CSV file and a configuration file, the maximum is 16 MB. DINIS returns `413` for a longer body.
+- DINIS reads the body of a request only if the request uses it. For example, `DELETE /api/cidrs?cidr=...` does not read a body.
+- A JSON body is one JSON value. Only white space can come after the value. If DINIS cannot read the body, DINIS returns `400` and changes nothing.
+- The maximum size of a body is 1 MB. For a CSV file and a configuration file, the maximum is 16 MB. If the body is longer, DINIS returns `413` and changes nothing. If DINIS finds an error in the JSON before it gets to the limit, DINIS returns `400`.
 - Some requests have an optional body. A request without a body, or with a body of only white space, is a request with no fields.
 
 #### Text fields
@@ -377,7 +378,7 @@ The text fields have a maximum length:
 | The `alias` of a host, the `description` of a CIDR, `ackBy` of an acknowledgement | 255 characters |
 | The `notes` of a host, the `reason` of an exclusion rule, the `note` of an acknowledgement | 2000 characters |
 
-- If a text is too long, DINIS returns `400`. DINIS changes nothing. (If the full request is longer than 1 MB, DINIS returns `413`.)
+- If a text is too long, DINIS returns `400`. DINIS changes nothing. For the size limit of the full request, refer to [Request bodies](#request-bodies).
 - The alias, the description and `ackBy` are one line of text. DINIS changes a tab, a line break, and each other control character to a space. DINIS removes the spaces at the start and at the end. Two or more spaces become one space.
 - A text must be UTF-8. In a JSON request, DINIS replaces a byte that is not UTF-8 with the character U+FFFD.
 - The CSV import and the configuration file have the same limits.

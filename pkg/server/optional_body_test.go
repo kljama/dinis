@@ -158,7 +158,9 @@ func TestDeleteRefusesBodyThatItCannotRead(t *testing.T) {
 		return false
 	}
 
-	// The decoder puts the key in the struct, and then it gets to the limit of the request
+	// The last body of each group starts with a valid key. DINIS gets to the limit of the
+	// request before the end of the JSON value: the answer is 413, and DINIS does not use
+	// the key.
 	tooLong := strings.Repeat("1", maxRequestBodyBytes+1)
 	cases := []struct {
 		name, url, body string

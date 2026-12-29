@@ -143,6 +143,45 @@ func TestTooLongBodyAnswerGivesTheLimitOfTheEndpoint(t *testing.T) {
 	}
 }
 
+// A configuration file is one JSON value too. DINIS does not apply a file with more data
+// after the value, and the preview reports the error.
+func TestConfigFileWithDataAfterTheJSONValueIsRefused(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	// A rebuild of the target list in this test must not use the public default targets
+	_ = coord.store.DeleteCIDR("1.1.1.1/32")
+	_ = coord.store.DeleteCIDR("8.8.8.8/32")
+	cidrs := len(coord.store.GetCIDRs())
+	if cidrs == 0 {
+		t.Fatal("the test needs a CIDR in the configuration")
+	}
+
+	// A valid file. If DINIS applies it, DINIS deletes all CIDRs.
+	file := `{"version":1,"cidrs":[],"exclusions":[]}`
+	for _, tc := range []struct {
+		name, method, target, body string
+	}{
+		{"apply, text after the value", http.MethodPut, "/api/config", file + " x"},
+		{"apply, a second value", http.MethodPut, "/api/config", file + file},
+		{"apply with POST, a second value on the next line", http.MethodPost, "/api/config", file + "\n" + file},
+		{"preview, text after the value", http.MethodPost, "/api/config/preview", file + " x"},
+	} {
+		rec := serve(srv, tc.method, tc.target, tc.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid configuration file") {
+			t.Errorf("%s: expected 400 \"invalid configuration file\", got %d: %.200s", tc.name, rec.Code, rec.Body.String())
+		}
+		if n := len(coord.store.GetCIDRs()); n != cidrs {
+			t.Fatalf("%s: the refused file changed the CIDRs: %d, before %d", tc.name, n, cidrs)
+		}
+	}
+
+	// The same file with a line break at the end is valid
+	rec := serve(srv, http.MethodPost, "/api/config/preview", file+"\n")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"valid":true`) {
+		t.Errorf("file with a line break at the end: expected 200 and a valid file, got %d: %.200s", rec.Code, rec.Body.String())
+	}
+}
+
 // decodeJSON is for a body that is necessary: an empty body is an error.
 func TestRequiredBodyForms(t *testing.T) {
 	type target struct {

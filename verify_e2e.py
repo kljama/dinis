@@ -13,6 +13,7 @@ Environment variables:
 The script changes the settings of the instance. It does not restore them.
 """
 import csv
+import http.client
 import io
 import socket
 import unicodedata
@@ -30,6 +31,15 @@ INFLUXDB_DATABASE = os.environ.get("INFLUXDB_DATABASE", "dinis")
 
 # A request that gets no answer must not stop the script for all time
 socket.setdefaulttimeout(30)
+
+# The test of the InfluxDB export waits this long for the first point. One query has a short
+# timeout, so an InfluxDB that gives no answer does not make the wait much longer.
+EXPORT_WAIT_SEC = 40
+INFLUX_QUERY_TIMEOUT_SEC = 5
+
+# An older DINIS version had no limit for the notes of a host. The default limit of the csv
+# module is 131072 characters for one field: the script could not read such an export.
+csv.field_size_limit(64 * 1024 * 1024)
 
 def get(path):
     req = urllib.request.Request(f"{BASE_URL}{path}")
@@ -85,7 +95,7 @@ def restorable(alias, notes):
 
 def influx_points(ip, alias):
     """Returns the number of new points of a host with this alias tag in InfluxDB, and the
-    problem if InfluxDB gave no result."""
+    problem if InfluxDB gave no result. After a problem, the caller tries again."""
     query = {
         "db": INFLUXDB_DATABASE,
         # The time condition keeps the query small in a database with much data
@@ -100,14 +110,64 @@ def influx_points(ip, alias):
     req = urllib.request.Request(f"{INFLUXDB_URL}/api/v3/query_sql",
                                  data=json.dumps(query).encode('utf-8'), headers=headers)
     try:
-        with urllib.request.urlopen(req) as resp:
+        with urllib.request.urlopen(req, timeout=INFLUX_QUERY_TIMEOUT_SEC) as resp:
             rows = json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as e:
-        return 0, f"InfluxDB answered {e.code}: {e.read().decode('utf-8', 'replace')[:200]}"
-    except OSError as e:
-        # No connection, or no answer in time. The caller tries again.
-        return 0, f"InfluxDB did not answer: {e}"
-    return (rows[0]["points"] if rows else 0), ""
+        try:
+            answer = e.read().decode('utf-8', 'replace')[:200]
+        except (OSError, http.client.HTTPException):
+            answer = "(the script could not read the answer)"
+        return 0, f"InfluxDB answered {e.code}: {answer}"
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        # No connection, no answer in time, an answer that is not complete, or not JSON
+        return 0, f"InfluxDB gave no result: {type(e).__name__}: {e}"
+    if rows == []:
+        return 0, ""
+    try:
+        return int(rows[0]["points"]), ""
+    except (KeyError, IndexError, TypeError, ValueError):
+        return 0, f"InfluxDB gave an answer that the script cannot read: {str(rows)[:200]}"
+
+def check_influxdb_export(ip, dropped, old_alias, old_notes):
+    """Test 12. Gives a host an alias with special characters and reads the points of the
+    host back from InfluxDB. Returns the number of points and the alias tag.
+
+    The function restores the alias and the notes of the host, also if the test fails.
+    """
+    # A space, a comma and an equals sign need a backslash in line protocol. InfluxDB
+    # refuses a tag that ends with a backslash, so DINIS writes the tag without it.
+    # The time makes the tag different in each run of this script.
+    tag = f"e2e {int(time.time())}, row=2"
+    alias = tag + chr(92)  # chr(92) is a backslash
+    points, problem, now_dropped = 0, "", dropped
+    restore_problem = None
+    start = time.monotonic()
+    try:
+        # This request is in the try block. It can fail after DINIS made the change (an
+        # error in the save, or an answer that comes too late). Then the restore is necessary.
+        status, raw = put(f"/api/hosts/{ip}/meta", {"alias": alias, "notes": old_notes})
+        assert status == 200
+        # DINIS probes the host each 2.5 seconds and sends a batch each 5 seconds
+        while time.monotonic() - start < EXPORT_WAIT_SEC:
+            time.sleep(1)
+            status, metrics = get("/metrics")
+            now_dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
+            points, problem = influx_points(ip, tag)
+            if points > 0 or now_dropped != dropped:
+                break
+    finally:
+        try:
+            put(f"/api/hosts/{ip}/meta", {"alias": old_alias, "notes": old_notes})
+        except Exception as e:
+            # A failure of the restore must not hide a failure of the test
+            restore_problem = e
+            print(f"  ! The test could not restore the alias and the notes of {ip}: {e}")
+    waited = time.monotonic() - start
+    assert restore_problem is None, f"The test could not restore the alias and the notes of {ip}: {restore_problem}"
+    assert now_dropped is not None, "/metrics has no dinis_influxdb_lines_dropped_total now"
+    assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped"
+    assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after {waited:.0f} seconds. {problem}"
+    return points, tag
 
 def run_tests():
     print("=== DINIS ICMP Network Monitor E2E Test Suite ===")
@@ -284,45 +344,23 @@ def run_tests():
 
     # 12. InfluxDB must store the probe results of a host with special characters in its alias
     print("[TEST 12] Verifying the InfluxDB export of an alias with special characters...")
-    status, metrics = get("/metrics")
-    dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
-    old_alias, old_notes = stored_meta("127.0.0.1")
-    if INFLUXDB_URL:
-        # With INFLUXDB_URL, the caller expects this test. An export that is off is a failure.
-        assert dropped is not None, \
-            "INFLUXDB_URL is set, but the InfluxDB export of this DINIS instance is off (/metrics has no dinis_influxdb_lines_dropped_total)"
     if not INFLUXDB_URL:
         not_run.append(12)
         print("  - Not run: set INFLUXDB_URL to read the points back from InfluxDB.")
-    elif not restorable(old_alias, old_notes):
-        not_run.append(12)
-        print("  - Not run: the test cannot restore the saved alias or notes of 127.0.0.1 "
-              "(a text from an older DINIS version).")
     else:
-        # A space, a comma and an equals sign need a backslash in line protocol. InfluxDB
-        # refuses a tag that ends with a backslash, so DINIS writes the tag without it.
-        # The time makes the tag different in each run of this script.
-        tag = f"e2e {int(time.time())}, row=2"
-        alias = tag + chr(92)  # chr(92) is a backslash
-        # If DINIS refuses this request, nothing changed, and there is nothing to restore
-        status, raw = put("/api/hosts/127.0.0.1/meta", {"alias": alias, "notes": old_notes})
-        assert status == 200
-        points, problem, now_dropped = 0, "", dropped
-        try:
-            # DINIS probes the host each 2.5 seconds and sends a batch each 5 seconds
-            for _ in range(40):
-                time.sleep(1)
-                status, metrics = get("/metrics")
-                now_dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
-                points, problem = influx_points("127.0.0.1", tag)
-                if points > 0 or now_dropped != dropped:
-                    break
-        finally:
-            put("/api/hosts/127.0.0.1/meta", {"alias": old_alias, "notes": old_notes})
-        assert now_dropped is not None, "/metrics has no dinis_influxdb_lines_dropped_total now"
-        assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped"
-        assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after 40 seconds. {problem}"
-        print(f"  ✓ InfluxDB has {points} point(s) with the alias tag '{tag}'; no lines dropped.")
+        status, metrics = get("/metrics")
+        dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
+        # With INFLUXDB_URL, the caller expects this test. An export that is off is a failure.
+        assert dropped is not None, \
+            "INFLUXDB_URL is set, but the InfluxDB export of this DINIS instance is off (/metrics has no dinis_influxdb_lines_dropped_total)"
+        old_alias, old_notes = stored_meta("127.0.0.1")
+        if not restorable(old_alias, old_notes):
+            not_run.append(12)
+            print("  - Not run: the test cannot restore the saved alias or notes of 127.0.0.1 "
+                  "(a text from an older DINIS version).")
+        else:
+            points, tag = check_influxdb_export("127.0.0.1", dropped, old_alias, old_notes)
+            print(f"  ✓ InfluxDB has {points} point(s) with the alias tag '{tag}'; no lines dropped.")
 
     # 13. Cleanup test CIDRs & exclusion
     print("[TEST 13] Cleaning up test CIDRs and exclusion...")
