@@ -4,7 +4,7 @@
 # DINIS and this script read the same INFLUXDB3_RETENTION_DAYS. The test makes sure that the
 # two get the same number from a value, and that the script does not start InfluxDB with a
 # value that DINIS refuses. A stand-in takes the place of the influxdb3 program and prints
-# its arguments.
+# each argument in brackets.
 #
 # The test needs Docker and jq. It uses the image of docker-compose.yml, so the script runs
 # in the shell that it has in the Compose stack. The container is removed at the end.
@@ -26,7 +26,8 @@ set -eu
 mkdir /tmp/bin
 cat > /tmp/bin/influxdb3 <<"EOF"
 #!/bin/sh
-echo "started: $*"
+printf "started:"
+printf " [%s]" "$@"
 EOF
 chmod +x /tmp/bin/influxdb3
 PATH=/tmp/bin:$PATH
@@ -53,20 +54,20 @@ check() {
     fi
 }
 
-SERVE="started: serve --node-id=dinis-node --object-store=file --data-dir=/var/lib/influxdb3/data"
+SERVE="started: [serve] [--node-id=dinis-node] [--object-store=file] [--data-dir=/var/lib/influxdb3/data]"
 
 # limits <value> <days>: InfluxDB starts with the limits for this number of days
 limits() {
     files=$(($2 * 288))
     [ "$files" -ge 432 ] || files=432
     check "the value \"$1\" is $2 days" 0 \
-        "$SERVE --gen1-lookback-duration=$2d --query-file-limit=$files --without-auth" \
+        "$SERVE [--gen1-lookback-duration=$2d] [--query-file-limit=$files] [--without-auth]" \
         "INFLUXDB3_RETENTION_DAYS=$1"
 }
 
 # no_limits <value>: DINIS does not set a retention period, and InfluxDB keeps its defaults
 no_limits() {
-    check "the value \"$1\" sets no limits" 0 "$SERVE --without-auth" "INFLUXDB3_RETENTION_DAYS=$1"
+    check "the value \"$1\" sets no limits" 0 "$SERVE [--without-auth]" "INFLUXDB3_RETENTION_DAYS=$1"
 }
 
 # refused <value>: DINIS does not start with this value, and InfluxDB must not start
@@ -77,7 +78,7 @@ refused() {
 }
 
 check "no variable is 60 days" 0 \
-    "$SERVE --gen1-lookback-duration=60d --query-file-limit=17280 --without-auth"
+    "$SERVE [--gen1-lookback-duration=60d] [--query-file-limit=17280] [--without-auth]"
 limits "" 60
 limits 60 60
 limits 1 1
@@ -99,25 +100,33 @@ for value in 60d 60.0 0x3C " 60" "60 " "6 0" + - ++60 +-60 6-0 "*" "60
 61"; do
     refused "$value"
 done
-check "a number that is too large is refused" 1 \
-    "influxdb3: INFLUXDB3_RETENTION_DAYS is \"1000000000000000\", which is too large." \
-    INFLUXDB3_RETENTION_DAYS=1000000000000000
+for value in 1000000000000000 +1000000000000000 -99999999999999999999; do
+    check "the value \"$value\" has too many digits" 1 \
+        "influxdb3: INFLUXDB3_RETENTION_DAYS is \"$value\", which has more than 15 digits." \
+        "INFLUXDB3_RETENTION_DAYS=$value"
+done
+no_limits -999999999999999
 
 [ ! -e "$TOKEN_FILE" ] || { echo "FAIL  a start without a token made $TOKEN_FILE"; fail=1; }
-check "a start with a token and a node" 0 \
-    "started: serve --node-id=node-2 --object-store=file --data-dir=/var/lib/influxdb3/data --admin-token-file=$TOKEN_FILE --gen1-lookback-duration=60d --query-file-limit=17280 --disable-authz health,ping" \
-    INFLUXDB3_TOKEN=apiv3_test INFLUXDB3_NODE_ID=node-2
-got=$(stat -c %a "$TOKEN_FILE" && cat "$TOKEN_FILE") || got="no file"
-want="600
-{\"token\": \"apiv3_test\", \"name\": \"admin\"}"
-if [ "$got" = "$want" ]; then
-    echo "ok    the token file"
-else
-    echo "FAIL  the token file"
-    echo "      expected: $want"
-    echo "      received: $got"
-    fail=1
-fi
+# with_token <token> <token in the JSON file> <node>: a start with a token and a node name
+with_token() {
+    rm -f "$TOKEN_FILE"
+    check "a start with the token $1 and the node \"$3\"" 0 \
+        "started: [serve] [--node-id=$3] [--object-store=file] [--data-dir=/var/lib/influxdb3/data] [--admin-token-file=$TOKEN_FILE] [--gen1-lookback-duration=60d] [--query-file-limit=17280] [--disable-authz] [health,ping]" \
+        "INFLUXDB3_TOKEN=$1" "INFLUXDB3_NODE_ID=$3"
+    got=$(stat -c %a "$TOKEN_FILE" && cat "$TOKEN_FILE") || got="no file"
+    want=$(printf "600\n{\"token\": \"%s\", \"name\": \"admin\"}" "$2")
+    if [ "$got" = "$want" ]; then
+        echo "ok    the file for the token $1"
+    else
+        echo "FAIL  the file for the token $1"
+        echo "      expected: $want"
+        echo "      received: $got"
+        fail=1
+    fi
+}
+with_token apiv3_test apiv3_test node-2
+with_token "apiv3_a\"b\\z" "apiv3_a\\\"b\\\\z" "node 2"
 
 if [ "$fail" -ne 0 ]; then
     echo "the start script of the influxdb3 service is not correct"

@@ -209,6 +209,22 @@ The stack has four containers and one start job:
 - When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
 - Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, the Go image of the build is too old. Docker can have it from an earlier build: get the new images and build again with `docker compose build --pull`, then run `docker compose up -d`. If the message comes again, the registry that your Docker uses (for example a mirror) does not have the new Go image yet.
 
+#### Update
+
+Get the new version, and make the containers again:
+
+```bash
+git pull
+docker compose pull --ignore-buildable
+docker compose build --pull
+docker compose up -d --force-recreate
+```
+
+- Do not use only `git pull` and `docker compose up -d`. DINIS then continues to run from the old image, and Nginx can continue to use its old configuration. Docker shows no message about it.
+- The Docker volumes stay: the hosts, the aliases, the settings, and the probe results in InfluxDB. The files in `NGINX_CERT_DIR` and your `.env` also stay.
+- Compare your `.env` with the new `.env.example`: a new version can have new variables or new recommended values.
+- DINIS does not monitor the hosts while Docker makes the containers again.
+
 #### HTTPS certificate
 
 Nginx reads the certificate from two files in the directory `NGINX_CERT_DIR` (default `./docker/nginx/certs`):
@@ -660,7 +676,7 @@ DINIS also does not start if it cannot read the value of `-port`, `-max-metric-h
 | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. The Explorer connection also uses this value. |
 | `INFLUXDB3_TOKEN` | `""` | The InfluxDB admin token. InfluxDB accepts only tokens that start with `apiv3_`. The Explorer connection also uses this value. **If the token is empty, InfluxDB operates without authentication.** |
 | `INFLUXDB3_NODE_ID` | `dinis-node` | The node identifier of InfluxDB 3. |
-| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. The `influxdb3` service also reads this value. With a value that is not a whole number, such as `60d`, InfluxDB and DINIS do not start, and the log of the `influxdb3` service gives the value. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
+| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. The `influxdb3` service also reads this value. With a value that is not a whole number, such as `60d`, InfluxDB and DINIS do not start. InfluxDB also does not start with a number of more than 15 digits. The log of the `influxdb3` service gives the value. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
 | `INFLUXDB3_EXPLORER_SESSION_KEY` | `""` | The session key of InfluxDB 3 Explorer. Explorer keeps its saved settings only while this key does not change. If it is empty, Docker Compose uses a fixed default key. |
 
 ## InfluxDB data
