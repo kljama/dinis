@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -29,13 +30,34 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
-func envIntOrDefault(key string, fallback int) int {
-	if val := os.Getenv(key); val != "" {
-		if i, err := strconv.Atoi(val); err == nil {
-			return i
-		}
+// envInt returns the whole number in the environment variable key. A variable that is not
+// set or that is empty gives fallback. If DINIS cannot read the value as a whole number,
+// envInt returns fallback and an error. main does not start with such a variable, unless
+// the flag of the variable is on the command line. Before, DINIS used fallback and said
+// nothing: INFLUXDB3_RETENTION_DAYS=365d gave 60 days.
+//
+// The number of a value is the same as before. DINIS reads it with strconv.Atoi: digits,
+// with a sign before them or not, always as a decimal number.
+func envInt(key string, fallback int) (int, error) {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback, nil
 	}
-	return fallback
+	i, err := strconv.Atoi(val)
+	if errors.Is(err, strconv.ErrRange) {
+		return fallback, fmt.Errorf("the value %q is out of range", val)
+	}
+	if err != nil {
+		return fallback, fmt.Errorf("DINIS cannot read the value %q as a whole number (use only digits)", val)
+	}
+	return i, nil
+}
+
+// envProblem is an environment variable whose value DINIS cannot read, with the name of the
+// flag that gets its default from the variable.
+type envProblem struct {
+	flagName, key string
+	err           error
 }
 
 // splitList returns the items of a list with commas, without the spaces around each item.
@@ -93,20 +115,32 @@ func listenerURL(addr net.Addr) string {
 }
 
 func main() {
-	portFlag := flag.Int("port", envIntOrDefault("DINIS_PORT", 8080), "HTTP Web UI and API listen port (DINIS_PORT)")
+	// A flag for a number gets its default from its environment variable (envInt). If DINIS
+	// cannot read the value of the variable, intFlag keeps the problem: main decides after
+	// flag.Parse, when it knows the flags of the command line.
+	var envProblems []envProblem
+	intFlag := func(name, key string, fallback int, usage string) *int {
+		value, err := envInt(key, fallback)
+		if err != nil {
+			envProblems = append(envProblems, envProblem{flagName: name, key: key, err: err})
+		}
+		return flag.Int(name, value, usage)
+	}
+
+	portFlag := intFlag("port", "DINIS_PORT", 8080, "HTTP Web UI and API listen port (DINIS_PORT)")
 	hostFlag := flag.String("host", envOrDefault("DINIS_HOST", "0.0.0.0"), "HTTP listen host address (DINIS_HOST)")
 	dataFlag := flag.String("data", envOrDefault("DINIS_DATA", "data/dinis.json"), "Path to persistent JSON database file (DINIS_DATA)")
 	staticFlag := flag.String("static", envOrDefault("DINIS_STATIC", ""), "Optional path to static web assets directory (DINIS_STATIC)")
 	influxURLFlag := flag.String("influxdb-url", envOrDefault("INFLUXDB3_URL", ""), "InfluxDB 3 Core URL (INFLUXDB3_URL). Empty disables InfluxDB export.")
 	influxBucketFlag := flag.String("influxdb-bucket", envOrDefault("INFLUXDB3_BUCKET", "dinis"), "InfluxDB bucket/database name (INFLUXDB3_BUCKET)")
 	influxTokenFlag := flag.String("influxdb-token", envOrDefault("INFLUXDB3_TOKEN", ""), "InfluxDB auth token (INFLUXDB3_TOKEN)")
-	influxRetentionFlag := flag.Int("influxdb-retention-days", envIntOrDefault("INFLUXDB3_RETENTION_DAYS", 60), "Retention period in days that DINIS sets on the InfluxDB database before it writes; 0 leaves the database unchanged (INFLUXDB3_RETENTION_DAYS)")
+	influxRetentionFlag := intFlag("influxdb-retention-days", "INFLUXDB3_RETENTION_DAYS", 60, "Retention period in days that DINIS sets on the InfluxDB database before it writes; 0 leaves the database unchanged (INFLUXDB3_RETENTION_DAYS)")
 	apiTokenFlag := flag.String("api-token", os.Getenv("DINIS_API_TOKEN"), "Optional API authentication token for REST endpoints (DINIS_API_TOKEN)")
 	allowedHostsFlag := flag.String("allowed-hosts", os.Getenv("DINIS_ALLOWED_HOSTS"), "Comma-separated list of allowed HTTP Host header values (DINIS_ALLOWED_HOSTS)")
 	allowedClientIPsFlag := flag.String("allowed-client-ips", os.Getenv("DINIS_ALLOWED_CLIENT_IPS"), "Comma-separated list of allowed client IPs/CIDRs for Web UI and API access (DINIS_ALLOWED_CLIENT_IPS)")
 	trustedProxiesFlag := flag.String("trusted-proxies", os.Getenv("DINIS_TRUSTED_PROXIES"), "Comma-separated list of trusted proxy IPs/CIDRs or preset ('docker'/'private') permitted to provide X-Forwarded-For/Host (DINIS_TRUSTED_PROXIES)")
 	allowedOriginsFlag := flag.String("allowed-origins", os.Getenv("DINIS_ALLOWED_ORIGINS"), "Comma-separated list of origins of other web pages that can read the API in a browser (CORS) and change data; '*' accepts all origins (DINIS_ALLOWED_ORIGINS)")
-	maxMetricHostsFlag := flag.Int("max-metric-hosts", envIntOrDefault("DINIS_MAX_METRIC_HOSTS", 0), "Maximum hosts retained in the in-memory metric store, 500 to 500000; 0 keeps the stored setting (DINIS_MAX_METRIC_HOSTS)")
+	maxMetricHostsFlag := intFlag("max-metric-hosts", "DINIS_MAX_METRIC_HOSTS", 0, "Maximum hosts retained in the in-memory metric store, 500 to 500000; 0 keeps the stored setting (DINIS_MAX_METRIC_HOSTS)")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -115,7 +149,25 @@ func main() {
 		os.Exit(0)
 	}
 
-	// Check the access lists first. DINIS does not start with a list that has an invalid
+	// DINIS does not start with an environment variable for a number whose value it cannot
+	// read: it does not use the default in place of the value. The value of a flag on the
+	// command line is first, so DINIS does not use the variable of such a flag, and its
+	// value does not stop the start. As for the access lists below, a start that DINIS
+	// refuses must not open or change the data file.
+	onCommandLine := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { onCommandLine[f.Name] = true })
+	refused := false
+	for _, problem := range envProblems {
+		if !onCommandLine[problem.flagName] {
+			log.Printf("[DINIS] Invalid environment variable %s: %v", problem.key, problem.err)
+			refused = true
+		}
+	}
+	if refused {
+		os.Exit(1)
+	}
+
+	// Check the access lists. DINIS does not start with a list that has an invalid
 	// item, or with a filter that is set and has no item. A start that DINIS refuses must
 	// not open or change the data file.
 	allowedHosts, err := filterFlag(*allowedHostsFlag)

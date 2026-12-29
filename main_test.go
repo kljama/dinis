@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -133,6 +134,13 @@ type runningDINIS struct {
 // "Web Dashboard listening at ..." of the log. The process does not run after the test.
 func startDINIS(t *testing.T, args ...string) *runningDINIS {
 	t.Helper()
+	return startDINISWithEnv(t, nil, args...)
+}
+
+// startDINISWithEnv is startDINIS for a process that also has these variables in its
+// environment. Each item is "NAME=value".
+func startDINISWithEnv(t *testing.T, env []string, args ...string) *runningDINIS {
+	t.Helper()
 	d := &runningDINIS{t: t, logPath: filepath.Join(t.TempDir(), "dinis.log"), exited: make(chan struct{})}
 	logFile, err := os.Create(d.logPath)
 	if err != nil {
@@ -143,6 +151,7 @@ func startDINIS(t *testing.T, args ...string) *runningDINIS {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	t.Cleanup(cancel)
 	d.cmd = mainCommand(ctx, args...)
+	d.cmd.Env = append(d.cmd.Env, env...)
 	d.cmd.Stdout, d.cmd.Stderr = logFile, logFile
 	if err := d.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -344,6 +353,146 @@ func TestStartStopsIfItCannotListen(t *testing.T) {
 		if strings.Contains(string(out), text) {
 			t.Errorf("DINIS started the probe engine before it opened the listener (a log line has %q): %s", text, out)
 		}
+	}
+}
+
+// DINIS reads three numbers from the environment: DINIS_PORT, DINIS_MAX_METRIC_HOSTS and
+// INFLUXDB3_RETENTION_DAYS. If DINIS uses one of these variables and cannot read its value
+// as a whole number, it does not start, and it says which variable is wrong. Before, DINIS
+// used the default and said nothing: with INFLUXDB3_RETENTION_DAYS=365d, it used 60 days.
+//
+// DINIS stops before it opens the data file, as for an access list that is not valid.
+func TestStartStopsForAnEnvironmentVariableThatIsNotAWholeNumber(t *testing.T) {
+	cannotRead := func(key, value string) string {
+		return fmt.Sprintf("Invalid environment variable %s: DINIS cannot read the value %q as a whole number (use only digits)", key, value)
+	}
+	for _, tc := range []struct {
+		name string
+		env  []string
+		args []string
+		want []string
+	}{
+		{"the port", []string{"DINIS_PORT=80a"}, nil,
+			[]string{cannotRead("DINIS_PORT", "80a")}},
+		{"the limit of hosts", []string{"DINIS_MAX_METRIC_HOSTS=10k"}, []string{"-port", "0"},
+			[]string{cannotRead("DINIS_MAX_METRIC_HOSTS", "10k")}},
+		{"the retention days", []string{"INFLUXDB3_RETENTION_DAYS=365d"}, []string{"-port", "0"},
+			[]string{cannotRead("INFLUXDB3_RETENTION_DAYS", "365d")}},
+		{"a number with a space before it", []string{"DINIS_PORT= 8080"}, nil,
+			[]string{cannotRead("DINIS_PORT", " 8080")}},
+		{"a number that is too large", []string{"DINIS_PORT=99999999999999999999"}, nil,
+			[]string{`Invalid environment variable DINIS_PORT: the value "99999999999999999999" is out of range`}},
+		{"two variables", []string{"DINIS_MAX_METRIC_HOSTS=10k", "INFLUXDB3_RETENTION_DAYS=60d"}, []string{"-port", "0"},
+			[]string{cannotRead("DINIS_MAX_METRIC_HOSTS", "10k"), cannotRead("INFLUXDB3_RETENTION_DAYS", "60d")}},
+		// A flag on the command line is first only for its own variable
+		{"the flag of another number", []string{"DINIS_PORT=80a"}, []string{"-max-metric-hosts", "2000"},
+			[]string{cannotRead("DINIS_PORT", "80a")}},
+		{"the flag of one of two variables", []string{"DINIS_PORT=80a", "DINIS_MAX_METRIC_HOSTS=10k"}, []string{"-port", "0"},
+			[]string{cannotRead("DINIS_MAX_METRIC_HOSTS", "10k")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			// If a later change makes main accept the value, DINIS starts in the new process
+			// with the default targets. It then listens only on the loopback address, and the
+			// test stops it after 10 seconds.
+			args := append([]string{"-host", "127.0.0.1", "-data", filepath.Join(dataDir, "dinis.json")}, tc.args...)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := mainCommand(ctx, args...)
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("expected the exit code 1, got %v: %s", err, out)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("expected the message %q, got: %s", want, out)
+				}
+			}
+			if lines := strings.Count(string(out), "Invalid environment variable"); lines != len(tc.want) {
+				t.Errorf("expected %d line(s) about an environment variable, got %d: %s", len(tc.want), lines, out)
+			}
+			if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
+				entries, _ := os.ReadDir(dataDir)
+				t.Errorf("the start that DINIS refused made the data directory, with %d entries", len(entries))
+			}
+		})
+	}
+}
+
+// A start with numbers in the environment works as before. DINIS uses the number of a
+// variable, and it uses the default for a variable that is empty (Docker Compose gives DINIS
+// an empty DINIS_MAX_METRIC_HOSTS by default). The value of a flag on the command line is
+// first: DINIS does not use the variable of that flag, so a wrong value in that variable
+// does not stop the start.
+func TestStartUsesTheNumbersOfTheEnvironment(t *testing.T) {
+	// The InfluxDB URL is on the loopback address. DINIS has no targets in this test, so it
+	// has no probe results to write to InfluxDB.
+	const influxURL = "INFLUXDB3_URL=http://127.0.0.1:9"
+	for _, tc := range []struct {
+		name          string
+		env           []string
+		args          []string
+		wantHosts     int    // maxMetricHosts of GET /api/settings
+		wantRetention string // in the log line of the InfluxDB export
+	}{
+		{"each variable has a whole number",
+			[]string{"DINIS_PORT=0", "DINIS_MAX_METRIC_HOSTS=2000", influxURL, "INFLUXDB3_RETENTION_DAYS=30"}, nil,
+			2000, "retention: 30 days"},
+		{"the variables of the limit and of the retention days are empty",
+			[]string{"DINIS_MAX_METRIC_HOSTS=", influxURL, "INFLUXDB3_RETENTION_DAYS="}, []string{"-port", "0"},
+			10000, "retention: 60 days"},
+		{"the flags are on the command line, and their variables have wrong values",
+			[]string{"DINIS_PORT=80a", "DINIS_MAX_METRIC_HOSTS=10k", influxURL, "INFLUXDB3_RETENTION_DAYS=365d"},
+			[]string{"-port", "0", "-max-metric-hosts", "3000", "-influxdb-retention-days", "90"},
+			3000, "retention: 90 days"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataPath := filepath.Join(t.TempDir(), "dinis.json")
+			if err := os.WriteFile(dataPath, []byte(noTargets), 0600); err != nil {
+				t.Fatal(err)
+			}
+			d := startDINISWithEnv(t, tc.env, append([]string{"-host", "127.0.0.1", "-data", dataPath}, tc.args...)...)
+
+			if status, _ := d.get("/api/health"); status != http.StatusOK {
+				t.Errorf("GET %s/api/health: expected 200, got %d", d.url, status)
+			}
+			// Each row gives the port 0, in the variable or in the flag: DINIS listens on a
+			// free port, not on its default port
+			if strings.HasSuffix(d.url, ":8080") {
+				t.Errorf("the log gives the URL %s, expected a free port and not the default port 8080", d.url)
+			}
+			var settings struct {
+				MaxMetricHosts int `json:"maxMetricHosts"`
+			}
+			status, body := d.get("/api/settings")
+			if err := json.Unmarshal([]byte(body), &settings); status != http.StatusOK || err != nil || settings.MaxMetricHosts != tc.wantHosts {
+				t.Errorf("GET /api/settings: expected 200 and the limit %d, got %d, %v: %s", tc.wantHosts, status, err, body)
+			}
+			if !strings.Contains(d.output(), tc.wantRetention) {
+				t.Errorf("expected the log to have %q, got: %s", tc.wantRetention, d.output())
+			}
+			if strings.Contains(d.output(), "Invalid environment variable") {
+				t.Errorf("DINIS started, but its log has a line about a wrong environment variable: %s", d.output())
+			}
+			d.stop()
+		})
+	}
+}
+
+// -version shows the version with each environment. DINIS does not start with -version, so
+// it does not check the variables.
+func TestVersionWorksWithAWrongEnvironmentVariable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := mainCommand(ctx, "-version")
+	cmd.Env = append(cmd.Env, "DINIS_PORT=80a")
+	out, err := cmd.CombinedOutput()
+	if want := "DINIS ICMP Network Monitor v" + version; err != nil || !strings.Contains(string(out), want) {
+		t.Errorf("expected the exit code 0 and the text %q, got %v: %s", want, err, out)
 	}
 }
 
