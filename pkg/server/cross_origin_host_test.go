@@ -47,6 +47,13 @@ func TestSameOriginHostForms(t *testing.T) {
 		{"http://dinis.lan/page", "dinis.lan", false},
 		{"http://dinis.lan?x=1", "dinis.lan", false},
 		{"http://dinis.lan#x", "dinis.lan", false},
+		{"http://dinis.lan?", "dinis.lan", false},
+		{"http://dinis.lan#", "dinis.lan", false},
+		{"http://dinis.lan:80?", "dinis.lan", false},
+		// url.Parse decodes a percent escape in the host. The Origin of a browser has no
+		// percent escape (it has the ASCII form of the host), so such an Origin is refused.
+		{"http://d%C3%A9.lan", "dé.lan", false},
+		{"http://[fe80::1%25eth0]", "[fe80::1%eth0]", false},
 	} {
 		if got := sameOriginHost(tc.origin, tc.host); got != tc.want {
 			t.Errorf("sameOriginHost(%q, %q) = %v, expected %v", tc.origin, tc.host, got, tc.want)
@@ -276,6 +283,8 @@ func TestSameHostInAnotherFormGetsTheCORSHeaders(t *testing.T) {
 		{"the host has another port", "dinis.lan:8080", "http://dinis.lan", false},
 		{"another host", "dinis.lan", "http://evil.example", false},
 		{"an origin that is not http or https", "dinis.lan", "ftp://dinis.lan", false},
+		// A browser sends an origin without a path
+		{"an Origin with a path", "dinis.lan", "http://dinis.lan/", false},
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, browserRequest(http.MethodGet, "/api/summary", tc.host, "",
@@ -316,6 +325,80 @@ func TestAllowedHostsLimitTheSameHostOrigin(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("request to a host that is not in the list: expected no CORS header, got %q", got)
+	}
+}
+
+// An empty item in the list of allowed hosts is not a host. A comma at the end of
+// -allowed-hosts makes such an item. Before, the empty item was equal to the empty host name
+// of a Host header such as ":8080", and DINIS accepted that request.
+func TestEmptyAllowedHostMatchesNoHost(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	check := func(list []string, host string, want int) {
+		t.Helper()
+		srv.SetAllowedHosts(list)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, browserRequest(http.MethodGet, "/api/summary", host, "", nil))
+		if rec.Code != want {
+			t.Errorf("allowed hosts %q, Host %q: expected %d, got %d", list, host, want, rec.Code)
+		}
+		// The 403 must be the answer of the host filter, not of another check
+		if want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "Invalid Host header") {
+			t.Errorf("allowed hosts %q, Host %q: expected the answer of the host filter, got: %s", list, host, rec.Body.String())
+		}
+	}
+
+	list := []string{"dinis.lan", ""}
+	check(list, "dinis.lan", http.StatusOK)
+	check(list, "dinis.lan:8080", http.StatusOK)
+	check(list, "localhost:8080", http.StatusOK)
+	check(list, "other.lan", http.StatusForbidden)
+	check(list, ":8080", http.StatusForbidden)
+	check(list, ":", http.StatusForbidden)
+	check(list, "", http.StatusForbidden)
+
+	// An item of only spaces is an empty item too. main removes the spaces around each
+	// item, but another caller of SetAllowedHosts can give such an item.
+	check([]string{"dinis.lan", " "}, "[ ]:8080", http.StatusForbidden)
+
+	// A list with only an empty item is still a list: the filter stays on, and DINIS
+	// accepts only the loopback names.
+	list = []string{""}
+	check(list, "localhost:8080", http.StatusOK)
+	check(list, "dinis.lan", http.StatusForbidden)
+	check(list, ":8080", http.StatusForbidden)
+
+	// The item "*" accepts each host, also with an empty item in the list
+	check([]string{"", "*"}, "other.lan", http.StatusOK)
+}
+
+// An empty item in the list of allowed origins is not an origin. A request that a browser
+// marks as cross-site and that has no Origin header is not a request of a trusted origin.
+func TestEmptyAllowedOriginMatchesNoOrigin(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.SetAllowedOrigins([]string{"https://dash.example", ""})
+
+	if srv.isTrustedOrigin("") {
+		t.Error("expected a request without an Origin header to have no trusted origin")
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, browserRequest(http.MethodPost, "/api/exclusions", "dinis.lan", exclusionBody,
+		map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site request without an Origin header: expected 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if n := len(coord.store.GetExclusions()); n != 0 {
+		t.Errorf("the refused request changed the data: %d exclusion rules", n)
+	}
+
+	// The origin of the list is still trusted
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, browserRequest(http.MethodPost, "/api/exclusions", "dinis.lan", exclusionBody,
+		map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site", "Origin": "https://dash.example"}))
+	if rec.Code != http.StatusOK {
+		t.Errorf("cross-site request of an allowed origin: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

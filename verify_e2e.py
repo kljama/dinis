@@ -33,7 +33,8 @@ INFLUXDB_DATABASE = os.environ.get("INFLUXDB_DATABASE", "dinis")
 socket.setdefaulttimeout(30)
 
 # The test of the InfluxDB export waits this long for the first point. One query has a short
-# timeout, so an InfluxDB that gives no answer does not make the wait much longer.
+# timeout for each step of its connection (connect, send, receive), so an InfluxDB that
+# gives no answer does not make the wait much longer.
 EXPORT_WAIT_SEC = 40
 INFLUX_QUERY_TIMEOUT_SEC = 5
 
@@ -125,7 +126,7 @@ def influx_points(ip, alias):
         return 0, ""
     try:
         return int(rows[0]["points"]), ""
-    except (KeyError, IndexError, TypeError, ValueError):
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
         return 0, f"InfluxDB gave an answer that the script cannot read: {str(rows)[:200]}"
 
 def check_influxdb_export(ip, dropped, old_alias, old_notes):
@@ -141,13 +142,15 @@ def check_influxdb_export(ip, dropped, old_alias, old_notes):
     alias = tag + chr(92)  # chr(92) is a backslash
     points, problem, now_dropped = 0, "", dropped
     restore_problem = None
-    start = time.monotonic()
+    waited = 0.0
     try:
         # This request is in the try block. It can fail after DINIS made the change (an
         # error in the save, or an answer that comes too late). Then the restore is necessary.
         status, raw = put(f"/api/hosts/{ip}/meta", {"alias": alias, "notes": old_notes})
         assert status == 200
-        # DINIS probes the host each 2.5 seconds and sends a batch each 5 seconds
+        # DINIS probes the host each 2.5 seconds and sends a batch each 5 seconds. The wait
+        # starts after the request: a slow request must not use the time of the wait.
+        start = time.monotonic()
         while time.monotonic() - start < EXPORT_WAIT_SEC:
             time.sleep(1)
             status, metrics = get("/metrics")
@@ -155,6 +158,7 @@ def check_influxdb_export(ip, dropped, old_alias, old_notes):
             points, problem = influx_points(ip, tag)
             if points > 0 or now_dropped != dropped:
                 break
+        waited = time.monotonic() - start
     finally:
         try:
             put(f"/api/hosts/{ip}/meta", {"alias": old_alias, "notes": old_notes})
@@ -162,11 +166,14 @@ def check_influxdb_export(ip, dropped, old_alias, old_notes):
             # A failure of the restore must not hide a failure of the test
             restore_problem = e
             print(f"  ! The test could not restore the alias and the notes of {ip}: {e}")
-    waited = time.monotonic() - start
+    # The result of the export comes first. If the restore failed too, the message has the
+    # two problems.
+    restore = "" if restore_problem is None else f" Also, the test could not restore the alias and the notes of {ip}: {restore_problem}"
+    detail = f" {problem}" if problem else ""
+    assert now_dropped is not None, f"/metrics has no dinis_influxdb_lines_dropped_total now.{restore}"
+    assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped.{restore}"
+    assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after {waited:.0f} seconds.{detail}{restore}"
     assert restore_problem is None, f"The test could not restore the alias and the notes of {ip}: {restore_problem}"
-    assert now_dropped is not None, "/metrics has no dinis_influxdb_lines_dropped_total now"
-    assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped"
-    assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after {waited:.0f} seconds. {problem}"
     return points, tag
 
 def run_tests():
