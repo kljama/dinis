@@ -108,7 +108,18 @@ jobs:
       - name: Start Compose Stack
         run: |
           cp .env.example .env
-          docker compose up -d --build --wait
+          if ! docker compose up -d --build --wait; then
+            # The stack publishes the ports 80, 443, 8181 and 8888 on the runner. If Docker
+            # cannot use a port, the log must show the process that has it.
+            echo "::group::Sockets on the ports of the stack"
+            sudo ss -H -tanp '( sport = :80 or sport = :443 or sport = :8181 or sport = :8888 )' || true
+            echo "--- all TCP listeners"
+            sudo ss -H -ltnp || true
+            sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports || true
+            docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: Verify Health via Nginx Proxy
         run: |
