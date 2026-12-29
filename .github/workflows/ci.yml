@@ -169,7 +169,7 @@ jobs:
       - name: Permit User Namespaces on the Runner
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # A test of that file skips if it does not find its network, and "go test" also passes
+      # A test with this tag skips if it does not find its network, and "go test" also passes
       # if the -run pattern of the script matches no test. So this step counts: each test
       # function with the name TestNetns... must pass.
       - name: Run Tests in a Network Namespace with Race Detector

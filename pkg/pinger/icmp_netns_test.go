@@ -24,11 +24,11 @@ import (
 )
 
 // Two addresses that do not answer ARP. The test with 1000 probes has an address of its own:
-// its probes changed the result of the next probe to the same address. The kernel keeps the
-// packets for an address in a queue until its ARP attempts end (about 3 s), and then it makes
-// an ICMP error for each packet of the queue. But it makes only a limited number of ICMP
-// errors at one time (net.ipv4.icmp_msgs_burst). A probe that started in these 3 s was at the
-// end of the queue, got no error, and ended with "Request timeout".
+// its probes changed the result of the next probe to the same address. The kernel keeps
+// packets for an address in a queue until its ARP attempts end (about 3 s). Then it makes an
+// ICMP error for the packets of the queue, but only for a limited number at one time
+// (net.ipv4.icmp_msgs_burst). A probe that started in these 3 s was at the end of the queue,
+// got no error, and ended with "Request timeout".
 const (
 	netnsUnreachable = "10.99.0.77"
 	netnsManyProbes  = "10.99.0.78"
@@ -48,7 +48,8 @@ func forceRaw(t *testing.T) {
 	t.Cleanup(func() { socketTypes = old })
 }
 
-// percentile returns the value at p percent of a sorted list: p of 100 values are below it.
+// percentile returns the value of a sorted list that has p percent of the values before it
+// (p from 0 to 99).
 func percentile(sorted []float64, p int) float64 {
 	return sorted[len(sorted)*p/100]
 }
