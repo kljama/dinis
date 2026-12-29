@@ -50,7 +50,8 @@ func newServerWithDataFile(t *testing.T) (*Server, *Coordinator, string) {
 }
 
 // newServerFromDataFile returns a server that starts with a copy of a data file. It is much
-// faster than newServerWithDataFile: DINIS reads the file and saves nothing.
+// faster than newServerWithDataFile: DINIS reads the file, and it saves nothing if each
+// setting of the file is in its range.
 func newServerFromDataFile(t *testing.T, content []byte) (*Server, *Coordinator, string) {
 	t.Helper()
 	dataPath := filepath.Join(t.TempDir(), "dinis.json")
@@ -78,13 +79,14 @@ type savedState struct {
 	Settings   store.AppSettings
 }
 
-// runningState is the state that DINIS uses and that is not in the data file: the hosts
-// that it monitors, with the alias and the notes of each one, and the discovery interval
-// that is in use. DINIS gives new settings to the probe engine and to the discovery
-// schedule in one step (applyEngineSettings), so the discovery interval shows if that step
-// ran.
+// runningState is the state of the running parts of DINIS: the hosts that the probe engine
+// monitors, with the alias and the notes that the engine has for each one, the limit that
+// the latency history of the engine uses, and the interval of the discovery schedule. The
+// running parts get this state from the store, so the data file has the same values. A
+// request that DINIS cannot save must change nothing of it.
 type runningState struct {
 	Monitored            []string
+	HistoryLimit         int
 	DiscoveryIntervalMin int
 }
 
@@ -103,7 +105,7 @@ func stateText(t *testing.T, saved savedState, running runningState) string {
 // stateInMemory returns the data that DINIS has in memory and the state that it runs with.
 func stateInMemory(t *testing.T, coord *Coordinator) (savedState, runningState) {
 	t.Helper()
-	running := runningState{Monitored: []string{}, DiscoveryIntervalMin: coord.GetDiscoveryStatus().IntervalMin}
+	running := runningState{Monitored: []string{}, HistoryLimit: historyLimit(coord), DiscoveryIntervalMin: coord.GetDiscoveryStatus().IntervalMin}
 	for _, h := range coord.pinger.GetAllHostsLite() {
 		running.Monitored = append(running.Monitored, h.IP+" alias="+h.Alias+" notes="+h.Notes)
 	}
@@ -141,12 +143,12 @@ func difference(nameA, a, nameB, b string) string {
 }
 
 // A request that changes data gets 500 if DINIS cannot save the change. Then the change
-// must not be made: DINIS has the data of before in memory, it monitors the same hosts, it
-// uses the same discovery interval, and the next save that works does not write the change
-// to the data file. Before, DINIS answered 500 and kept the change in memory, and the next
-// save wrote it.
+// must not be made: DINIS has the data of before in memory, it monitors the same hosts, the
+// probe engine and the discovery schedule have the settings of before, and the next save
+// that works does not write the change to the data file. Before, DINIS answered 500 and
+// kept the change in memory, and the next save wrote it.
 func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
-	const configFile = `{"version": 1, "settings": {"intervalSec": 30, "discoveryIntervalMin": 7},
+	const configFile = `{"version": 1, "settings": {"intervalSec": 30, "discoveryIntervalMin": 7, "maxMetricHosts": 777},
 		"cidrs": [{"cidr": "203.0.113.0/30", "description": "only this one", "enabled": true}],
 		"exclusions": []}`
 
@@ -168,7 +170,7 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 		{"delete an exclusion rule", http.MethodDelete, "/api/exclusions", `{"rule":"192.0.2.9"}`},
 		{"change the text of a host", http.MethodPut, "/api/hosts/192.0.2.5/meta", `{"alias":"changed","notes":"changed"}`},
 		{"import the text of hosts", http.MethodPost, "/api/hosts/import", "ip,alias,notes\n192.0.2.5,imported,from a file\n192.0.2.6,second,x\n"},
-		{"change the settings", http.MethodPut, "/api/settings", `{"intervalSec":5,"autoDiscovery":false,"discoveryIntervalMin":7}`},
+		{"change the settings", http.MethodPut, "/api/settings", `{"intervalSec":5,"autoDiscovery":false,"discoveryIntervalMin":7,"maxMetricHosts":777}`},
 		{"stop monitoring a host", http.MethodDelete, "/api/hosts/192.0.2.5/enrollment", ""},
 		{"make a host a static target", http.MethodPost, "/api/hosts/192.0.2.6/promote", ""},
 		{"apply a configuration file", http.MethodPost, "/api/config", configFile},
@@ -183,8 +185,10 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 			if len(runningBefore.Monitored) != 4 {
 				t.Fatalf("test setup: expected 4 monitored hosts (127.0.0.1, 192.0.2.5, 192.0.2.6, 198.51.100.7), got %q", runningBefore.Monitored)
 			}
-			if runningBefore.DiscoveryIntervalMin == 7 {
-				t.Fatal("test setup: the discovery interval is 7 minutes before the request, so the rows that set 7 minutes cannot show a change")
+			// The two rows that change the settings ask for a discovery interval of 7 minutes
+			// (the discovery schedule) and for a history limit of 777 hosts (the probe engine)
+			if runningBefore.DiscoveryIntervalMin == 7 || runningBefore.HistoryLimit == 777 {
+				t.Fatalf("test setup: before the request, the discovery interval is %d minutes and the history limit is %d hosts, so the rows that set 7 minutes and 777 hosts cannot show a change", runningBefore.DiscoveryIntervalMin, runningBefore.HistoryLimit)
 			}
 
 			// Each save fails: the store cannot make its temporary file, because a directory

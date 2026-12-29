@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -115,6 +117,107 @@ func loggedURL(log string) string {
 	return url
 }
 
+// runningDINIS is a DINIS process that a test started with startDINIS. url is the URL of
+// its log line "Web Dashboard listening at ...". exited is closed when the process has
+// ended; stopErr is then the result of the process.
+type runningDINIS struct {
+	t       *testing.T
+	cmd     *exec.Cmd
+	url     string
+	logPath string
+	exited  chan struct{}
+	stopErr error
+}
+
+// startDINIS starts main in a new process with these arguments, and it waits for the line
+// "Web Dashboard listening at ..." of the log. The process does not run after the test.
+func startDINIS(t *testing.T, args ...string) *runningDINIS {
+	t.Helper()
+	d := &runningDINIS{t: t, logPath: filepath.Join(t.TempDir(), "dinis.log"), exited: make(chan struct{})}
+	logFile, err := os.Create(d.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logFile.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	t.Cleanup(cancel)
+	d.cmd = mainCommand(ctx, args...)
+	d.cmd.Stdout, d.cmd.Stderr = logFile, logFile
+	if err := d.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		d.stopErr = d.cmd.Wait()
+		close(d.exited)
+	}()
+	// The test waits for the end of the process: the process must not write to the
+	// directory of the test while the test removes it.
+	t.Cleanup(func() {
+		_ = d.cmd.Process.Kill()
+		<-d.exited
+	})
+
+	for deadline := time.Now().Add(10 * time.Second); d.url == ""; {
+		select {
+		case <-d.exited:
+			t.Fatalf("DINIS stopped before it listened (%v): %s", d.stopErr, d.output())
+		case <-time.After(50 * time.Millisecond):
+		}
+		if d.url = loggedURL(d.output()); d.url == "" && time.Now().After(deadline) {
+			t.Fatalf("the log has no line \"Web Dashboard listening at\" after 10 seconds: %s", d.output())
+		}
+	}
+	return d
+}
+
+// output returns the log of the process.
+func (d *runningDINIS) output() string {
+	raw, _ := os.ReadFile(d.logPath)
+	return string(raw)
+}
+
+// get sends a GET request to the URL of the log line, with this path. It returns the status
+// and the body of the answer.
+func (d *runningDINIS) get(path string) (int, string) {
+	d.t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get(d.url + path)
+	if err != nil {
+		select {
+		case <-d.exited:
+			d.t.Fatalf("DINIS wrote the URL %s to the log, and then it stopped (%v): %s", d.url, d.stopErr, d.output())
+		case <-time.After(2 * time.Second):
+			d.t.Fatalf("DINIS runs, but the URL of its log line does not answer (%v): %s", err, d.output())
+		}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		d.t.Fatalf("GET %s%s: cannot read the answer: %v", d.url, path, err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+// stop sends SIGTERM. DINIS must stop in the usual way, with the exit code 0. DINIS catches
+// the signal before it starts to serve requests, so the signal cannot come too early after
+// a request of the test.
+func (d *runningDINIS) stop() {
+	d.t.Helper()
+	if err := d.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		d.t.Fatal(err)
+	}
+	select {
+	case <-d.exited:
+		if d.stopErr != nil {
+			d.t.Errorf("expected DINIS to stop with the exit code 0, got %v: %s", d.stopErr, d.output())
+		}
+	case <-time.After(15 * time.Second):
+		d.t.Errorf("DINIS did not stop in 15 seconds after SIGTERM: %s", d.output())
+	}
+}
+
 // DINIS listens on the address of -host. An IPv6 address can have brackets or not. Before,
 // DINIS made the listen address as host:port: "-host ::1" gave "::1:8080", and DINIS
 // stopped with "too many colons in address".
@@ -139,88 +242,70 @@ func TestStartListensOnTheHost(t *testing.T) {
 				}
 				probe.Close()
 			}
-			dir := t.TempDir()
-			dataPath := filepath.Join(dir, "dinis.json")
+			dataPath := filepath.Join(t.TempDir(), "dinis.json")
 			if err := os.WriteFile(dataPath, []byte(noTargets), 0600); err != nil {
 				t.Fatal(err)
 			}
-			logPath := filepath.Join(dir, "dinis.log")
-			logFile, err := os.Create(logPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer logFile.Close()
-			output := func() string {
-				raw, _ := os.ReadFile(logPath)
-				return string(raw)
-			}
+			d := startDINIS(t, "-host", tc.host, "-port", "0", "-data", dataPath)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			defer cancel()
-			cmd := mainCommand(ctx, "-host", tc.host, "-port", "0", "-data", dataPath)
-			cmd.Stdout, cmd.Stderr = logFile, logFile
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
+			if status, _ := d.get("/api/health"); status != http.StatusOK {
+				t.Errorf("GET %s/api/health: expected 200, got %d", d.url, status)
 			}
-			// exited is closed when the process has ended. stopErr is then its result.
-			exited := make(chan struct{})
-			var stopErr error
-			go func() {
-				stopErr = cmd.Wait()
-				close(exited)
-			}()
-			// The process must not run after the test. The test waits for its end: the process
-			// must not write to the directory of the test while the test removes it.
-			defer func() {
-				_ = cmd.Process.Kill()
-				<-exited
-			}()
-
-			url := ""
-			for deadline := time.Now().Add(10 * time.Second); url == ""; {
-				select {
-				case <-exited:
-					t.Fatalf("DINIS stopped before it listened (%v): %s", stopErr, output())
-				case <-time.After(50 * time.Millisecond):
-				}
-				if url = loggedURL(output()); url == "" && time.Now().After(deadline) {
-					t.Fatalf("the log has no line \"Web Dashboard listening at\" after 10 seconds: %s", output())
-				}
+			if !strings.HasPrefix(d.url, tc.wantURL) {
+				t.Errorf("the log gives the URL %s, expected a URL that starts with %s", d.url, tc.wantURL)
 			}
-
-			client := &http.Client{Timeout: 5 * time.Second}
-			resp, err := client.Get(url + "/api/health")
-			if err != nil {
-				select {
-				case <-exited:
-					t.Fatalf("DINIS wrote the URL %s to the log, and then it stopped (%v): %s", url, stopErr, output())
-				case <-time.After(2 * time.Second):
-					t.Fatalf("DINIS runs, but the URL of its log line does not answer (%v): %s", err, output())
-				}
-			}
-			resp.Body.Close()
-			client.CloseIdleConnections()
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("GET %s/api/health: expected 200, got %d", url, resp.StatusCode)
-			}
-			if !strings.HasPrefix(url, tc.wantURL) {
-				t.Errorf("the log gives the URL %s, expected a URL that starts with %s", url, tc.wantURL)
-			}
-
-			// SIGTERM stops DINIS in the usual way, with the exit code 0. DINIS catches the
-			// signal before it starts to serve requests, so the signal cannot come too early.
-			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-exited:
-				if stopErr != nil {
-					t.Errorf("expected DINIS to stop with the exit code 0, got %v: %s", stopErr, output())
-				}
-			case <-time.After(15 * time.Second):
-				t.Errorf("DINIS did not stop in 15 seconds after SIGTERM: %s", output())
-			}
+			d.stop()
 		})
+	}
+}
+
+// The flag -max-metric-hosts gives the limit of the latency history. A value outside the
+// range of the setting (500 to 500000) becomes the nearest value in the range, and the log
+// says it. The API and the data file then have the limit that DINIS uses.
+//
+// Before, DINIS saved the value of the flag as it was: with the flag 100, the API and the
+// data file had 100, and the latency history used 500.
+func TestStartBringsTheLimitOfTheFlagIntoItsRange(t *testing.T) {
+	dataPath := filepath.Join(t.TempDir(), "dinis.json")
+	if err := os.WriteFile(dataPath, []byte(noTargets), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := startDINIS(t, "-host", "127.0.0.1", "-port", "0", "-data", dataPath, "-max-metric-hosts", "100")
+
+	var settings struct {
+		MaxMetricHosts int `json:"maxMetricHosts"`
+	}
+	status, body := d.get("/api/settings")
+	if err := json.Unmarshal([]byte(body), &settings); status != http.StatusOK || err != nil || settings.MaxMetricHosts != 500 {
+		t.Errorf("GET /api/settings: expected 200 and the limit 500, got %d, %v: %s", status, err, body)
+	}
+	// The limit that the latency history uses
+	status, body = d.get("/metrics")
+	limit := ""
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "dinis_history_hosts_max ") {
+			limit = line
+		}
+	}
+	if status != http.StatusOK || limit != "dinis_history_hosts_max 500" {
+		t.Errorf("GET /metrics: expected 200 and the line \"dinis_history_hosts_max 500\", got %d and the line %q", status, limit)
+	}
+	if want := "-max-metric-hosts 100 is outside the range of maxMetricHosts (500 to 500000). DINIS uses 500."; !strings.Contains(d.output(), want) {
+		t.Errorf("expected the log to have %q, got: %s", want, d.output())
+	}
+
+	d.stop()
+	var saved struct {
+		Settings struct {
+			MaxMetricHosts int `json:"maxMetricHosts"`
+		} `json:"settings"`
+	}
+	raw, err := os.ReadFile(dataPath)
+	if err == nil {
+		err = json.Unmarshal(raw, &saved)
+	}
+	if err != nil || saved.Settings.MaxMetricHosts != 500 {
+		t.Errorf("expected the limit 500 in the data file, got %v: %s", err, raw)
 	}
 }
 

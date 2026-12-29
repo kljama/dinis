@@ -603,11 +603,7 @@ func exclusionDiff(a, b store.ExclusionConfig) string {
 
 // settingsDiff lists the settings that differ, as "name: old → new", sorted by name.
 func settingsDiff(a, b store.AppSettings) []string {
-	var ma, mb map[string]any
-	ja, _ := json.Marshal(a)
-	jb, _ := json.Marshal(b)
-	_ = json.Unmarshal(ja, &ma)
-	_ = json.Unmarshal(jb, &mb)
+	ma, mb := settingsValues(a), settingsValues(b)
 	keys := make([]string, 0, len(mb))
 	for k := range mb {
 		keys = append(keys, k)
@@ -620,4 +616,15 @@ func settingsDiff(a, b store.AppSettings) []string {
 		}
 	}
 	return out
+}
+
+// settingsValues returns the settings with their JSON names. A number keeps the text that
+// it has in JSON: 1000000, and not 1e+06.
+func settingsValues(s store.AppSettings) map[string]any {
+	raw, _ := json.Marshal(s)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var values map[string]any
+	_ = dec.Decode(&values)
+	return values
 }
