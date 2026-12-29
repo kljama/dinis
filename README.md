@@ -103,6 +103,8 @@ DINIS shows the alerts only in the dashboard. DINIS does not send email, webhook
 DINIS keeps its data in these locations:
 
 - **Data file.** This JSON file contains the CIDRs, the exclusion rules, the discovered hosts, the host aliases and notes, and the settings. It also contains the time of the last reply of each host. DINIS saves these times each 5 minutes and when it stops. Thus, after a restart, DINIS shows when each host replied last.
+
+  If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
 - **Alert state file.** This file is in the same directory as the data file. Its name is the name of the data file with `.alerts.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.alerts.json`. The file contains:
   - The active alerts and their acknowledgements.
   - The last 500 resolved alerts. Each host has a maximum of 20 of these alerts. Thus a host with frequent outages cannot remove the alerts of all other hosts from the history.

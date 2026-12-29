@@ -273,13 +273,57 @@ func (s *Store) load() error {
 	return nil
 }
 
+// saveUnsafe writes the data of the store to the data file. Caller must hold s.mu.
 func (s *Store) saveUnsafe() error {
+	return s.writeDataUnsafe(s.data)
+}
+
+// writeDataUnsafe writes d to the data file. Caller must hold s.mu.
+func (s *Store) writeDataUnsafe(d StoreData) error {
 	// Compact JSON serialization eliminates indentation overhead and cuts disk I/O by ~50%
-	raw, err := json.Marshal(s.data)
+	raw, err := json.Marshal(d)
 	if err != nil {
 		return fmt.Errorf("failed to encode store data: %w", err)
 	}
 	return writeFileAtomic(s.filePath, raw)
+}
+
+// clone returns a copy of the data that shares no slice and no map with d. The hosts of the
+// copy share the LastReply pointers with the hosts of d. That is safe, because DINIS never
+// changes the time behind such a pointer: UpdateLastReplies sets a new pointer.
+func (d StoreData) clone() StoreData {
+	c := d
+	c.CIDRs = append(make([]CIDRConfig, 0, len(d.CIDRs)), d.CIDRs...)
+	c.Exclusions = append(make([]ExclusionConfig, 0, len(d.Exclusions)), d.Exclusions...)
+	c.HostMeta = make(map[string]HostMeta, len(d.HostMeta))
+	for ip, m := range d.HostMeta {
+		c.HostMeta[ip] = m
+	}
+	c.DiscoveredHosts = make(map[string]DiscoveredHost, len(d.DiscoveredHosts))
+	for ip, h := range d.DiscoveredHosts {
+		c.DiscoveredHosts[ip] = h
+	}
+	return c
+}
+
+// changeUnsafe makes a change of an operator: a change that a request to the API asks for.
+// It applies change to a copy of the data and saves the copy. The copy becomes the data of
+// the store only if the save works. So a change that DINIS cannot save has no effect, and
+// the error that the request gets is true. Before, the change stayed in memory, and the
+// next save that worked wrote it to the data file.
+//
+// If change returns an error, DINIS saves nothing and the data does not change.
+// Caller must hold s.mu.
+func (s *Store) changeUnsafe(change func(d *StoreData) error) error {
+	next := s.data.clone()
+	if err := change(&next); err != nil {
+		return err
+	}
+	if err := s.writeDataUnsafe(next); err != nil {
+		return err
+	}
+	s.data = next
+	return nil
 }
 
 // writeFileAtomic writes data to a temporary file, syncs it and renames it over path, so a
@@ -360,7 +404,8 @@ func (s *Store) GetCIDRs() []CIDRConfig {
 	return res
 }
 
-// AddOrUpdateCIDR adds or updates a CIDR block.
+// AddOrUpdateCIDR adds or updates a CIDR block. If DINIS cannot save the change, the store
+// does not change.
 func (s *Store) AddOrUpdateCIDR(c CIDRConfig) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -373,40 +418,50 @@ func (s *Store) AddOrUpdateCIDR(c CIDRConfig) error {
 		c.IntervalSec = 3600
 	}
 
-	var found bool
-	for i, existing := range s.data.CIDRs {
-		if existing.CIDR == c.CIDR {
-			if !existing.CreatedAt.IsZero() {
-				c.CreatedAt = existing.CreatedAt
+	return s.changeUnsafe(func(d *StoreData) error {
+		for i, existing := range d.CIDRs {
+			if existing.CIDR == c.CIDR {
+				if !existing.CreatedAt.IsZero() {
+					c.CreatedAt = existing.CreatedAt
+				}
+				d.CIDRs[i] = c
+				return nil
 			}
-			s.data.CIDRs[i] = c
-			found = true
-			break
 		}
-	}
-	if !found {
 		if c.CreatedAt.IsZero() {
 			c.CreatedAt = time.Now()
 		}
-		s.data.CIDRs = append(s.data.CIDRs, c)
-	}
-
-	return s.saveUnsafe()
+		d.CIDRs = append(d.CIDRs, c)
+		return nil
+	})
 }
 
-// DeleteCIDR deletes a CIDR configuration.
+// DeleteCIDR deletes a CIDR configuration. If DINIS cannot save the change, the store does
+// not change.
 func (s *Store) DeleteCIDR(cidr string) error {
+	return s.DeleteCIDRAndHosts(cidr, nil)
+}
+
+// DeleteCIDRAndHosts deletes a CIDR configuration and the enrolled hosts in removeHosts,
+// and saves once. The target of a single-IP CIDR is a static host: the two go together, or
+// not at all. If DINIS cannot save the change, the store does not change.
+func (s *Store) DeleteCIDRAndHosts(cidr string, removeHosts []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	newList := make([]CIDRConfig, 0, len(s.data.CIDRs))
-	for _, c := range s.data.CIDRs {
-		if c.CIDR != cidr {
-			newList = append(newList, c)
+	return s.changeUnsafe(func(d *StoreData) error {
+		newList := make([]CIDRConfig, 0, len(d.CIDRs))
+		for _, c := range d.CIDRs {
+			if c.CIDR != cidr {
+				newList = append(newList, c)
+			}
 		}
-	}
-	s.data.CIDRs = newList
-	return s.saveUnsafe()
+		d.CIDRs = newList
+		for _, ip := range removeHosts {
+			delete(d.DiscoveredHosts, ip)
+		}
+		return nil
+	})
 }
 
 // GetExclusions returns all exclusions.
@@ -418,48 +473,49 @@ func (s *Store) GetExclusions() []ExclusionConfig {
 	return res
 }
 
-// AddOrUpdateExclusion adds or updates an exclusion rule.
+// AddOrUpdateExclusion adds or updates an exclusion rule. If DINIS cannot save the change,
+// the store does not change.
 func (s *Store) AddOrUpdateExclusion(e ExclusionConfig) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var found bool
-	for i, existing := range s.data.Exclusions {
-		if existing.Rule == e.Rule {
-			if !existing.CreatedAt.IsZero() {
-				e.CreatedAt = existing.CreatedAt
+	return s.changeUnsafe(func(d *StoreData) error {
+		for i, existing := range d.Exclusions {
+			if existing.Rule == e.Rule {
+				if !existing.CreatedAt.IsZero() {
+					e.CreatedAt = existing.CreatedAt
+				}
+				d.Exclusions[i] = e
+				return nil
 			}
-			s.data.Exclusions[i] = e
-			found = true
-			break
 		}
-	}
-	if !found {
 		if e.CreatedAt.IsZero() {
 			e.CreatedAt = time.Now()
 		}
-		s.data.Exclusions = append(s.data.Exclusions, e)
-	}
-
-	return s.saveUnsafe()
+		d.Exclusions = append(d.Exclusions, e)
+		return nil
+	})
 }
 
-// DeleteExclusion deletes an exclusion rule. It returns ErrNotFound if no rule matches.
+// DeleteExclusion deletes an exclusion rule. It returns ErrNotFound if no rule matches. If
+// DINIS cannot save the change, the store does not change.
 func (s *Store) DeleteExclusion(rule string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	newList := make([]ExclusionConfig, 0, len(s.data.Exclusions))
-	for _, e := range s.data.Exclusions {
-		if e.Rule != rule {
-			newList = append(newList, e)
+	return s.changeUnsafe(func(d *StoreData) error {
+		newList := make([]ExclusionConfig, 0, len(d.Exclusions))
+		for _, e := range d.Exclusions {
+			if e.Rule != rule {
+				newList = append(newList, e)
+			}
 		}
-	}
-	if len(newList) == len(s.data.Exclusions) {
-		return ErrNotFound
-	}
-	s.data.Exclusions = newList
-	return s.saveUnsafe()
+		if len(newList) == len(d.Exclusions) {
+			return ErrNotFound
+		}
+		d.Exclusions = newList
+		return nil
+	})
 }
 
 // GetDiscoveredHosts returns all discovered and static hosts.
@@ -481,18 +537,27 @@ func (s *Store) GetDiscoveredHost(ip string) (DiscoveredHost, bool) {
 	return h, ok
 }
 
-// AddOrUpdateDiscoveredHost saves or updates a discovered host entry.
+// AddOrUpdateDiscoveredHost saves or updates one enrolled host. A request of an operator
+// uses it (a host that the operator makes a static target). If DINIS cannot save the
+// change, the store does not change.
 func (s *Store) AddOrUpdateDiscoveredHost(h DiscoveredHost) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.mergeDiscoveredHostUnsafe(h)
-	return s.saveUnsafe()
+	return s.changeUnsafe(func(d *StoreData) error {
+		d.mergeDiscoveredHost(h)
+		return nil
+	})
 }
 
 // AddOrUpdateDiscoveredHostsBatch saves or updates multiple discovered host
 // entries in a single atomic write. This avoids N separate JSON serializations
 // and disk writes when processing large discovery sweeps.
+//
+// These hosts are state that DINIS found, not a change of an operator: no request gets the
+// error. If the save fails, the hosts stay in memory, DINIS monitors them, and the next
+// save that works writes them. The same is true for UpdateLastReplies and for
+// PruneDiscoveredHostsFunc.
 func (s *Store) AddOrUpdateDiscoveredHostsBatch(hosts []DiscoveredHost) error {
 	if len(hosts) == 0 {
 		return nil
@@ -502,19 +567,19 @@ func (s *Store) AddOrUpdateDiscoveredHostsBatch(hosts []DiscoveredHost) error {
 	defer s.mu.Unlock()
 
 	for _, h := range hosts {
-		s.mergeDiscoveredHostUnsafe(h)
+		s.data.mergeDiscoveredHost(h)
 	}
 	return s.saveUnsafe()
 }
 
-// mergeDiscoveredHostUnsafe applies the merge logic for a single discovered
-// host without acquiring the lock or writing to disk. Caller must hold s.mu.
-func (s *Store) mergeDiscoveredHostUnsafe(h DiscoveredHost) {
-	if s.data.DiscoveredHosts == nil {
-		s.data.DiscoveredHosts = make(map[string]DiscoveredHost)
+// mergeDiscoveredHost applies the merge logic for a single discovered host. It does not
+// write to disk.
+func (d *StoreData) mergeDiscoveredHost(h DiscoveredHost) {
+	if d.DiscoveredHosts == nil {
+		d.DiscoveredHosts = make(map[string]DiscoveredHost)
 	}
 
-	if existing, exists := s.data.DiscoveredHosts[h.IP]; exists {
+	if existing, exists := d.DiscoveredHosts[h.IP]; exists {
 		h.DiscoveredAt = existing.DiscoveredAt
 		if !h.IsStatic && existing.IsStatic {
 			h.IsStatic = true
@@ -527,11 +592,12 @@ func (s *Store) mergeDiscoveredHostUnsafe(h DiscoveredHost) {
 	}
 	h.LastDiscovered = time.Now()
 
-	s.data.DiscoveredHosts[h.IP] = h
+	d.DiscoveredHosts[h.IP] = h
 }
 
 // UpdateLastReplies sets the last reply time of enrolled hosts where the given time is newer,
-// and saves once. It returns the number of changed hosts.
+// and saves once. It returns the number of changed hosts. If the save fails, the times stay
+// in memory (see AddOrUpdateDiscoveredHostsBatch).
 func (s *Store) UpdateLastReplies(replies map[string]time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -553,15 +619,16 @@ func (s *Store) UpdateLastReplies(replies map[string]time.Time) (int, error) {
 	return changed, s.saveUnsafe()
 }
 
-// RemoveDiscoveredHost removes an IP from the discovered/monitored set.
+// RemoveDiscoveredHost removes an IP from the discovered/monitored set. A request of an
+// operator uses it. If DINIS cannot save the change, the store does not change.
 func (s *Store) RemoveDiscoveredHost(ip string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.data.DiscoveredHosts != nil {
-		delete(s.data.DiscoveredHosts, ip)
-	}
-	return s.saveUnsafe()
+	return s.changeUnsafe(func(d *StoreData) error {
+		delete(d.DiscoveredHosts, ip)
+		return nil
+	})
 }
 
 // PruneDiscoveredHosts removes discovered hosts that no longer belong to any configured enabled CIDR.
@@ -572,7 +639,9 @@ func (s *Store) PruneDiscoveredHosts(validCIDRs map[string]bool) error {
 	})
 }
 
-// PruneDiscoveredHostsFunc removes discovered hosts for which keep returns false.
+// PruneDiscoveredHostsFunc removes discovered hosts for which keep returns false. A rebuild
+// of the target list uses it. If the save fails, the hosts stay removed in memory (see
+// AddOrUpdateDiscoveredHostsBatch).
 func (s *Store) PruneDiscoveredHostsFunc(keep func(DiscoveredHost) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -614,17 +683,21 @@ func (s *Store) GetAllHostMeta() map[string]HostMeta {
 	return res
 }
 
-// SetHostMeta sets alias or notes for an IP.
+// SetHostMeta sets alias or notes for an IP. If DINIS cannot save the change, the store does
+// not change.
 func (s *Store) SetHostMeta(meta HostMeta) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	meta.UpdatedAt = time.Now()
-	s.data.HostMeta[meta.IP] = meta
-	return s.saveUnsafe()
+	return s.changeUnsafe(func(d *StoreData) error {
+		d.HostMeta[meta.IP] = meta
+		return nil
+	})
 }
 
-// SetHostMetaBatch sets the alias and notes of several hosts and saves once.
+// SetHostMetaBatch sets the alias and notes of several hosts and saves once. If DINIS cannot
+// save the change, the store does not change.
 func (s *Store) SetHostMetaBatch(metas []HostMeta) error {
 	if len(metas) == 0 {
 		return nil
@@ -632,11 +705,13 @@ func (s *Store) SetHostMetaBatch(metas []HostMeta) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	for _, m := range metas {
-		m.UpdatedAt = now
-		s.data.HostMeta[m.IP] = m
-	}
-	return s.saveUnsafe()
+	return s.changeUnsafe(func(d *StoreData) error {
+		for _, m := range metas {
+			m.UpdatedAt = now
+			d.HostMeta[m.IP] = m
+		}
+		return nil
+	})
 }
 
 // ConfigReplacement is a complete configuration for ReplaceConfig.
@@ -649,17 +724,20 @@ type ConfigReplacement struct {
 	RemoveHosts []string
 }
 
-// ReplaceConfig replaces the CIDRs, the exclusions and the settings, and saves once.
+// ReplaceConfig replaces the CIDRs, the exclusions and the settings, and saves once. If
+// DINIS cannot save the change, the store does not change.
 func (s *Store) ReplaceConfig(c ConfigReplacement) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data.CIDRs = append(make([]CIDRConfig, 0, len(c.CIDRs)), c.CIDRs...)
-	s.data.Exclusions = append(make([]ExclusionConfig, 0, len(c.Exclusions)), c.Exclusions...)
-	s.data.Settings = c.Settings
-	for _, ip := range c.RemoveHosts {
-		delete(s.data.DiscoveredHosts, ip)
-	}
-	return s.saveUnsafe()
+	return s.changeUnsafe(func(d *StoreData) error {
+		d.CIDRs = append(make([]CIDRConfig, 0, len(c.CIDRs)), c.CIDRs...)
+		d.Exclusions = append(make([]ExclusionConfig, 0, len(c.Exclusions)), c.Exclusions...)
+		d.Settings = c.Settings
+		for _, ip := range c.RemoveHosts {
+			delete(d.DiscoveredHosts, ip)
+		}
+		return nil
+	})
 }
 
 // GetSettings returns application settings.
@@ -669,8 +747,22 @@ func (s *Store) GetSettings() AppSettings {
 	return s.data.Settings
 }
 
-// UpdateSettings updates application settings.
+// UpdateSettings updates application settings. If DINIS cannot save the change, the store
+// does not change.
 func (s *Store) UpdateSettings(cfg AppSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changeUnsafe(func(d *StoreData) error {
+		d.Settings = cfg
+		return nil
+	})
+}
+
+// OverrideSettings sets the settings that a flag of the start gives. A flag is not a
+// request that gets an answer: it must be in use for this run. So if the save fails, the
+// settings stay in memory, and the next save that works writes them. The caller logs the
+// error.
+func (s *Store) OverrideSettings(cfg AppSettings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data.Settings = cfg
