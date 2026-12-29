@@ -1,8 +1,11 @@
 # The Docker build of DINIS needs only the Go code: go.mod, the Go files of this
 # directory, and pkg/ (with the files of the dashboard, which DINIS embeds).
 #
-# All other files stay out of the build context. On the system of a user that is, for
-# example, .git, .env (it can have tokens), the data file, and the TLS key of nginx.
+# The build context has only these names. All other files and directories of this
+# directory stay out of it. On the system of a user that is, for example, .git, .env (it
+# can have tokens), the data file, and the TLS key of nginx. But each file in pkg/ and
+# each Go file of this directory gets into the build, also one that is not in the
+# repository.
 #
 # A new file or directory that the build needs must get a line here, and a place in the
 # CI step "Files of the Docker Build Context": that step compares the build context with
