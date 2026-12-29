@@ -288,7 +288,9 @@ func (s *Store) writeDataUnsafe(d StoreData) error {
 	return writeFileAtomic(s.filePath, raw)
 }
 
-// clone returns a copy of the data that shares no slice and no map with d.
+// clone returns a copy of the data that shares no slice and no map with d. The hosts of the
+// copy share the LastReply pointers with the hosts of d. That is safe, because DINIS never
+// changes the time behind such a pointer: UpdateLastReplies sets a new pointer.
 func (d StoreData) clone() StoreData {
 	c := d
 	c.CIDRs = append(make([]CIDRConfig, 0, len(d.CIDRs)), d.CIDRs...)
