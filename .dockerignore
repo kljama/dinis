@@ -12,4 +12,3 @@
 !go.sum
 !*.go
 !pkg
-pkg/server/web_dist/app.js
