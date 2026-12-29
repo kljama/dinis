@@ -17,12 +17,15 @@ on:
   # Monday, 05:17 UTC; GitHub can start it later). It shows what changed outside of the
   # repository: a new entry of the Go vulnerability database (the two govulncheck steps),
   # a new release of the Go line of the Dockerfile, and new images for the tags of the
-  # Dockerfile and of docker-compose.yml. GitHub tells the person who changed this cron
-  # line last about a run that fails. In a public repository, GitHub stops the schedule
-  # after 60 days with no activity in the repository.
+  # Dockerfile and of docker-compose.yml. GitHub sends a message about a run that fails to
+  # the person who changed this cron line last, or who turned the schedule on again after
+  # that, if this person has such messages on. In a public repository, GitHub stops the
+  # schedule after 60 days with no activity in the repository.
   schedule:
     - cron: '17 5 * * 1'
-  # A person can start a run for a branch: the button "Run workflow", or the API
+  # A person with write access to the repository can start a run for a branch: the button
+  # "Run workflow", or the API. Such a run makes checks with the names of the three jobs
+  # for the head commit of the branch.
   workflow_dispatch:
 
 # The jobs only read the repository
@@ -31,8 +34,9 @@ permissions:
 
 # A new commit of a pull request stops the run of its older commit. No other run is stopped
 # while it runs. Each kind of run has groups of its own (a push, a pull request, the run of
-# each week, a run that a person starts), so each commit of main gets the result of its
-# push. Two runs of the same kind for the same commit do not run at the same time.
+# each week, a run that a person starts), so each push to main gets its result. Two runs of
+# the same kind for the same commit do not run at the same time: the second one waits, and
+# a third one takes the place of the one that waits.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
