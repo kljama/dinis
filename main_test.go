@@ -71,8 +71,8 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 }
 
 // The four lists of main (allowed hosts, allowed origins, client IPs, trusted proxies) use
-// splitList. An item keeps its place: an empty item stays in the list, and the setters of
-// the server ignore it.
+// splitList. It removes the spaces around each item. It does not remove an empty item: the
+// server ignores an empty item of each list.
 func TestSplitList(t *testing.T) {
 	for _, tc := range []struct {
 		list string

@@ -324,6 +324,72 @@ func TestAllowedHostsLimitTheSameHostOrigin(t *testing.T) {
 	}
 }
 
+// An empty item in the list of allowed hosts is not a host. A comma at the end of
+// -allowed-hosts makes such an item. Before, the empty item was equal to the empty host name
+// of a Host header such as ":8080", and DINIS accepted that request.
+func TestEmptyAllowedHostMatchesNoHost(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	check := func(list []string, host string, want int) {
+		t.Helper()
+		srv.SetAllowedHosts(list)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, browserRequest(http.MethodGet, "/api/summary", host, "", nil))
+		if rec.Code != want {
+			t.Errorf("allowed hosts %q, Host %q: expected %d, got %d", list, host, want, rec.Code)
+		}
+	}
+
+	list := []string{"dinis.lan", ""}
+	check(list, "dinis.lan", http.StatusOK)
+	check(list, "dinis.lan:8080", http.StatusOK)
+	check(list, "localhost:8080", http.StatusOK)
+	check(list, "other.lan", http.StatusForbidden)
+	check(list, ":8080", http.StatusForbidden)
+	check(list, ":", http.StatusForbidden)
+	check(list, "", http.StatusForbidden)
+
+	// A list with only an empty item is still a list: the filter stays on, and DINIS
+	// accepts only the loopback names.
+	list = []string{""}
+	check(list, "localhost:8080", http.StatusOK)
+	check(list, "dinis.lan", http.StatusForbidden)
+	check(list, ":8080", http.StatusForbidden)
+
+	// The item "*" accepts each host, also with an empty item in the list
+	check([]string{"", "*"}, "other.lan", http.StatusOK)
+}
+
+// An empty item in the list of allowed origins is not an origin. A request that a browser
+// marks as cross-site and that has no Origin header is not a request of a trusted origin.
+func TestEmptyAllowedOriginMatchesNoOrigin(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.SetAllowedOrigins([]string{"https://dash.example", ""})
+
+	if srv.isTrustedOrigin("") {
+		t.Error("expected a request without an Origin header to have no trusted origin")
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, browserRequest(http.MethodPost, "/api/exclusions", "dinis.lan", exclusionBody,
+		map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site request without an Origin header: expected 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if n := len(coord.store.GetExclusions()); n != 0 {
+		t.Errorf("the refused request changed the data: %d exclusion rules", n)
+	}
+
+	// The origin of the list is still trusted
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, browserRequest(http.MethodPost, "/api/exclusions", "dinis.lan", exclusionBody,
+		map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site", "Origin": "https://dash.example"}))
+	if rec.Code != http.StatusOK {
+		t.Errorf("cross-site request of an allowed origin: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // An OPTIONS request without an Origin header is not a preflight of a browser. DINIS gives
 // an empty answer and does not call a handler, with a token and without one.
 func TestOptionsWithoutOriginGetsAnEmptyAnswer(t *testing.T) {

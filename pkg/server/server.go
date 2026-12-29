@@ -1685,6 +1685,11 @@ func (s *Server) isAllowedHostName(reqHost string) bool {
 
 	// Check against explicitly configured allowed hosts
 	for _, ah := range s.allowedHosts {
+		if ah == "" {
+			// An empty item (for example from a comma at the end of the list) is not a host.
+			// It must not be equal to the empty host name of a Host header such as ":8080".
+			continue
+		}
 		if ah == "*" || strings.EqualFold(ah, reqHost) || strings.EqualFold(ah, hostName) {
 			return true
 		}
