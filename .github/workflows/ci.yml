@@ -1,14 +1,13 @@
 name: CI
 
+# No paths-ignore: the three jobs are required status checks of the branch main. GitHub
+# cannot merge a pull request that gets no run of a required check, so CI also runs for a
+# change of only the documentation.
 on:
   push:
     branches: [ main ]
-    paths-ignore:
-      - '**/*.md'
   pull_request:
     branches: [ main ]
-    paths-ignore:
-      - '**/*.md'
 
 jobs:
   test:
