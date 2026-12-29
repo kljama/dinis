@@ -6,6 +6,12 @@
 //	go tool -modfile=tools/go.mod govulncheck ./...
 //
 // Dependabot updates the versions.
+//
+// CI does not download another Go release for the tools (GOTOOLCHAIN=local
+// on the runner). If the go line below is above the Go release of CI, the
+// tools do not start there: "tools/go.mod requires go >= ...". CI has the
+// newest release of the Go line of the Dockerfile, so update the Dockerfile
+// first.
 module dinis/tools
 
 go 1.26.5

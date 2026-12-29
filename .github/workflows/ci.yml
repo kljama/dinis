@@ -68,8 +68,8 @@ jobs:
       - name: Static Analysis (go vet)
         run: go vet ./...
 
-      # The other steps build for amd64, where an int has 64 bits. With 32 bits, a constant
-      # above 2147483647 in a place for an int does not compile.
+      # The steps without GOARCH build for amd64, where an int has 64 bits. With 32 bits, a
+      # constant above 2147483647 in a place for an int does not compile.
       - name: Static Analysis for a 32-bit Platform (go vet)
         run: GOARCH=386 go vet ./...
 
@@ -80,6 +80,10 @@ jobs:
 
       # govulncheck fails for a known vulnerability in code that DINIS calls. This job has the
       # newest release of the Go line of the Dockerfile (check-latest above).
+      # The step can also fail for a pull request that changes no code: the vulnerability
+      # database has a new entry, or the runner cannot read the database. This job is a
+      # required check, so no pull request can be merged while the step fails. If the runner
+      # cannot read the database, run the job again.
       - name: Known Vulnerabilities (govulncheck)
         run: go tool -modfile=tools/go.mod govulncheck ./...
 

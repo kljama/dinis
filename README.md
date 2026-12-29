@@ -807,7 +807,8 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 ├── data/                 # Default directory for the data file and the alert state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
 ├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx
-├── .github/workflows/    # CI: gofmt, go vet, tests with the race detector, configuration checks, end-to-end test
+├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
+├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test
 └── pkg/
     ├── alerts/           # Alert life cycle: start, acknowledgement, resolution, history, export for restarts
     ├── influxdb/         # InfluxDB 3 exporter for line protocol, with batches. SQL queries for the long history windows.
