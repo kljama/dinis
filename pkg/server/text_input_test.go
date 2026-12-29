@@ -74,6 +74,23 @@ func TestHostAliasIsOneLine(t *testing.T) {
 	}
 }
 
+// A JSON request with a byte that is not UTF-8 in the alias: the JSON decoder of Go replaces
+// the byte with U+FFFD. The saved alias is UTF-8, which InfluxDB needs. (The CSV import
+// refuses such a text: TestHostImportReportsInvalidText.)
+func TestHostAliasFromJSONThatIsNotUTF8(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	addStaticHosts(coord, "10.0.0.1")
+
+	rec := serve(srv, http.MethodPut, "/api/hosts/10.0.0.1/meta", "{\"alias\":\"B\xfcro\"}")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if m := coord.store.GetAllHostMeta()["10.0.0.1"]; m.Alias != "B\uFFFDro" {
+		t.Errorf("expected the alias %q, got %q", "B\uFFFDro", m.Alias)
+	}
+}
+
 // The alias of a host that DINIS does not monitor cannot be set. Before, DINIS saved it and
 // answered 200 with the body "null". The CSV import already refused such hosts.
 func TestHostMetaOfUnknownHostIsNotFound(t *testing.T) {

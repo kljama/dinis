@@ -1,4 +1,18 @@
 #!/usr/bin/env python3
+"""End-to-end test of a DINIS instance that runs. CI runs it on the Compose stack.
+
+Environment variables:
+  BASE_URL (or DINIS_BASE_URL)  URL of DINIS. The default is http://localhost:8080.
+  INFLUXDB_URL                  URL of InfluxDB, for example http://localhost:8181. With this
+                                variable, the test of the InfluxDB export reads the points
+                                back from InfluxDB. Without it, that test does not run.
+  INFLUXDB_TOKEN                Token of InfluxDB. Not necessary if InfluxDB has no auth.
+  INFLUXDB_DATABASE             Database of DINIS in InfluxDB. The default is dinis.
+
+The script changes the settings of the instance. It does not restore them.
+"""
+import csv
+import io
 import urllib.error
 import urllib.request
 import json
@@ -7,6 +21,9 @@ import sys
 import os
 
 BASE_URL = os.environ.get("DINIS_BASE_URL", os.environ.get("BASE_URL", "http://localhost:8080"))
+INFLUXDB_URL = os.environ.get("INFLUXDB_URL", "").rstrip("/")
+INFLUXDB_TOKEN = os.environ.get("INFLUXDB_TOKEN", "")
+INFLUXDB_DATABASE = os.environ.get("INFLUXDB_DATABASE", "dinis")
 
 def get(path):
     req = urllib.request.Request(f"{BASE_URL}{path}")
@@ -29,6 +46,45 @@ def delete(path):
     req = urllib.request.Request(f"{BASE_URL}{path}", method='DELETE')
     with urllib.request.urlopen(req) as resp:
         return resp.status, resp.read().decode('utf-8')
+
+def metric(text, name):
+    """Returns the value of a metric in the text of /metrics, or None if it is not there."""
+    for line in text.splitlines():
+        if line.startswith(name + " "):
+            return float(line.split()[1])
+    return None
+
+def stored_meta(ip):
+    """Returns the saved alias and the saved notes of a host.
+
+    The alias in /api/hosts can be the description of the CIDR. The CSV export has the
+    saved values.
+    """
+    status, text = get("/api/hosts/export")
+    for row in csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
+        if row["ip"] == ip:
+            return row["alias"], row["notes"]
+    return "", ""
+
+def influx_points(ip, alias):
+    """Returns the number of points of a host with this alias tag in InfluxDB, and the
+    answer of InfluxDB if it refused the query."""
+    query = {
+        "db": INFLUXDB_DATABASE,
+        "q": f"SELECT count(*) AS points FROM icmp_probe WHERE ip = '{ip}' AND alias = '{alias}'",
+        "format": "json",
+    }
+    headers = {'Content-Type': 'application/json'}
+    if INFLUXDB_TOKEN:
+        headers['Authorization'] = f"Bearer {INFLUXDB_TOKEN}"
+    req = urllib.request.Request(f"{INFLUXDB_URL}/api/v3/query_sql",
+                                 data=json.dumps(query).encode('utf-8'), headers=headers)
+    try:
+        with urllib.request.urlopen(req) as resp:
+            rows = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        return 0, f"InfluxDB answered {e.code}: {e.read().decode('utf-8', 'replace')[:200]}"
+    return (rows[0]["points"] if rows else 0), ""
 
 def run_tests():
     print("=== DINIS ICMP Network Monitor E2E Test Suite ===")
@@ -202,8 +258,41 @@ def run_tests():
     assert all(x["rule"] != "192.0.2.9" for x in json.loads(raw)), "The cross-site request added an exclusion rule"
     print("  ✓ Cross-site request refused with 403; the exclusion rules did not change.")
 
-    # 12. Cleanup test CIDRs & exclusion
-    print("[TEST 12] Cleaning up test CIDRs and exclusion...")
+    # 12. InfluxDB must store the probe results of a host with special characters in its alias
+    print("[TEST 12] Verifying the InfluxDB export of an alias with special characters...")
+    status, metrics = get("/metrics")
+    dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
+    if dropped is None:
+        print("  - Skipped: the InfluxDB export of this DINIS instance is off.")
+    elif not INFLUXDB_URL:
+        print("  - Skipped: set INFLUXDB_URL to read the points back from InfluxDB.")
+    else:
+        # A space, a comma and an equals sign need a backslash in line protocol. InfluxDB
+        # refuses a tag that ends with a backslash, so DINIS writes the tag without it.
+        # The time makes the tag different in each run of this script.
+        tag = f"e2e {int(time.time())}, row=2"
+        alias = tag + chr(92)  # chr(92) is a backslash
+        old_alias, old_notes = stored_meta("127.0.0.1")
+        points, problem, now_dropped = 0, "", dropped
+        try:
+            status, raw = put("/api/hosts/127.0.0.1/meta", {"alias": alias, "notes": old_notes})
+            assert status == 200
+            # DINIS probes the host each 2.5 seconds and sends a batch each 5 seconds
+            for _ in range(40):
+                time.sleep(1)
+                status, metrics = get("/metrics")
+                now_dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
+                points, problem = influx_points("127.0.0.1", tag)
+                if points > 0 or now_dropped != dropped:
+                    break
+        finally:
+            put("/api/hosts/127.0.0.1/meta", {"alias": old_alias, "notes": old_notes})
+        assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped"
+        assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after 40 seconds. {problem}"
+        print(f"  ✓ InfluxDB has {points} point(s) with the alias tag '{tag}'; no lines dropped.")
+
+    # 13. Cleanup test CIDRs & exclusion
+    print("[TEST 13] Cleaning up test CIDRs and exclusion...")
     delete("/api/cidrs?cidr=192.0.2.0/28")
     delete("/api/cidrs?cidr=192.0.2.5/32")
     delete("/api/exclusions?rule=192.0.2.5")
@@ -211,7 +300,7 @@ def run_tests():
     print("  ✓ Cleanup completed successfully.")
 
     print("\n===================================================================")
-    print("ALL 12 DISCOVERY & MONITORING VALIDATION TESTS PASSED 100%!")
+    print("ALL 13 DISCOVERY & MONITORING VALIDATION TESTS PASSED 100%!")
     print("===================================================================")
 
 if __name__ == "__main__":

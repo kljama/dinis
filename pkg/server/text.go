@@ -17,6 +17,11 @@ const (
 	maxTextLen = 2000
 )
 
+// A text that is not UTF-8 is an error in checkName and checkText. This applies to the CSV
+// import, which has the bytes of the file. In a JSON request, encoding/json replaces each
+// byte that is not UTF-8 with U+FFFD before these checks, so DINIS saves the text with that
+// character.
+
 // checkName returns s as a one-line name. Each control character (a tab or a line break,
 // for example) and each sequence of white space becomes one space. The spaces at the two
 // ends are removed. DINIS shows a name in one line of a table, and it sends the alias and

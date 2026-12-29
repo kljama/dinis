@@ -439,7 +439,7 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 
 		w.recordFailure()
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			log.Printf("[INFLUXDB] Write returned status %d: %q", resp.StatusCode, shortText(answer))
+			log.Printf("[INFLUXDB] Write returned status %d: %q", resp.StatusCode, shortText(string(answer)))
 			w.retainFailedPayload(payload)
 		} else {
 			lines := bytes.Count(payload, []byte{'\n'})
@@ -453,9 +453,11 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 }
 
 // refusedLines returns how many lines of a refused write InfluxDB did not store, and the
-// reason. InfluxDB writes the valid lines of a request and lists the other lines in its
-// answer ("partial write"). If the answer has no such list, InfluxDB stored no line of the
-// request.
+// reason for the log. InfluxDB writes the valid lines of a request and lists the other lines
+// in its answer ("partial write"). Without such a list, all lines of the request count:
+//   - InfluxDB refused the full request (for example, the request is not UTF-8).
+//   - The answer is longer than maxErrorBodyBytes, so its JSON text is not complete. The
+//     count is then too high, because InfluxDB stored the valid lines.
 func refusedLines(answer []byte, lines int) (int, string) {
 	var partial struct {
 		Error string `json:"error"`
@@ -467,18 +469,18 @@ func refusedLines(answer []byte, lines int) (int, string) {
 	if err := json.Unmarshal(answer, &partial); err == nil {
 		if n := len(partial.Data); n > 0 && n <= lines {
 			first := partial.Data[0]
-			return n, fmt.Sprintf("%s (line %d: %s)", partial.Error, first.LineNumber, first.ErrorMessage)
+			return n, shortText(fmt.Sprintf("%s (line %d: %s)", partial.Error, first.LineNumber, first.ErrorMessage))
 		}
 		if partial.Error != "" {
-			return lines, partial.Error
+			return lines, shortText(partial.Error)
 		}
 	}
-	return lines, shortText(answer)
+	return lines, shortText(string(answer))
 }
 
-// shortText returns the start of an answer of InfluxDB for a log line.
-func shortText(answer []byte) string {
-	s := strings.TrimSpace(string(answer))
+// shortText returns the start of a text of InfluxDB for a log line (a maximum of 300 bytes).
+func shortText(s string) string {
+	s = strings.TrimSpace(s)
 	if s == "" {
 		return "the answer has no text"
 	}

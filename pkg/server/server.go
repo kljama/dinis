@@ -2040,6 +2040,18 @@ func decodeJSON(r *http.Request, v interface{}) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
+// decodeOptionalJSON decodes the request body into v. The body is optional: with an empty
+// body, v keeps its values. A body that is not valid JSON, or that is too long, is an error.
+func decodeOptionalJSON(r *http.Request, v interface{}) error {
+	if r.Body == nil {
+		return nil
+	}
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
 func writeDecodeError(w http.ResponseWriter, err error) {
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
@@ -2192,6 +2204,16 @@ func (s *Server) handleDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The body is optional. DINIS reads it before the rate limit: a request with a body that
+	// DINIS cannot read starts no sweep. Before, such a request started a sweep of all CIDRs.
+	var req struct {
+		CIDR string `json:"cidr"`
+	}
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
 	// Rate-limit: allow at most one manual discovery trigger per interval
 	s.coord.discMu.Lock()
 	if time.Since(s.coord.discoveryLastTriggered) < discoveryRateLimitInterval {
@@ -2201,13 +2223,6 @@ func (s *Server) handleDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.coord.discoveryLastTriggered = time.Now()
 	s.coord.discMu.Unlock()
-
-	var req struct {
-		CIDR string `json:"cidr"`
-	}
-	if r.Body != nil {
-		_ = decodeJSON(r, &req)
-	}
 
 	accepted, queued := s.coord.RequestDiscovery(req.CIDR)
 	if !accepted {
@@ -3120,8 +3135,11 @@ func (s *Server) handleAlertAcknowledgeAll(w http.ResponseWriter, r *http.Reques
 		AckBy string `json:"ackBy"`
 		Note  string `json:"note"`
 	}
-	if r.Body != nil {
-		_ = decodeJSON(r, &req)
+	// The body is optional. With a body that DINIS cannot read, DINIS acknowledges nothing.
+	// Before, DINIS ignored such a body and acknowledged all alerts with the default name.
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
 	}
 	ackBy, err := checkAcknowledgement(req.AckBy, req.Note)
 	if err != nil {

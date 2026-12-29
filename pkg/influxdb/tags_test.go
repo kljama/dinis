@@ -12,8 +12,9 @@ import (
 )
 
 // InfluxDB refuses a line if a tag value has a tab or ends with a backslash. It refuses the
-// full request, with the lines of all other hosts, if a value is not UTF-8. The values in
-// this test were refused by InfluxDB 3 Core 3.12 before DINIS cleaned them.
+// full request, with the lines of all other hosts, if a value is not UTF-8. InfluxDB 3 Core
+// 3.12 refused the first group of values before DINIS cleaned them. It accepts each expected
+// value of this test (checked with a real instance).
 func TestTagValuesThatInfluxDBRefuses(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -30,6 +31,12 @@ func TestTagValuesThatInfluxDBRefuses(t *testing.T) {
 		{"byte that is not UTF-8 (ü in Latin-1)", "B\xfcro", "B\uFFFDro"},
 		{"text that ends in the middle of a character", "B\xc3", "B\uFFFD"},
 		{"umlauts and emoji stay", "Büro 🚀", `Büro\ 🚀`},
+		// More values that an older DINIS version can have in its data file
+		{"only control characters", "\t\n", `\ \ `},
+		{"backslash before a tab at the end", "rack\\\t", `rack\\\ `},
+		{"only a space", " ", `\ `},
+		{"backslash before a comma at the end", `a\,`, `a\\\,`},
+		{"backslash before an equals sign at the end", `a\=`, `a\\\=`},
 	}
 	for _, tc := range tests {
 		got := escapeTag(tc.input)
@@ -127,14 +134,15 @@ func TestWriterCountsOnlyRefusedLinesOfPartialWrite(t *testing.T) {
 	}
 }
 
-// If the answer of InfluxDB does not list refused lines, InfluxDB wrote nothing: all lines
-// of the request are dropped lines.
+// If the answer of InfluxDB does not list the refused lines, all lines of the request count
+// as dropped lines. An answer that is not complete JSON text is such an answer.
 func TestWriterCountsAllLinesIfInfluxDBRefusesTheRequest(t *testing.T) {
 	for _, answer := range []string{
 		"body content is not valid utf8: invalid utf-8 sequence of 1 bytes from index 15",
 		`{"error":"the database is read-only"}`,
 		`{"error":"partial write of line protocol occurred","data":[]}`,
 		`{"error":"more refused lines than lines in the request","data":[{"line_number":1},{"line_number":2},{"line_number":3},{"line_number":4}]}`,
+		`{"error":"partial write of line protocol occurred","data":[{"error_message":"not complete","line_number":1`,
 		"",
 	} {
 		w, _ := newCapturedWriter(t, http.StatusBadRequest, answer)
@@ -150,10 +158,28 @@ func TestWriterCountsAllLinesIfInfluxDBRefusesTheRequest(t *testing.T) {
 
 // The log shows only the start of a long answer of InfluxDB.
 func TestShortTextLimitsTheLogLine(t *testing.T) {
-	if got := shortText([]byte(strings.Repeat("x", 400))); len(got) != 303 || !strings.HasSuffix(got, "...") {
+	if got := shortText(strings.Repeat("x", 400)); len(got) != 303 || !strings.HasSuffix(got, "...") {
 		t.Errorf("expected 300 characters and \"...\", got %d characters: %q", len(got), got)
 	}
-	if got := shortText([]byte("  the database is read-only\n")); got != "the database is read-only" {
+	if got := shortText("  the database is read-only\n"); got != "the database is read-only" {
 		t.Errorf("expected the text without the spaces at the ends, got %q", got)
+	}
+}
+
+// The reason for the log has the same limit if it comes from a JSON answer of InfluxDB.
+func TestRefusedLinesLimitsTheReason(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	for _, answer := range []string{
+		`{"error":"partial write of line protocol occurred","data":[{"error_message":"` + long + `","line_number":1}]}`,
+		`{"error":"` + long + `"}`,
+		long,
+	} {
+		refused, reason := refusedLines([]byte(answer), 3)
+		if len(reason) > 303 {
+			t.Errorf("answer %.50q: the reason has %d characters, the maximum is 303", answer, len(reason))
+		}
+		if refused < 1 || refused > 3 {
+			t.Errorf("answer %.50q: %d refused lines of a request with 3 lines", answer, refused)
+		}
 	}
 }
