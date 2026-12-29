@@ -133,7 +133,7 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
 
 ## Prerequisites
 
-- **Go 1.26.5 or a later version.** You must have this version to build DINIS from the source code. Refer to `go.mod`.
+- **Go 1.27.5 or a later version.** You must have this version to build DINIS from the source code. It is the `go` line of `go.mod`, and CI makes sure that it has no known vulnerability in code that DINIS calls. With an older Go (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`.
 - **Permission for ICMP sockets on Linux.** If possible, DINIS uses an unprivileged ping socket. If this is not possible, DINIS uses a raw socket. Use one of these options:
   - Option 1, unprivileged ICMP:
     ```bash
@@ -207,6 +207,7 @@ The stack has four containers and one start job:
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
 - When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
+- Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, Docker uses an old Go image that it has from an earlier build. Get the new images and build again: `docker compose build --pull`. Then run `docker compose up -d`.
 
 #### HTTPS certificate
 

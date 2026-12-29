@@ -7,11 +7,16 @@
 //
 // Dependabot updates the versions.
 //
-// CI does not download another Go release for the tools (GOTOOLCHAIN=local
-// on the runner). If the go line below is above the Go release of CI, the
-// tools do not start there: "tools/go.mod requires go >= ...". CI has the
-// newest release of the Go line of the Dockerfile, so update the Dockerfile
-// first.
+// CI runs the tools with two releases of Go: the release of the runner, and
+// in one step the release of the go line of ../go.mod. In the two cases the
+// go command does not get a newer release by itself. If the go line below
+// is above one of the two releases, the tools do not start there:
+// "tools/go.mod requires go >= ...".
+//   - Above the go line of ../go.mod: raise that line.
+//   - Above the release of the runner: the runner has the newest release of
+//     the Go line of the Dockerfile, so update the Dockerfile first. If the
+//     Dockerfile already has that Go line, wait until the runner has the
+//     release, and run the job again.
 module dinis/tools
 
 go 1.26.5
