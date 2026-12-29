@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import urllib.error
 import urllib.request
 import json
 import time
@@ -50,6 +51,7 @@ def run_tests():
         lambda: delete("/api/cidrs?cidr=192.0.2.0/28"),
         lambda: delete("/api/cidrs?cidr=192.0.2.5/32"),
         lambda: delete("/api/exclusions?rule=192.0.2.5"),
+        lambda: delete("/api/exclusions?rule=192.0.2.9"),
         lambda: delete("/api/hosts/192.0.2.5/enrollment"),
     ]:
         try:
@@ -185,8 +187,23 @@ def run_tests():
     assert sett_res["discoveryIntervalMin"] == 10
     print(f"  ✓ Settings updated live: MonitorInterval={sett_res['intervalSec']}s, DiscoveryInterval={sett_res['discoveryIntervalMin']}m.")
 
-    # 11. Cleanup test CIDRs & exclusion
-    print("[TEST 11] Cleaning up test CIDRs and exclusion...")
+    # 11. A request that a browser sends from a page of another site must not change data
+    print("[TEST 11] Verifying that a cross-site request is refused...")
+    body = json.dumps({"rule": "192.0.2.9", "reason": "Cross-site request"}).encode('utf-8')
+    req = urllib.request.Request(f"{BASE_URL}/api/exclusions", data=body,
+                                 headers={'Content-Type': 'text/plain', 'Origin': 'https://attacker.example'})
+    try:
+        with urllib.request.urlopen(req) as resp:
+            code = resp.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    assert code == 403, f"Expected 403 for a cross-site request, got {code}"
+    status, raw = get("/api/exclusions")
+    assert all(x["rule"] != "192.0.2.9" for x in json.loads(raw)), "The cross-site request added an exclusion rule"
+    print("  ✓ Cross-site request refused with 403; the exclusion rules did not change.")
+
+    # 12. Cleanup test CIDRs & exclusion
+    print("[TEST 12] Cleaning up test CIDRs and exclusion...")
     delete("/api/cidrs?cidr=192.0.2.0/28")
     delete("/api/cidrs?cidr=192.0.2.5/32")
     delete("/api/exclusions?rule=192.0.2.5")
@@ -194,7 +211,7 @@ def run_tests():
     print("  ✓ Cleanup completed successfully.")
 
     print("\n===================================================================")
-    print("ALL 11 DISCOVERY & MONITORING VALIDATION TESTS PASSED 100%!")
+    print("ALL 12 DISCOVERY & MONITORING VALIDATION TESTS PASSED 100%!")
     print("===================================================================")
 
 if __name__ == "__main__":

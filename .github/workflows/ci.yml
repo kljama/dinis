@@ -88,6 +88,11 @@ jobs:
             -v $(pwd)/docker/nginx/certs:/etc/nginx/certs:ro \
             "$NGINX_IMAGE" nginx -t
 
+      - name: Test Nginx Proxy Headers
+        # nginx must send the host and the address of the client to DINIS in each location,
+        # and it must replace the address headers that a client sends
+        run: scripts/nginx-headers-test.sh
+
       - name: Validate Docker Compose Config
         run: docker compose config
 
