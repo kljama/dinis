@@ -1512,10 +1512,25 @@ func parseIPRules(rules []string) ([]net.IP, []*net.IPNet, error) {
 	return ips, nets, nil
 }
 
-// SetAllowedClientIPs configures an IP filter whitelist (individual IPs or CIDR subnets).
-// If an item is not valid, it returns an error and does not change the filter.
-func (s *Server) SetAllowedClientIPs(rules []string) error {
+// clientIPRules parses the list of a client IP filter. A list that has items must give a
+// rule: a filter with no rule accepts all clients. So a list with only empty items is an
+// error. No list (nil) is a filter that is not set.
+func clientIPRules(rules []string) ([]net.IP, []*net.IPNet, error) {
 	ips, nets, err := parseIPRules(rules)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rules) > 0 && len(ips) == 0 && len(nets) == 0 {
+		return nil, nil, errors.New("the list has no IP address and no CIDR")
+	}
+	return ips, nets, nil
+}
+
+// SetAllowedClientIPs configures an IP filter whitelist (individual IPs or CIDR subnets).
+// If an item is not valid, or if the list has only empty items, it returns an error and
+// does not change the filter.
+func (s *Server) SetAllowedClientIPs(rules []string) error {
+	ips, nets, err := clientIPRules(rules)
 	if err != nil {
 		return err
 	}
@@ -1524,10 +1539,10 @@ func (s *Server) SetAllowedClientIPs(rules []string) error {
 	return nil
 }
 
-// CheckAllowedClientIPs returns an error if an item of a client IP filter is not valid.
+// CheckAllowedClientIPs returns an error if SetAllowedClientIPs refuses the list.
 // main uses it to refuse the start before DINIS opens the data file.
 func CheckAllowedClientIPs(rules []string) error {
-	_, _, err := parseIPRules(rules)
+	_, _, err := clientIPRules(rules)
 	return err
 }
 
