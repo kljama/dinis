@@ -4,11 +4,22 @@
 # namespace, which owns the new network namespace.
 #
 # The namespace has the loopback interface, ping sockets allowed for this group, and veth0
-# (10.99.0.1/24) whose peer has no address, so 10.99.0.77 does not answer ARP.
+# (10.99.0.1/24) whose peer has no address, so no other address of this network answers ARP
+# (the tests use 10.99.0.77 and 10.99.0.78).
 #
 # Usage: scripts/netns-test.sh [go test flags], e.g. scripts/netns-test.sh -v -race
 set -e
 cd "$(dirname "$0")/.."
+# A system can refuse the namespaces. Measured on Ubuntu 26.04, where
+# kernel.apparmor_restrict_unprivileged_userns is 1: unshare stops with "write failed
+# /proc/self/uid_map: Operation not permitted".
+if ! unshare --user --map-root-user --net true; then
+  echo "netns-test.sh: this system does not permit a new user namespace with a network namespace." >&2
+  echo "On Ubuntu, AppArmor can be the cause. This command permits such namespaces for all" >&2
+  echo "programs until the next start of the system:" >&2
+  echo "  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" >&2
+  exit 1
+fi
 exec unshare --user --map-root-user --net sh -ec '
   ip link set lo up
   ip link add veth0 type veth peer name veth1
