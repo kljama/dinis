@@ -2154,8 +2154,10 @@ const maxLoggedPathLen = 200
 // loggedPath returns the path of a request for a line of the log: in quotes, and only its
 // first maxLoggedPathLen bytes. A client decides the content and the length of a path: the
 // handler of /api/hosts/ does not look at the text after the action. In quotes, a line
-// break of the path cannot start a new line in the log. With the maximum, a client cannot
-// make the log grow fast with long paths.
+// break of the path cannot start a new line in the log. With the maximum, one request
+// cannot write a long text to the log: the result has a maximum of 4*maxLoggedPathLen+5
+// bytes, because a byte that is not part of a printable character can become 4 characters
+// in quotes.
 func loggedPath(r *http.Request) string {
 	path := r.URL.Path
 	if len(path) <= maxLoggedPathLen {
@@ -2168,7 +2170,7 @@ func loggedPath(r *http.Request) string {
 // saveErrorAnswer. It also writes the request and the full error to the log, because the
 // answer does not have the full error. The store makes a change of an operator only if it
 // can save the change (changeUnsafe in pkg/store), so the two texts say that DINIS did not
-// make the change.
+// make the change. Each such request gets its own line: the number of lines has no limit.
 func writeSaveError(w http.ResponseWriter, r *http.Request, err error) {
 	log.Printf("[DINIS] Cannot save the change of the request %s %s: %v. DINIS did not make the change.", r.Method, loggedPath(r), err)
 	writeError(w, http.StatusInternalServerError, saveErrorAnswer(err))

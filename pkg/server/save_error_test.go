@@ -77,6 +77,7 @@ func TestLoggedPath(t *testing.T) {
 		{"a path of the maximum length", longest, `"` + longest + `"`},
 		{"a path that is one byte longer", longest + "b", `"` + longest + `"...`},
 		{"a cut in a character of two bytes", almost + "é", `"` + almost + `\xc3"...`},
+		{"a long path of bytes that are not characters", strings.Repeat("\xff", maxLoggedPathLen+100), `"` + strings.Repeat(`\xff`, maxLoggedPathLen) + `"...`},
 		{"no path", "", `""`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,6 +87,10 @@ func TestLoggedPath(t *testing.T) {
 			}
 			if strings.ContainsAny(got, "\r\n") {
 				t.Errorf("the result has a line break: %q", got)
+			}
+			// The longest result: each of the bytes as 4 characters, the 2 quotes, the 3 dots
+			if limit := 4*maxLoggedPathLen + 5; len(got) > limit {
+				t.Errorf("the result has %d bytes, expected a maximum of %d", len(got), limit)
 			}
 		})
 	}
