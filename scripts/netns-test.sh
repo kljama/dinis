@@ -20,7 +20,10 @@ if ! unshare --user --map-root-user --net true; then
   echo "  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" >&2
   exit 1
 fi
-# -run: the tests with a name that starts with TestNetns. CI counts the same names.
+# -run: the tests with a name that starts with TestNetns. The CI step that runs this script
+# compares the names of the tests that only a build with the tag has with the names of the
+# tests that passed here. So give such a name to each test with the tag, and to no other
+# test.
 exec unshare --user --map-root-user --net sh -ec '
   ip link set lo up
   ip link add veth0 type veth peer name veth1
