@@ -295,7 +295,8 @@ func TestRequestThatCannotBeSavedGetsNoPathAndWritesTheLog(t *testing.T) {
 // The handler of /api/hosts/ does not look at the text after the action of a path, so a
 // client decides the length and the content of such a path. The line in the log for a
 // failed save has only the start of the path, in quotes. So a client cannot write a line of
-// its own to the log, and it cannot make the log grow fast while saves fail.
+// its own to the log, and one request cannot write a long text to the log. Each request
+// that DINIS cannot save gets its own line: the number of lines has no limit.
 func TestFailedSaveLogsOnlyTheStartOfALongPath(t *testing.T) {
 	srv, _, dataPath := newServerWithDataFile(t)
 	logged := captureLog(t)
