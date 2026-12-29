@@ -801,6 +801,7 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 .
 ├── main.go               # Entry point. Reads the flags and the environment variables, and connects the components.
 ├── Dockerfile            # Multi-stage build with an Alpine runtime image
+├── .dockerignore         # The Docker build gets only the Go code. All other files of the directory stay out of the build.
 ├── docker-compose.yml    # DINIS, InfluxDB 3 Core, InfluxDB 3 Explorer, and Nginx
 ├── .env.example          # Template for the Docker Compose settings. Copy it to .env.
 ├── docker/
