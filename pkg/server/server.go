@@ -2032,21 +2032,42 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// errDataAfterJSONValue is the error for a request body with data after its JSON value.
+var errDataAfterJSONValue = errors.New("the body has data after the JSON value")
+
+// decodeOneJSONValue decodes a request body into v. The body must be one JSON value: only
+// white space can come after it. DINIS does not use a body that it cannot read in full, and
+// the size limit of the request applies to the full body.
+func decodeOneJSONValue(body io.Reader, v interface{}) error {
+	dec := json.NewDecoder(body)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var more json.RawMessage
+	if err := dec.Decode(&more); err == nil {
+		return errDataAfterJSONValue
+	} else if !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
 // decodeJSON decodes a JSON request body.
 func decodeJSON(r *http.Request, v interface{}) error {
 	if r.Body == nil {
 		return fmt.Errorf("empty request body")
 	}
-	return json.NewDecoder(r.Body).Decode(v)
+	return decodeOneJSONValue(r.Body, v)
 }
 
-// decodeOptionalJSON decodes the request body into v. The body is optional: with an empty
-// body, v keeps its values. A body that is not valid JSON, or that is too long, is an error.
+// decodeOptionalJSON decodes the request body into v. The body is optional: without a body,
+// and with a body that is empty or only white space, v keeps its values. Each other body
+// must be one JSON value (see decodeOneJSONValue).
 func decodeOptionalJSON(r *http.Request, v interface{}) error {
 	if r.Body == nil {
 		return nil
 	}
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeOneJSONValue(r.Body, v); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	return nil
@@ -2055,7 +2076,8 @@ func decodeOptionalJSON(r *http.Request, v interface{}) error {
 func writeDecodeError(w http.ResponseWriter, err error) {
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
-		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("Request body exceeds %d byte limit", maxRequestBodyBytes))
+		// The limit is not the same for all endpoints (see ServeHTTP)
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("Request body exceeds %d byte limit", maxBytesErr.Limit))
 		return
 	}
 	if err != nil {
