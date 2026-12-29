@@ -24,8 +24,10 @@ func TestEscapeTag(t *testing.T) {
 		{"with,comma", "with\\,comma"},
 		{"with=equals", "with\\=equals"},
 		{"a b,c=d", "a\\ b\\,c\\=d"},
-		{"line\nbreak", "line break"},
-		{"carriage\rreturn", "carriage return"},
+		// A line break becomes an escaped space. Before, it became a space without a
+		// backslash, which ends the tags of the line: InfluxDB refused the line.
+		{"line\nbreak", "line\\ break"},
+		{"carriage\rreturn", "carriage\\ return"},
 	}
 	for _, tc := range tests {
 		got := escapeTag(tc.input)

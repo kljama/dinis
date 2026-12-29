@@ -675,14 +675,16 @@ func TestRunDiscoveryCancellationOnStop(t *testing.T) {
 }
 
 func TestRequestBodySizeLimit(t *testing.T) {
-	srv, _, cleanup := setupTestServer(t)
+	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
+	addStaticHosts(coord, "10.0.0.1")
 
-	// 1. Valid payload under 1MB should succeed
+	// 1. Valid payload under 1MB should succeed. The padding is a field that DINIS does not
+	// read: the alias and the notes have their own length limits.
 	validPadding := strings.Repeat("a", 500*1024)
-	validBody := fmt.Sprintf(`{"alias":"valid-host","notes":"%s"}`, validPadding)
+	validBody := fmt.Sprintf(`{"alias":"valid-host","notes":"ok","padding":"%s"}`, validPadding)
 
-	reqValid := httptest.NewRequest(http.MethodPost, "/api/hosts/127.0.0.1/meta", bytes.NewBufferString(validBody))
+	reqValid := httptest.NewRequest(http.MethodPost, "/api/hosts/10.0.0.1/meta", bytes.NewBufferString(validBody))
 	recValid := httptest.NewRecorder()
 	srv.ServeHTTP(recValid, reqValid)
 
@@ -694,7 +696,7 @@ func TestRequestBodySizeLimit(t *testing.T) {
 	largePadding := strings.Repeat("x", 1500*1024)
 	largeBody := fmt.Sprintf(`{"alias":"bad","notes":"%s"}`, largePadding)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/hosts/127.0.0.1/meta", bytes.NewBufferString(largeBody))
+	req := httptest.NewRequest(http.MethodPost, "/api/hosts/10.0.0.1/meta", bytes.NewBufferString(largeBody))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 

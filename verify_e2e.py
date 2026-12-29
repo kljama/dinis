@@ -29,6 +29,13 @@ def delete(path):
     with urllib.request.urlopen(req) as resp:
         return resp.status, resp.read().decode('utf-8')
 
+def metric(text, name):
+    """Returns the value of a metric in the text of /metrics, or None if it is not there."""
+    for line in text.splitlines():
+        if line.startswith(name + " "):
+            return float(line.split()[1])
+    return None
+
 def run_tests():
     print("=== DINIS ICMP Network Monitor E2E Test Suite ===")
 
@@ -185,8 +192,39 @@ def run_tests():
     assert sett_res["discoveryIntervalMin"] == 10
     print(f"  ✓ Settings updated live: MonitorInterval={sett_res['intervalSec']}s, DiscoveryInterval={sett_res['discoveryIntervalMin']}m.")
 
-    # 11. Cleanup test CIDRs & exclusion
-    print("[TEST 11] Cleaning up test CIDRs and exclusion...")
+    # 11. InfluxDB must accept the probe results of a host with special characters in its alias
+    print("[TEST 11] Verifying the InfluxDB export of an alias with special characters...")
+    status, metrics = get("/metrics")
+    dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
+    if dropped is None:
+        print("  - Skipped: the InfluxDB export is off.")
+    else:
+        errors = metric(metrics, "dinis_influxdb_write_errors_total")
+        # A space, a comma and an equals sign need a backslash in line protocol. InfluxDB
+        # refuses a tag that ends with a backslash.
+        status, raw = put("/api/hosts/127.0.0.1/meta", {"alias": "rack 4, row=2\\", "notes": ""})
+        assert status == 200
+        changed_at = time.time()
+        # DINIS sends a batch each 5 seconds. A write that is 6 seconds or more after the
+        # change contains only probe results with the new alias.
+        last_write = 0
+        for _ in range(30):
+            time.sleep(1)
+            status, metrics = get("/metrics")
+            if metric(metrics, "dinis_influxdb_lines_dropped_total") != dropped:
+                break
+            last_write = metric(metrics, "dinis_influxdb_last_write_timestamp_seconds") or 0
+            if last_write >= changed_at + 6:
+                break
+        put("/api/hosts/127.0.0.1/meta", {"alias": "", "notes": ""})
+        now_dropped = metric(metrics, "dinis_influxdb_lines_dropped_total")
+        assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped"
+        assert metric(metrics, "dinis_influxdb_write_errors_total") == errors, "An InfluxDB write failed"
+        assert last_write >= changed_at + 6, "No successful InfluxDB write in 30 seconds"
+        print("  ✓ InfluxDB accepted the probe results; no lines dropped.")
+
+    # 12. Cleanup test CIDRs & exclusion
+    print("[TEST 12] Cleaning up test CIDRs and exclusion...")
     delete("/api/cidrs?cidr=192.0.2.0/28")
     delete("/api/cidrs?cidr=192.0.2.5/32")
     delete("/api/exclusions?rule=192.0.2.5")
@@ -194,7 +232,7 @@ def run_tests():
     print("  ✓ Cleanup completed successfully.")
 
     print("\n===================================================================")
-    print("ALL 11 DISCOVERY & MONITORING VALIDATION TESTS PASSED 100%!")
+    print("ALL 12 DISCOVERY & MONITORING VALIDATION TESTS PASSED 100%!")
     print("===================================================================")
 
 if __name__ == "__main__":

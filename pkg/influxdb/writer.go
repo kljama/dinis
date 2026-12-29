@@ -17,12 +17,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	maxBufferSize     = 10 << 20 // 10 MB maximum buffer ceiling
 	maxFailureBackoff = 30 * time.Second
 	shutdownFlushWait = 5 * time.Second
+	// maxErrorBodyBytes limits how much of an error answer of InfluxDB the writer reads.
+	maxErrorBodyBytes = 1 << 20
 )
 
 // Writer batches and sends line-protocol data to InfluxDB 3 Core.
@@ -159,14 +162,8 @@ func (w *Writer) WriteProbe(ip string, alias string, subnet string, latencyMs fl
 	b := line[:0]
 	b = append(b, "icmp_probe,ip="...)
 	b = appendEscapedTag(b, ip)
-	if subnet != "" {
-		b = append(b, ",subnet="...)
-		b = appendEscapedTag(b, subnet)
-	}
-	if alias != "" {
-		b = append(b, ",alias="...)
-		b = appendEscapedTag(b, alias)
-	}
+	b = appendTag(b, ",subnet=", subnet)
+	b = appendTag(b, ",alias=", alias)
 	b = append(b, " latency_ms="...)
 	b = strconv.AppendFloat(b, latencyMs, 'f', 3, 64)
 	if success {
@@ -419,6 +416,11 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 			return false
 		}
 
+		// The start of an error answer says why InfluxDB refused the write
+		var answer []byte
+		if resp.StatusCode >= 300 {
+			answer, _ = io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		}
 		// Drain and close body for this attempt so the HTTP connection can be reused
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
@@ -435,31 +437,97 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 			continue
 		}
 
-		log.Printf("[INFLUXDB] Write returned status %d", resp.StatusCode)
 		w.recordFailure()
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			log.Printf("[INFLUXDB] Write returned status %d: %q", resp.StatusCode, shortText(answer))
 			w.retainFailedPayload(payload)
 		} else {
-			w.droppedLines.Add(uint64(bytes.Count(payload, []byte{'\n'})))
+			lines := bytes.Count(payload, []byte{'\n'})
+			refused, reason := refusedLines(answer, lines)
+			log.Printf("[INFLUXDB] Write returned status %d: InfluxDB refused %d of %d lines: %q", resp.StatusCode, refused, lines, reason)
+			w.droppedLines.Add(uint64(refused))
 		}
 		return false
 	}
 	return false
 }
 
-// appendEscapedTag appends tag string s to dst, escaping '\', ' ', ',', and '=' per line-protocol spec,
-// and sanitizing newlines to spaces so record boundaries remain intact.
-func appendEscapedTag(dst []byte, s string) []byte {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
-		case '\\', ' ', ',', '=':
-			dst = append(dst, '\\', c)
-		case '\n', '\r':
-			dst = append(dst, ' ')
-		default:
-			dst = append(dst, c)
+// refusedLines returns how many lines of a refused write InfluxDB did not store, and the
+// reason. InfluxDB writes the valid lines of a request and lists the other lines in its
+// answer ("partial write"). If the answer has no such list, InfluxDB stored no line of the
+// request.
+func refusedLines(answer []byte, lines int) (int, string) {
+	var partial struct {
+		Error string `json:"error"`
+		Data  []struct {
+			ErrorMessage string `json:"error_message"`
+			LineNumber   int    `json:"line_number"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(answer, &partial); err == nil {
+		if n := len(partial.Data); n > 0 && n <= lines {
+			first := partial.Data[0]
+			return n, fmt.Sprintf("%s (line %d: %s)", partial.Error, first.LineNumber, first.ErrorMessage)
 		}
+		if partial.Error != "" {
+			return lines, partial.Error
+		}
+	}
+	return lines, shortText(answer)
+}
+
+// shortText returns the start of an answer of InfluxDB for a log line.
+func shortText(answer []byte) string {
+	s := strings.TrimSpace(string(answer))
+	if s == "" {
+		return "the answer has no text"
+	}
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
+}
+
+// appendTag appends a tag to dst: key (for example ",alias=") and the escaped value. It
+// appends nothing if no character of the value stays.
+func appendTag(dst []byte, key, value string) []byte {
+	if strings.TrimRight(value, `\`) == "" {
+		return dst
+	}
+	dst = append(dst, key...)
+	return appendEscapedTag(dst, value)
+}
+
+// appendEscapedTag appends tag value s to dst in a form that InfluxDB accepts:
+//   - '\', ' ', ',', and '=' get a backslash (line-protocol spec).
+//   - A control character becomes a space. A line break ends the record, and InfluxDB
+//     refuses a line with a tab in a tag value.
+//   - A byte that is not UTF-8 becomes U+FFFD. InfluxDB refuses a full request that is not
+//     UTF-8, with the lines of all other hosts.
+//   - Backslashes at the end are left out. Line protocol has no form for them.
+func appendEscapedTag(dst []byte, s string) []byte {
+	s = strings.TrimRight(s, `\`)
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			switch {
+			case c == '\\', c == ' ', c == ',', c == '=':
+				dst = append(dst, '\\', c)
+			case c < 0x20, c == 0x7f:
+				dst = append(dst, '\\', ' ')
+			default:
+				dst = append(dst, c)
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			dst = append(dst, "\uFFFD"...)
+		} else {
+			dst = append(dst, s[i:i+size]...)
+		}
+		i += size
 	}
 	return dst
 }

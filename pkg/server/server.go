@@ -714,18 +714,31 @@ func (idx *cidrIndex) lookup(ip string) string {
 	return best
 }
 
-// UpdateHostMeta saves the alias and notes of a host and applies them to the monitored host
-// and its active alert, without rebuilding the target list.
-func (c *Coordinator) UpdateHostMeta(ip, alias, notes string) error {
-	// Serialize with RebuildTargetList, so a rebuild cannot apply older metadata afterwards
+// errHostNotMonitored is the error for a host that DINIS does not monitor.
+var errHostNotMonitored = errors.New("host not found")
+
+// UpdateHostMeta saves the alias and notes of a monitored host and applies them to the host
+// and its active alert, without rebuilding the target list. It returns the host with the new
+// values. For a host that DINIS does not monitor, it saves nothing and returns
+// errHostNotMonitored.
+func (c *Coordinator) UpdateHostMeta(ip, alias, notes string) (*pinger.HostState, error) {
+	// Serialize with RebuildTargetList, so a rebuild cannot apply older metadata afterwards.
+	// Only a rebuild removes a host, so the host stays monitored until this function returns.
 	c.rebuildMu.Lock()
 	defer c.rebuildMu.Unlock()
 
+	if _, ok := c.pinger.GetHost(ip); !ok {
+		return nil, errHostNotMonitored
+	}
 	if err := c.store.SetHostMeta(store.HostMeta{IP: ip, Alias: alias, Notes: notes}); err != nil {
-		return err
+		return nil, err
 	}
 	c.applyHostMetaUnsafe([]store.HostMeta{{IP: ip, Alias: alias, Notes: notes}})
-	return nil
+	h, ok := c.pinger.GetHost(ip)
+	if !ok {
+		return nil, errHostNotMonitored
+	}
+	return h, nil
 }
 
 // ImportHostMeta saves the alias and notes of several hosts at once (one write of the data file)
@@ -2696,12 +2709,25 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			writeDecodeError(w, err)
 			return
 		}
+		alias, err := checkName("the alias is", req.Alias)
+		if err != nil {
+			writeTextError(w, err)
+			return
+		}
+		if err := checkText("the notes are", req.Notes); err != nil {
+			writeTextError(w, err)
+			return
+		}
 
-		if err := s.coord.UpdateHostMeta(ip, req.Alias, req.Notes); err != nil {
+		h, err := s.coord.UpdateHostMeta(ip, alias, req.Notes)
+		if errors.Is(err, errHostNotMonitored) {
+			writeError(w, http.StatusNotFound, "Host not found")
+			return
+		}
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		h, _ := s.coord.pinger.GetHost(ip)
 		writeJSON(w, http.StatusOK, h)
 
 	default:
@@ -2734,6 +2760,11 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid CIDR: %v", err))
 			return
 		}
+		description, err := checkName("the description is", req.Description)
+		if err != nil {
+			writeTextError(w, err)
+			return
+		}
 
 		enabled := true
 		if req.Enabled != nil {
@@ -2754,7 +2785,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 
 		cidrCfg := store.CIDRConfig{
 			CIDR:               info.CIDR,
-			Description:        req.Description,
+			Description:        description,
 			Enabled:            enabled,
 			IncludeNetAndBcast: req.IncludeNetAndBcast,
 			IntervalSec:        intervalSec,
@@ -2812,7 +2843,12 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.Description != nil {
-			targetCfg.Description = *req.Description
+			description, err := checkName("the description is", *req.Description)
+			if err != nil {
+				writeTextError(w, err)
+				return
+			}
+			targetCfg.Description = description
 		}
 		if req.Enabled != nil {
 			targetCfg.Enabled = *req.Enabled
@@ -2886,6 +2922,10 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 		req.Rule = strings.TrimSpace(req.Rule)
 		if req.Rule == "" {
 			writeError(w, http.StatusBadRequest, "Rule is required")
+			return
+		}
+		if err := checkText("the reason is", req.Reason); err != nil {
+			writeTextError(w, err)
 			return
 		}
 
@@ -2999,8 +3039,13 @@ func (s *Server) handleAlertAcknowledge(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "Target IP or alert ID required")
 		return
 	}
+	ackBy, err := checkAcknowledgement(req.AckBy, req.Note)
+	if err != nil {
+		writeTextError(w, err)
+		return
+	}
 
-	alert, err := s.coord.alerts.Acknowledge(target, req.AckBy, req.Note)
+	alert, err := s.coord.alerts.Acknowledge(target, ackBy, req.Note)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -3026,8 +3071,13 @@ func (s *Server) handleAlertAcknowledgeAll(w http.ResponseWriter, r *http.Reques
 	if r.Body != nil {
 		_ = decodeJSON(r, &req)
 	}
+	ackBy, err := checkAcknowledgement(req.AckBy, req.Note)
+	if err != nil {
+		writeTextError(w, err)
+		return
+	}
 
-	ackAlerts := s.coord.alerts.AcknowledgeAll(req.AckBy, req.Note)
+	ackAlerts := s.coord.alerts.AcknowledgeAll(ackBy, req.Note)
 	for _, a := range ackAlerts {
 		s.coord.pinger.SetHostAlertAck(a.IP, a.ID, a.AcknowledgedBy, a.AckNote, a.AcknowledgedAt)
 	}
