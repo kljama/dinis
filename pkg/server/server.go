@@ -827,18 +827,24 @@ func (c *Coordinator) DeleteCIDR(cidr string) error {
 		return nil
 	}
 
-	if err := c.store.DeleteCIDR(matchedKey); err != nil {
-		return err
-	}
+	// The CIDR and its static host go in one save. With two saves, a failure of the second
+	// one left the host as a static target of a CIDR that was deleted.
+	var removeHosts []string
 	if singleIP != "" {
-		remainingIndex := newCIDRIndexAll(c.store.GetCIDRs())
-		if remainingIndex.lookup(singleIP) == "" {
-			if h, ok := c.store.GetDiscoveredHost(singleIP); ok && h.IsStatic {
-				if err := c.store.RemoveDiscoveredHost(singleIP); err != nil {
-					return err
-				}
+		remaining := make([]store.CIDRConfig, 0, len(existing))
+		for _, cfg := range existing {
+			if cfg.CIDR != matchedKey {
+				remaining = append(remaining, cfg)
 			}
 		}
+		if newCIDRIndexAll(remaining).lookup(singleIP) == "" {
+			if h, ok := c.store.GetDiscoveredHost(singleIP); ok && h.IsStatic {
+				removeHosts = []string{singleIP}
+			}
+		}
+	}
+	if err := c.store.DeleteCIDRAndHosts(matchedKey, removeHosts); err != nil {
+		return err
 	}
 
 	c.RebuildTargetList()
