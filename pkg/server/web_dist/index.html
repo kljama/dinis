@@ -446,7 +446,7 @@
               </div>
               <div class="form-group flex-1">
                 <label for="inputCIDRDesc">Label / Subnet Description</label>
-                <input type="text" id="inputCIDRDesc" placeholder="e.g. Production Web DMZ">
+                <input type="text" id="inputCIDRDesc" maxlength="255" placeholder="e.g. Production Web DMZ">
               </div>
               <div class="form-group" style="max-width: 180px;">
                 <label for="inputCIDRInterval">Ping Interval (s)</label>
@@ -521,7 +521,7 @@
 
           <div class="form-group">
             <label for="editCIDRDesc">Subnet Label / Description</label>
-            <input type="text" id="editCIDRDesc" placeholder="e.g. Production Web DMZ">
+            <input type="text" id="editCIDRDesc" maxlength="255" placeholder="e.g. Production Web DMZ">
           </div>
 
           <div class="form-group">
@@ -595,7 +595,7 @@
               </div>
               <div class="form-group flex-2">
                 <label for="inputExclReason">Reason / Maintenance Note</label>
-                <input type="text" id="inputExclReason" placeholder="e.g. Reserved gateway, or under maintenance">
+                <input type="text" id="inputExclReason" maxlength="2000" placeholder="e.g. Reserved gateway, or under maintenance">
               </div>
               <div class="form-group form-btn-align">
                 <button type="submit" class="btn btn-secondary">
@@ -649,12 +649,12 @@
           
           <div class="form-group">
             <label for="inputAckBy">Operator Name / Handler *</label>
-            <input type="text" id="inputAckBy" placeholder="e.g. NOC Engineer / sysadmin" required value="NOC Admin">
+            <input type="text" id="inputAckBy" maxlength="255" placeholder="e.g. NOC Engineer / sysadmin" required value="NOC Admin">
           </div>
 
           <div class="form-group">
             <label for="inputAckNote">Incident Note / Status</label>
-            <textarea id="inputAckNote" rows="3" placeholder="e.g. Investigating switch uplink power cycle. Expected recovery in 15 mins."></textarea>
+            <textarea id="inputAckNote" rows="3" maxlength="2000" placeholder="e.g. Investigating switch uplink power cycle. Expected recovery in 15 mins."></textarea>
           </div>
 
           <div class="modal-footer">
@@ -780,11 +780,11 @@
             <div class="form-row">
               <div class="form-group flex-1">
                 <label for="inputHostAlias">Custom Alias / Label</label>
-                <input type="text" id="inputHostAlias" placeholder="e.g. Core Switch 1">
+                <input type="text" id="inputHostAlias" maxlength="255" placeholder="e.g. Core Switch 1">
               </div>
               <div class="form-group flex-2">
                 <label for="inputHostNotes">Notes</label>
-                <input type="text" id="inputHostNotes" placeholder="e.g. Rack 4, Port 12">
+                <input type="text" id="inputHostNotes" maxlength="2000" placeholder="e.g. Rack 4, Port 12">
               </div>
               <div class="form-group form-btn-align">
                 <button type="submit" class="btn btn-primary">Save Label</button>

@@ -2179,6 +2179,8 @@
         state.metaFormDirty = false;
         showToast('Host metadata saved', 'success');
         await Promise.all([fetchHosts(state.currentPage), openHostDetailModal(state.selectedHostIP)]);
+      } else {
+        showToast(`Failed to save metadata: ${await errorText(res)}`, 'error');
       }
     } catch (err) {
       showToast(`Failed to save metadata: ${err.message}`, 'error');
@@ -2344,6 +2346,8 @@
         if (state.selectedHostIP === ip) {
           await openHostDetailModal(ip);
         }
+      } else {
+        showToast(`Failed to acknowledge alert: ${await errorText(res)}`, 'error');
       }
     } catch (err) {
       showToast(`Failed to acknowledge alert: ${err.message}`, 'error');
@@ -2374,6 +2378,8 @@
       if (res.ok) {
         showToast('All active outages acknowledged', 'success');
         await Promise.all([fetchAlerts(), fetchHosts(state.currentPage)]);
+      } else {
+        showToast(`Failed to bulk acknowledge: ${await errorText(res)}`, 'error');
       }
     } catch (e) {
       showToast(`Failed to bulk acknowledge: ${e.message}`, 'error');
@@ -2737,6 +2743,8 @@
           fetchAlerts(),
           fetchSummary()
         ]);
+      } else {
+        showToast(`Failed to add exclusion: ${await errorText(res)}`, 'error');
       }
     } catch (err) {
       showToast(`Failed to add exclusion: ${err.message}`, 'error');

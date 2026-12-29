@@ -154,7 +154,12 @@ jobs:
           BASE_URL: https://localhost
           # Python trusts the self-signed certificate of the stack
           SSL_CERT_FILE: docker/nginx/certs/tls.crt
-        run: python3 verify_e2e.py
+          # The test of the InfluxDB export reads the points back from InfluxDB
+          INFLUXDB_URL: http://localhost:8181
+        run: |
+          # The token of InfluxDB is in .env (a copy of .env.example)
+          export INFLUXDB_TOKEN="$(sed -n 's/^INFLUXDB3_TOKEN=//p' .env)"
+          python3 verify_e2e.py
 
       - name: Verify InfluxDB Retention Period
         # DINIS creates the database with INFLUXDB3_RETENTION_DAYS (60 in .env.example) before

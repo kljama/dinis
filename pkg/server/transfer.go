@@ -176,16 +176,32 @@ func (c *Coordinator) planHostImport(data []byte) (HostImportResult, []store.Hos
 			addProblem(&res.Unknown, ip)
 			continue
 		}
+		// A row with a text that DINIS cannot use changes nothing. A text that is not UTF-8
+		// comes from a file in another encoding (Latin-1, for example).
+		var alias, notes string
+		var textErr error
+		if hasAlias {
+			alias, textErr = checkName("the alias is", cell(aliasCol))
+		}
+		if hasNotes && textErr == nil {
+			notes = cell(notesCol)
+			textErr = checkText("the notes are", notes)
+		}
+		if textErr != nil {
+			res.InvalidN++
+			addProblem(&res.Invalid, fmt.Sprintf("line %d: %v", line, textErr))
+			continue
+		}
 		m, seen := planned[ip]
 		if !seen {
 			m = store.HostMeta{IP: ip, Alias: current[ip].Alias, Notes: current[ip].Notes}
 			order = append(order, ip)
 		}
 		if hasAlias {
-			m.Alias = cell(aliasCol)
+			m.Alias = alias
 		}
 		if hasNotes {
-			m.Notes = cell(notesCol)
+			m.Notes = notes
 		}
 		planned[ip] = m
 	}
@@ -431,6 +447,12 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 				continue
 			}
 			seen[cfg.CIDR] = true
+			description, err := checkName("the description is", cfg.Description)
+			if err != nil {
+				fail("cidrs[%d]: %v", i, err)
+				continue
+			}
+			cfg.Description = description
 			cfg.IntervalSec = clampCIDRInterval(cfg.IntervalSec)
 			if cur, ok := curCIDRs[cfg.CIDR]; ok {
 				cfg.CreatedAt = cur.CreatedAt
@@ -485,6 +507,10 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 				continue
 			}
 			seenRule[e.Rule] = true
+			if err := checkText("the reason is", e.Reason); err != nil {
+				fail("exclusions[%d]: %v", i, err)
+				continue
+			}
 			if cur, ok := curExcl[e.Rule]; ok {
 				e.CreatedAt = cur.CreatedAt
 				if diff := exclusionDiff(cur, e); diff != "" {

@@ -324,7 +324,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `PUT` | `/api/cidrs` | Changes the fields of a CIDR. DINIS changes only the fields in the request. |
 | `DELETE` | `/api/cidrs` | Deletes a CIDR (`?cidr=...` or JSON body). DINIS stops the probes to the hosts from this CIDR. DINIS keeps the promoted hosts. |
 | `GET` | `/api/discovery/status` | Returns the discovery state: a sweep runs or not, the last run, the next run, and the counts. |
-| `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
+| `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If DINIS cannot read the body, DINIS returns `400` and starts no sweep. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
 | `GET` | `/api/hosts` | Returns the hosts. Refer to the query parameters below. |
 | `GET` | `/api/hosts/{ip}` | Returns the details of one host, with the alias and the notes. |
 | `GET` | `/api/hosts/{ip}/history` | Returns the latency and loss history (`?window=1h`). Refer to [History windows](#history-windows). |
@@ -332,7 +332,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `POST` | `/api/hosts/import` | Sets the alias and the notes of monitored hosts from a CSV file (`?dryRun=true` only shows the result). Refer to [Host aliases and notes as CSV](#host-aliases-and-notes-as-csv). |
 | `POST` | `/api/hosts/{ip}/ping` | Probes one IPv4 address immediately. Maximum one probe each second for each address. |
 | `POST` | `/api/hosts/{ip}/promote` | Makes the host a static target. DINIS monitors a static target also after you delete its range. |
-| `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces both values. If a field is not in the request, its value becomes empty. |
+| `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces both values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
 | `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. Refer to [Remove a target](#remove-a-target). |
 | `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. |
 | `GET` | `/api/outliers` | Returns the hosts with packet loss, high latency, or high jitter (`?limit=50`, maximum 500). |
@@ -341,7 +341,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `DELETE` | `/api/exclusions` | Deletes an exclusion rule (`?rule=...` or JSON body). If no rule has this text, DINIS returns `404`. |
 | `GET` | `/api/alerts` | Returns the active alerts. |
 | `POST` | `/api/alerts/acknowledge` | Acknowledges one alert. Fields: `ip` or `id`, and `ackBy` and `note`. |
-| `POST` | `/api/alerts/acknowledge-all` | Acknowledges all active alerts. Fields: `ackBy`, `note`. |
+| `POST` | `/api/alerts/acknowledge-all` | Acknowledges all active alerts. Fields: `ackBy`, `note`. The body is optional. If DINIS cannot read the body, DINIS returns `400` and acknowledges nothing. |
 | `GET` | `/api/alerts/history` | Returns the resolved alerts, the last alert first (`?limit=100`, maximum 500). The field `resolveReason` gives the reason. Refer to [Alerts](#alerts). |
 | `GET`, `PUT`, `POST` | `/api/settings` | Reads or changes the runtime settings. Refer to [Settings](#settings). |
 | `GET` | `/api/config` | Returns the configuration file: the CIDRs, the exclusion rules, and the settings. Refer to [Configuration file](#configuration-file). |
@@ -361,6 +361,21 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss` |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the recent latency list only to the hosts on the page. |
+
+#### Text fields
+
+The text fields have a maximum length:
+
+| Fields | Maximum |
+|---|---|
+| The `alias` of a host, the `description` of a CIDR, `ackBy` of an acknowledgement | 255 characters |
+| The `notes` of a host, the `reason` of an exclusion rule, the `note` of an acknowledgement | 2000 characters |
+
+- If a text is too long, DINIS returns `400`. DINIS changes nothing.
+- The alias, the description and `ackBy` are one line of text. DINIS changes a tab, a line break, and each other control character to a space. DINIS removes the spaces at the start and at the end. Two or more spaces become one space.
+- A text must be UTF-8. In a JSON request, DINIS replaces a byte that is not UTF-8 with the character U+FFFD.
+- The CSV import and the configuration file have the same limits.
+- An older DINIS version had no limits. DINIS keeps a text from that version that is longer than the maximum. To change such an entry, make the text shorter: DINIS returns `400` if a request sends the long text again.
 
 #### History windows
 
@@ -471,6 +486,7 @@ The `dinis_influxdb_*` metrics are only available if the InfluxDB export is on.
 - If a column is not in the file, the value does not change. An empty cell deletes the value.
 - If an IP address is in more than one row, the last row applies.
 - DINIS ignores rows with an IP address that it does not monitor, and rows that it cannot read. The response shows these rows (a maximum of 100 for each type).
+- The file must be a UTF-8 file. DINIS cannot read a row if its alias or its notes are not UTF-8, or if they are too long. Refer to [Text fields](#text-fields). If the response shows `is not UTF-8` for rows with special characters (for example umlauts), save the file as UTF-8 and import it again.
 - With `?dryRun=true`, DINIS only shows the result. It changes nothing.
 - The maximum file size is 16 MB.
 - In the dashboard, click **Import CSV** in the explorer view. The dashboard shows the result of a dry run first. Then you confirm the import.
@@ -510,6 +526,7 @@ The response shows the number of rows, of changed hosts (`updated`), and of host
 - If a deleted CIDR is a single IP address, DINIS also deletes its static host.
 - CIDRs and rules that stay keep their creation time.
 - For each new enabled CIDR, DINIS starts a discovery sweep if `autoDiscovery` is `true`.
+- A description or a reason that is too long is an error. Refer to [Text fields](#text-fields).
 - If the file has an error, DINIS returns `400` with the list of errors. DINIS changes nothing.
 
 `POST /api/config/preview` shows the changes and the errors of a file. DINIS changes nothing. The response lists the added, the deleted, and the changed CIDRs and rules, the changed settings, and the old defaults that DINIS replaced (`notes`).
@@ -641,6 +658,8 @@ DINIS writes each probe result as one point:
 | Field | `latency_ms` | float | The round-trip time. If the probe failed, the value is `0`. |
 | Field | `success` | integer | `1`: DINIS received a reply. `0`: the probe failed. |
 | Time | — | ns | The time when the probe was complete. |
+
+InfluxDB does not accept all texts as a tag. Thus the `alias` tag has no backslashes at the end, and it has a space in place of each control character.
 
 DINIS sends the points to InfluxDB in batches. DINIS sends a batch each 5 seconds or after 100 points. If InfluxDB is not available, DINIS keeps a maximum of 10 MB of points and sends them again later. If this buffer is full, DINIS deletes the oldest points first.
 
