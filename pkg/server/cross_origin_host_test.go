@@ -50,6 +50,10 @@ func TestSameOriginHostForms(t *testing.T) {
 		{"http://dinis.lan?", "dinis.lan", false},
 		{"http://dinis.lan#", "dinis.lan", false},
 		{"http://dinis.lan:80?", "dinis.lan", false},
+		// url.Parse decodes a percent escape in the host. The Origin of a browser has no
+		// percent escape (it has the ASCII form of the host), so such an Origin is refused.
+		{"http://d%C3%A9.lan", "dé.lan", false},
+		{"http://[fe80::1%25eth0]", "[fe80::1%eth0]", false},
 	} {
 		if got := sameOriginHost(tc.origin, tc.host); got != tc.want {
 			t.Errorf("sameOriginHost(%q, %q) = %v, expected %v", tc.origin, tc.host, got, tc.want)
@@ -339,6 +343,10 @@ func TestEmptyAllowedHostMatchesNoHost(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("allowed hosts %q, Host %q: expected %d, got %d", list, host, want, rec.Code)
 		}
+		// The 403 must be the answer of the host filter, not of another check
+		if want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "Invalid Host header") {
+			t.Errorf("allowed hosts %q, Host %q: expected the answer of the host filter, got: %s", list, host, rec.Body.String())
+		}
 	}
 
 	list := []string{"dinis.lan", ""}
@@ -349,6 +357,10 @@ func TestEmptyAllowedHostMatchesNoHost(t *testing.T) {
 	check(list, ":8080", http.StatusForbidden)
 	check(list, ":", http.StatusForbidden)
 	check(list, "", http.StatusForbidden)
+
+	// An item of only spaces is an empty item too. main removes the spaces around each
+	// item, but another caller of SetAllowedHosts can give such an item.
+	check([]string{"dinis.lan", " "}, "[ ]:8080", http.StatusForbidden)
 
 	// A list with only an empty item is still a list: the filter stays on, and DINIS
 	// accepts only the loopback names.

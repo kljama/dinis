@@ -166,10 +166,13 @@ def check_influxdb_export(ip, dropped, old_alias, old_notes):
             # A failure of the restore must not hide a failure of the test
             restore_problem = e
             print(f"  ! The test could not restore the alias and the notes of {ip}: {e}")
-    # The result of the export comes first. The line above shows a failure of the restore.
-    assert now_dropped is not None, "/metrics has no dinis_influxdb_lines_dropped_total now"
-    assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped"
-    assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after {waited:.0f} seconds. {problem}"
+    # The result of the export comes first. If the restore failed too, the message has the
+    # two problems.
+    restore = "" if restore_problem is None else f" Also, the test could not restore the alias and the notes of {ip}: {restore_problem}"
+    detail = f" {problem}" if problem else ""
+    assert now_dropped is not None, f"/metrics has no dinis_influxdb_lines_dropped_total now.{restore}"
+    assert now_dropped == dropped, f"InfluxDB refused probe results: {now_dropped - dropped:.0f} lines dropped.{restore}"
+    assert points > 0, f"InfluxDB has no point with the alias tag '{tag}' after {waited:.0f} seconds.{detail}{restore}"
     assert restore_problem is None, f"The test could not restore the alias and the notes of {ip}: {restore_problem}"
     return points, tag
 

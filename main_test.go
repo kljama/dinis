@@ -19,10 +19,17 @@ import (
 // main ends the process, so the test runs it in a new process: the test binary starts
 // again, and this test calls main there.
 func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
-	// The new process has the arguments of main and the process ID of this test in its
-	// environment. A DINIS_TEST_MAIN_ARGS variable that comes from another place (for
-	// example the shell of a developer) does not start main in the test process.
-	if args := os.Getenv("DINIS_TEST_MAIN_ARGS"); args != "" && os.Getenv("DINIS_TEST_MAIN_PARENT") == strconv.Itoa(os.Getppid()) {
+	// The new process has the process ID of this test and the arguments of main in its
+	// environment. It calls main only if this test is its parent. A DINIS_TEST_MAIN_ARGS
+	// variable that comes from another place (for example the shell of a developer) does
+	// not start main in the test process.
+	if parent := os.Getenv("DINIS_TEST_MAIN_PARENT"); parent != "" {
+		// A process with this variable starts no more processes: it calls main, or it
+		// stops here.
+		args := os.Getenv("DINIS_TEST_MAIN_ARGS")
+		if parent != strconv.Itoa(os.Getppid()) || args == "" {
+			t.Fatalf("DINIS_TEST_MAIN_PARENT is %q, the parent of this process is %d, and DINIS_TEST_MAIN_ARGS is %q. This test sets the two variables for the process that it starts. Remove them from the environment.", parent, os.Getppid(), args)
+		}
 		os.Args = append([]string{"dinis"}, strings.Split(args, "\n")...)
 		main()
 		return

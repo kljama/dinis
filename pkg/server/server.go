@@ -1685,7 +1685,7 @@ func (s *Server) isAllowedHostName(reqHost string) bool {
 
 	// Check against explicitly configured allowed hosts
 	for _, ah := range s.allowedHosts {
-		if ah == "" {
+		if strings.TrimSpace(ah) == "" {
 			// An empty item (for example from a comma at the end of the list) is not a host.
 			// It must not be equal to the empty host name of a Host header such as ":8080".
 			continue
@@ -1778,7 +1778,9 @@ func sameOriginHost(origin, reqHost string) bool {
 		return false
 	}
 	// An origin is the scheme and the host only. This refuses a user name, a path, a query
-	// and a fragment, also an empty one ("http://host?" and "http://host#").
+	// and a fragment, also an empty one ("http://host?" and "http://host#"). It also refuses
+	// a percent escape in the host: url.Parse decodes it, and the Origin of a browser has
+	// none.
 	if !strings.EqualFold(origin, u.Scheme+"://"+u.Host) {
 		return false
 	}

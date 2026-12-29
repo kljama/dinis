@@ -153,7 +153,9 @@ func TestConfigFileWithDataAfterTheJSONValueIsRefused(t *testing.T) {
 	// A rebuild of the target list in this test must not use the public default targets
 	_ = coord.store.DeleteCIDR("1.1.1.1/32")
 	_ = coord.store.DeleteCIDR("8.8.8.8/32")
-	_ = coord.store.AddOrUpdateExclusion(store.ExclusionConfig{Rule: "192.0.2.9", Enabled: true})
+	if err := coord.store.AddOrUpdateExclusion(store.ExclusionConfig{Rule: "192.0.2.9", Enabled: true}); err != nil {
+		t.Fatalf("the test could not add an exclusion rule: %v", err)
+	}
 	cidrs := len(coord.store.GetCIDRs())
 	if cidrs == 0 {
 		t.Fatal("the test needs a CIDR in the configuration")
