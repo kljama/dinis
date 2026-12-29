@@ -175,10 +175,11 @@ jobs:
       # gives for all packages with the tag, and not without it (builds without the race
       # detector). The second list: the tests with a PASS line in the output of the script,
       # which runs the tests of pkg/pinger with the name TestNetns... . The step fails if the
-      # lists are different, if the first one is empty, and if the output has a SKIP line (a
-      # test or a subtest that skipped). For example, it fails for a test with the tag that
-      # has another name or is in another package.
+      # lists are different, if the first one is empty, and if the output has a line with the
+      # text "--- SKIP" (a test or a subtest that skipped). For example, it fails for a test
+      # with the tag that has another name or is in another package.
       # The lists have names without the package, and no benchmarks, fuzz tests or examples.
+      # A test that only a build with the race detector has is not in the first list.
       # If a test with the tag and a test without it have the same name, the step can pass
       # with a test that did not run.
       - name: Run Tests in a Network Namespace with Race Detector
@@ -237,6 +238,10 @@ jobs:
         # nginx must send the host and the address of the client to DINIS in each location,
         # and it must replace the address headers that a client sends
         run: scripts/nginx-headers-test.sh
+
+      - name: Test the Start Script of InfluxDB
+        # DINIS and the start script must get the same number from INFLUXDB3_RETENTION_DAYS
+        run: scripts/influxdb3-start-test.sh
 
       - name: Validate Docker Compose Config
         run: docker compose config
@@ -364,6 +369,19 @@ jobs:
           done
           echo "Expected a 60-day retention period (5184000000000000 ns), last answer: $out"
           exit 1
+
+      - name: Verify InfluxDB Query Limits
+        # The influxdb3 service gets its limits from INFLUXDB3_RETENTION_DAYS (60 in
+        # .env.example). InfluxDB is the first process of its container.
+        run: |
+          docker compose exec -T influxdb3 cat /proc/1/cmdline | tr '\0' '\n' > /tmp/influxdb3-arguments.txt
+          for want in --gen1-lookback-duration=60d --query-file-limit=17280; do
+            if ! grep -x -e "$want" /tmp/influxdb3-arguments.txt; then
+              echo "InfluxDB does not have the argument $want. Its options:"
+              grep -v token /tmp/influxdb3-arguments.txt
+              exit 1
+            fi
+          done
 
       - name: Dump Container Logs on Failure
         if: failure()

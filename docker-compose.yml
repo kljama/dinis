@@ -14,37 +14,12 @@ services:
       - INFLUXDB3_TOKEN=${INFLUXDB3_TOKEN:-}
       - INFLUXDB3_NODE_ID=${INFLUXDB3_NODE_ID:-dinis-node}
       - INFLUXDB3_RETENTION_DAYS=${INFLUXDB3_RETENTION_DAYS:-60}
-    entrypoint: ["/bin/sh", "-c"]
-    # With a retention period of N days, all N days stay queryable: the index of Parquet files
-    # loaded at startup covers N days (default 1 month), and a query may read N days of files
-    # (2 files per 10-minute block; default limit 432 files, about 72 hours).
-    command:
-      - >
-        case "$${INFLUXDB3_RETENTION_DAYS:-60}" in ''|*[!0-9]*) DAYS=0 ;; *) DAYS=$${INFLUXDB3_RETENTION_DAYS:-60} ;; esac;
-        LIMITS="";
-        if [ "$$DAYS" -gt 0 ]; then QFL=$$(( DAYS * 288 )); [ "$$QFL" -ge 432 ] || QFL=432; LIMITS="--gen1-lookback-duration=$${DAYS}d --query-file-limit=$$QFL"; fi;
-        if [ -n "$$INFLUXDB3_TOKEN" ]; then
-          mkdir -p /var/lib/influxdb3
-          echo "{\"token\": \"$$INFLUXDB3_TOKEN\", \"name\": \"admin\"}" > /var/lib/influxdb3/admin-token.json
-          chmod 0600 /var/lib/influxdb3/admin-token.json
-          exec influxdb3 serve \
-            --node-id=$${INFLUXDB3_NODE_ID:-dinis-node} \
-            --object-store=file \
-            --data-dir=/var/lib/influxdb3/data \
-            --admin-token-file=/var/lib/influxdb3/admin-token.json \
-            $$LIMITS \
-            --disable-authz health,ping
-        else
-          exec influxdb3 serve \
-            --node-id=$${INFLUXDB3_NODE_ID:-dinis-node} \
-            --object-store=file \
-            --data-dir=/var/lib/influxdb3/data \
-            $$LIMITS \
-            --without-auth
-        fi
+    # The script sets the limits of InfluxDB for the retention period
+    entrypoint: ["/bin/sh", "/start.sh"]
     ports:
       - "${INFLUXDB3_PORT:-8181}:8181"
     volumes:
+      - ./docker/influxdb3/start.sh:/start.sh:ro
       - influxdb3-data:/var/lib/influxdb3/data
     healthcheck:
       test: ["CMD-SHELL", "curl -f -s http://127.0.0.1:8181/health || exit 1"]

@@ -660,7 +660,7 @@ DINIS also does not start if it cannot read the value of `-port`, `-max-metric-h
 | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. The Explorer connection also uses this value. |
 | `INFLUXDB3_TOKEN` | `""` | The InfluxDB admin token. InfluxDB accepts only tokens that start with `apiv3_`. The Explorer connection also uses this value. **If the token is empty, InfluxDB operates without authentication.** |
 | `INFLUXDB3_NODE_ID` | `dinis-node` | The node identifier of InfluxDB 3. |
-| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. Use only digits, with no sign and no zero before the number. The `influxdb3` service also reads this value, in a shell: for a value with another character, it does not set the limits that keep all of these days available for queries, and a shell reads a number with a zero before it as an octal number. With a value such as `60d`, DINIS does not start. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
+| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. The `influxdb3` service also reads this value. With a value that is not a whole number, such as `60d`, InfluxDB and DINIS do not start, and the log of the `influxdb3` service gives the value. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
 | `INFLUXDB3_EXPLORER_SESSION_KEY` | `""` | The session key of InfluxDB 3 Explorer. Explorer keeps its saved settings only while this key does not change. If it is empty, Docker Compose uses a fixed default key. |
 
 ## InfluxDB data
@@ -805,10 +805,11 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 ├── docker-compose.yml    # DINIS, InfluxDB 3 Core, InfluxDB 3 Explorer, and Nginx
 ├── .env.example          # Template for the Docker Compose settings. Copy it to .env.
 ├── docker/
+│   ├── influxdb3/        # Start script of the InfluxDB service. It sets the limits for the retention period.
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
 ├── data/                 # Default directory for the data file and the alert state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
-├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx
+├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script of InfluxDB
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
 ├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test
 └── pkg/
