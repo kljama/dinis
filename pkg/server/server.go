@@ -1434,6 +1434,7 @@ type Server struct {
 	trustedProxyIPs   []net.IP
 	trustedProxyNets  []*net.IPNet
 	apiToken          string
+	crossOrigin       http.CrossOriginProtection // finds browser requests from another origin
 	manualPingMu      sync.Mutex
 	manualPingLast    map[string]time.Time
 	etagMu            sync.RWMutex
@@ -1482,8 +1483,10 @@ func (s *Server) SetAllowedHosts(hosts []string) {
 	s.allowedHosts = hosts
 }
 
-// SetAllowedClientIPs configures an IP filter whitelist (individual IPs or CIDR subnets).
-func (s *Server) SetAllowedClientIPs(rules []string) {
+// parseIPRules parses a list of IP addresses and CIDRs. It ignores an empty item. Each other
+// item must be valid: an access list that loses an item without a message can become an
+// empty list, and an empty client IP filter accepts all clients.
+func parseIPRules(rules []string) ([]net.IP, []*net.IPNet, error) {
 	var ips []net.IP
 	var nets []*net.IPNet
 
@@ -1494,65 +1497,61 @@ func (s *Server) SetAllowedClientIPs(rules []string) {
 		}
 		if strings.Contains(rule, "/") {
 			_, ipNet, err := net.ParseCIDR(rule)
-			if err == nil && ipNet != nil {
-				nets = append(nets, ipNet)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%q is not a valid CIDR", rule)
 			}
-		} else {
-			ip := net.ParseIP(rule)
-			if ip != nil {
-				ips = append(ips, ip)
-			}
+			nets = append(nets, ipNet)
+			continue
 		}
+		ip := net.ParseIP(rule)
+		if ip == nil {
+			return nil, nil, fmt.Errorf("%q is not a valid IP address or CIDR", rule)
+		}
+		ips = append(ips, ip)
 	}
+	return ips, nets, nil
+}
 
+// SetAllowedClientIPs configures an IP filter whitelist (individual IPs or CIDR subnets).
+// If an item is not valid, it returns an error and does not change the filter.
+func (s *Server) SetAllowedClientIPs(rules []string) error {
+	ips, nets, err := parseIPRules(rules)
+	if err != nil {
+		return err
+	}
 	s.allowedClientIPs = ips
 	s.allowedClientNets = nets
+	return nil
 }
 
 // SetTrustedProxies configures reverse proxy IPs/CIDRs that are permitted to provide X-Forwarded-For, X-Real-IP, and X-Forwarded-Host.
 // It accepts individual IPs (e.g. "127.0.0.1"), CIDR ranges (e.g. "172.16.0.0/12"), or the preset "docker" / "private".
-func (s *Server) SetTrustedProxies(rules []string) {
-	var ips []net.IP
-	var nets []*net.IPNet
-
+// If an item is not valid, it returns an error and does not change the list.
+func (s *Server) SetTrustedProxies(rules []string) error {
+	var expanded []string
 	for _, rule := range rules {
 		rule = strings.TrimSpace(rule)
-		if rule == "" {
-			continue
-		}
 		if strings.EqualFold(rule, "docker") || strings.EqualFold(rule, "private") {
-			presets := []string{
+			expanded = append(expanded,
 				"127.0.0.0/8",    // IPv4 Loopback
 				"::1/128",        // IPv6 Loopback
 				"10.0.0.0/8",     // RFC 1918 Class A
 				"172.16.0.0/12",  // RFC 1918 Class B (includes Docker default bridges 172.17.0.0/16 - 172.31.0.0/16)
 				"192.168.0.0/16", // RFC 1918 Class C
 				"fc00::/7",       // IPv6 Unique Local Addresses
-			}
-			for _, p := range presets {
-				_, ipNet, err := net.ParseCIDR(p)
-				if err == nil && ipNet != nil {
-					nets = append(nets, ipNet)
-				}
-			}
+			)
 			continue
 		}
-
-		if strings.Contains(rule, "/") {
-			_, ipNet, err := net.ParseCIDR(rule)
-			if err == nil && ipNet != nil {
-				nets = append(nets, ipNet)
-			}
-		} else {
-			ip := net.ParseIP(rule)
-			if ip != nil {
-				ips = append(ips, ip)
-			}
-		}
+		expanded = append(expanded, rule)
 	}
 
+	ips, nets, err := parseIPRules(expanded)
+	if err != nil {
+		return err
+	}
 	s.trustedProxyIPs = ips
 	s.trustedProxyNets = nets
+	return nil
 }
 
 func (s *Server) isTrustedProxy(remoteIP net.IP) bool {
@@ -1677,26 +1676,34 @@ func (s *Server) isAllowedHostName(reqHost string) bool {
 	return false
 }
 
-func (s *Server) isAllowedHost(r *http.Request) bool {
-	if len(s.allowedHosts) == 0 {
-		return true
-	}
-
+// requestHost returns the host that the client used for the request, with the port if the
+// client sent one. This is the Host header. Behind a trusted proxy that sends the original
+// host in X-Forwarded-Host, it is the first value of that header.
+func (s *Server) requestHost(r *http.Request) string {
 	reqHost := r.Host
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		host = h
 	}
 	if remoteIP := net.ParseIP(host); remoteIP != nil && s.isTrustedProxy(remoteIP) {
-		if xfh := r.Header.Get("X-Forwarded-Host"); xfh != "" {
-			reqHost = strings.TrimSpace(strings.Split(xfh, ",")[0])
+		// An empty value does not replace the Host header
+		if xfh := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); xfh != "" {
+			reqHost = xfh
 		}
 	}
-
-	return s.isAllowedHostName(reqHost)
+	return reqHost
 }
 
-func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
+func (s *Server) isAllowedHost(r *http.Request) bool {
+	if len(s.allowedHosts) == 0 {
+		return true
+	}
+	return s.isAllowedHostName(s.requestHost(r))
+}
+
+// isTrustedOrigin reports if origin is in the list of allowed origins, or if it is a page on
+// localhost. A trusted origin gets the CORS headers, and its pages can change data.
+func (s *Server) isTrustedOrigin(origin string) bool {
 	if origin == "" {
 		return false
 	}
@@ -1712,22 +1719,57 @@ func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
 		return false
 	}
 
+	// Allow localhost / 127.0.0.1 / [::1] on any port for local browser administration
+	hostname := u.Hostname()
+	return hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1"
+}
+
+func (s *Server) isAllowedOrigin(origin, reqHost string) bool {
+	if origin == "" {
+		return false
+	}
+	if s.isTrustedOrigin(origin) {
+		return true
+	}
+
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+
 	// Match request Host header (same host and port).
 	// If allowed hosts are configured, enforce that reqHost is in the allowed list.
-	if strings.EqualFold(u.Host, reqHost) {
+	if u.Host != "" && strings.EqualFold(u.Host, reqHost) {
 		if len(s.allowedHosts) > 0 && !s.isAllowedHostName(reqHost) {
 			return false
 		}
 		return true
 	}
 
-	// Allow localhost / 127.0.0.1 / [::1] on any port for local browser administration
-	hostname := u.Hostname()
-	if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
-		return true
-	}
-
 	return false
+}
+
+// isCrossSiteWrite reports if a browser sent this request from a page of another origin,
+// the request can change data, and the origin is not trusted. Such a request is a cross-site
+// request forgery: the page uses the network access of the operator, who did not ask for
+// the change. Without this check, DINIS only left out the CORS headers and handled the
+// request, and a form post needs no CORS preflight.
+//
+// A browser marks the origin of a request with the Sec-Fetch-Site header. A browser does not
+// send that header to a plain HTTP address, and an old browser never sends it. Then the
+// check compares the Origin header with the host of the request. A request with none of
+// these headers does not come from a browser, and DINIS accepts it.
+func (s *Server) isCrossSiteWrite(r *http.Request, reqHost string) bool {
+	check := r
+	if reqHost != r.Host {
+		// Behind a trusted proxy: compare the Origin with the host that the browser used
+		check = r.WithContext(r.Context())
+		check.Host = reqHost
+	}
+	if s.crossOrigin.Check(check) == nil {
+		return false
+	}
+	return !s.isTrustedOrigin(r.Header.Get("Origin"))
 }
 
 // maxRequestBodyBytes limits incoming request JSON bodies to 1 MB to prevent memory exhaustion DoS attacks.
@@ -1763,6 +1805,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refuse a request that changes data if a browser sends it from a page of another origin
+	// (cross-site request forgery)
+	reqHost := s.requestHost(r)
+	if s.isCrossSiteWrite(r, reqHost) {
+		writeError(w, http.StatusForbidden, "Forbidden: a browser sent this request from a page of another origin. To accept the origin, add it to the allowed origins (-allowed-origins).")
+		return
+	}
+
+	// CORS headers and preflight. They come before the token check: a browser sends the
+	// preflight without the token, and a page can read a 401 response only with these headers.
+	origin := r.Header.Get("Origin")
+	if origin != "" {
+		if s.isAllowedOrigin(origin, reqHost) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
+			w.Header().Set("Vary", "Origin")
+		} else if r.Method == http.MethodOptions {
+			http.Error(w, "Forbidden: CORS origin not allowed", http.StatusForbidden)
+			return
+		}
+	}
+
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	// Validate API token if configured. Tokens are only accepted in headers so they never
 	// end up in URLs or access logs; the SSE stream (EventSource cannot set headers)
 	// authenticates with a short-lived single-use ticket instead.
@@ -1783,24 +1853,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "Unauthorized: invalid or missing API token")
 			return
 		}
-	}
-
-	origin := r.Header.Get("Origin")
-	if origin != "" {
-		if s.isAllowedOrigin(origin, r.Host) {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
-			w.Header().Set("Vary", "Origin")
-		} else if r.Method == http.MethodOptions {
-			http.Error(w, "Forbidden: CORS origin not allowed", http.StatusForbidden)
-			return
-		}
-	}
-
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusOK)
-		return
 	}
 
 	// Limit request body size across all incoming HTTP requests to prevent memory exhaustion attacks
