@@ -105,6 +105,11 @@ jobs:
       - name: Enable Host ICMP Capabilities
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 
+      - name: TEMPORARY test of the diagnostics (this step is removed before the merge)
+        run: |
+          sudo python3 -m http.server 443 --bind 0.0.0.0 >/dev/null 2>&1 &
+          sleep 2
+
       - name: Start Compose Stack
         run: |
           cp .env.example .env
