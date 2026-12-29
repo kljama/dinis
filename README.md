@@ -309,14 +309,14 @@ If you set `DINIS_API_TOKEN`, each `/api/*` request and each `/metrics` request 
 - `Authorization: Bearer <token>`
 - `X-API-Key: <token>`
 
-DINIS does not accept a token in the query string (`?token=`). Because of this, tokens do not appear in URLs or in the access logs of proxies.
+DINIS does not accept a token in the query string (`?token=`), and the dashboard does not read a token from its URL. Do not put the token in a URL: a proxy can write the URL to its access log.
 
 These requests do not use authentication:
 
 - The health checks (`/health` and `/api/health`).
 - The static files of the dashboard.
 
-To use the token in the dashboard, click the key button in the header. Then enter the token. The browser keeps the token.
+To use the token in the dashboard, click the key button in the header. Then enter the token. The browser keeps the token, also after you close it. To remove the token from the browser, click the key button and then **Clear Token**.
 
 Browsers cannot set headers for an `EventSource`. Because of this, the SSE stream uses a ticket. To open the stream, do these steps:
 
