@@ -478,7 +478,9 @@ func refusedLines(answer []byte, lines int) (int, string) {
 	return lines, shortText(string(answer))
 }
 
-// shortText returns the start of a text of InfluxDB for a log line (a maximum of 300 bytes).
+// shortText returns the start of a text of InfluxDB for a log line: the first 300 bytes, and
+// "..." if the text is longer. The cut can be in the middle of a character. The log lines
+// print the text with %q, which shows such bytes as escape sequences.
 func shortText(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {

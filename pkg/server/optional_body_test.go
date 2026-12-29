@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"dinis/pkg/alerts"
 	"dinis/pkg/store"
@@ -67,19 +68,27 @@ func TestDiscoveryRunRefusesBodyThatItCannotRead(t *testing.T) {
 	_ = coord.store.DeleteCIDR("1.1.1.1/32")
 	_ = coord.store.DeleteCIDR("8.8.8.8/32")
 
-	rec := serve(srv, http.MethodPost, "/api/discovery/run", `{"cidr":"127.0.0.1/32"`)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("expected 400, got %d: %s", rec.Code, rec.Body.String())
-	}
-	coord.discMu.RLock()
-	used := !coord.discoveryLastTriggered.IsZero()
-	pending := coord.discPendingAll || len(coord.discPending) > 0
-	coord.discMu.RUnlock()
-	if used {
-		t.Error("the refused request used the rate limit of the discovery")
-	}
-	if pending || coord.GetDiscoveryStatus().IsScanning {
-		t.Error("the refused request started a discovery sweep")
+	for _, tc := range []struct {
+		name, body string
+		want       int
+	}{
+		{"body that is not complete", `{"cidr":"127.0.0.1/32"`, http.StatusBadRequest},
+		{"body that is longer than the limit of the request", `{"cidr":"` + strings.Repeat("1", maxRequestBodyBytes+1) + `"}`, http.StatusRequestEntityTooLarge},
+	} {
+		rec := serve(srv, http.MethodPost, "/api/discovery/run", tc.body)
+		if rec.Code != tc.want {
+			t.Errorf("%s: expected %d, got %d: %.120s", tc.name, tc.want, rec.Code, rec.Body.String())
+		}
+		coord.discMu.RLock()
+		used := !coord.discoveryLastTriggered.IsZero()
+		pending := coord.discPendingAll || len(coord.discPending) > 0
+		coord.discMu.RUnlock()
+		if used {
+			t.Errorf("%s: the refused request used the rate limit of the discovery", tc.name)
+		}
+		if pending || coord.GetDiscoveryStatus().IsScanning {
+			t.Errorf("%s: the refused request started a discovery sweep", tc.name)
+		}
 	}
 }
 
@@ -89,6 +98,9 @@ func TestDiscoveryRunWithoutBody(t *testing.T) {
 	defer cleanup()
 	_ = coord.store.DeleteCIDR("1.1.1.1/32")
 	_ = coord.store.DeleteCIDR("8.8.8.8/32")
+	coord.discMu.RLock()
+	before := coord.lastFullSweep
+	coord.discMu.RUnlock()
 
 	rec := serve(srv, http.MethodPost, "/api/discovery/run", "")
 	if rec.Code != http.StatusOK {
@@ -99,6 +111,21 @@ func TestDiscoveryRunWithoutBody(t *testing.T) {
 	coord.discMu.RUnlock()
 	if !used {
 		t.Error("expected the request to use the rate limit of the discovery")
+	}
+
+	// Only a sweep of all CIDRs sets the time of the last full sweep
+	deadline := time.Now().Add(15 * time.Second)
+	for coord.GetDiscoveryStatus().IsScanning {
+		if time.Now().After(deadline) {
+			t.Fatal("the discovery still runs after 15 s")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	coord.discMu.RLock()
+	after := coord.lastFullSweep
+	coord.discMu.RUnlock()
+	if !after.After(before) {
+		t.Error("expected a sweep of all CIDRs: the time of the last full sweep did not change")
 	}
 }
 
@@ -131,19 +158,29 @@ func TestDeleteRefusesBodyThatItCannotRead(t *testing.T) {
 		return false
 	}
 
+	// The last body of each group starts with a valid key. DINIS gets to the limit of the
+	// request before the end of the JSON value: the answer is 413, and DINIS does not use
+	// the key.
+	tooLong := strings.Repeat("1", maxRequestBodyBytes+1)
 	cases := []struct {
 		name, url, body string
+		want            int
 	}{
 		// The decoder reports the number as an error, but it puts the first value in the struct
-		{"CIDR, second value has the wrong type", "/api/cidrs", `{"cidr":"192.0.2.0/30","cidr":5}`},
-		{"CIDR, body is not complete", "/api/cidrs", `{"cidr":"192.0.2.0/30"`},
-		{"rule, second value has the wrong type", "/api/exclusions", `{"rule":"192.0.2.9","rule":5}`},
-		{"rule, body is not complete", "/api/exclusions", `{"rule":"192.0.2.9"`},
+		{"CIDR, second value has the wrong type", "/api/cidrs", `{"cidr":"192.0.2.0/30","cidr":5}`, http.StatusBadRequest},
+		{"CIDR, body is not complete", "/api/cidrs", `{"cidr":"192.0.2.0/30"`, http.StatusBadRequest},
+		{"CIDR, body is longer than the limit of the request", "/api/cidrs", `{"cidr":"192.0.2.0/30","x":"` + tooLong + `"}`, http.StatusRequestEntityTooLarge},
+		{"rule, second value has the wrong type", "/api/exclusions", `{"rule":"192.0.2.9","rule":5}`, http.StatusBadRequest},
+		{"rule, body is not complete", "/api/exclusions", `{"rule":"192.0.2.9"`, http.StatusBadRequest},
+		{"rule, body is longer than the limit of the request", "/api/exclusions", `{"rule":"192.0.2.9","x":"` + tooLong + `"}`, http.StatusRequestEntityTooLarge},
 	}
 	for _, tc := range cases {
 		rec := serve(srv, http.MethodDelete, tc.url, tc.body)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Invalid JSON payload") {
-			t.Errorf("%s: expected 400 \"Invalid JSON payload\", got %d: %s", tc.name, rec.Code, rec.Body.String())
+		if rec.Code != tc.want {
+			t.Errorf("%s: expected %d, got %d: %.120s", tc.name, tc.want, rec.Code, rec.Body.String())
+		}
+		if tc.want == http.StatusBadRequest && !strings.Contains(rec.Body.String(), "Invalid JSON payload") {
+			t.Errorf("%s: expected \"Invalid JSON payload\", got: %.120s", tc.name, rec.Body.String())
 		}
 		if !hasCIDR() || !hasRule() {
 			t.Fatalf("%s: the refused request deleted an entry (CIDR there: %v, rule there: %v)", tc.name, hasCIDR(), hasRule())

@@ -324,7 +324,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `PUT` | `/api/cidrs` | Changes the fields of a CIDR. DINIS changes only the fields in the request. |
 | `DELETE` | `/api/cidrs` | Deletes a CIDR (`?cidr=...` or JSON body). DINIS stops the probes to the hosts from this CIDR. DINIS keeps the promoted hosts. |
 | `GET` | `/api/discovery/status` | Returns the discovery state: a sweep runs or not, the last run, the next run, and the counts. |
-| `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If DINIS cannot read the body, DINIS returns `400` and starts no sweep. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
+| `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and starts no sweep. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
 | `GET` | `/api/hosts` | Returns the hosts. Refer to the query parameters below. |
 | `GET` | `/api/hosts/{ip}` | Returns the details of one host, with the alias and the notes. |
 | `GET` | `/api/hosts/{ip}/history` | Returns the latency and loss history (`?window=1h`). Refer to [History windows](#history-windows). |
@@ -341,7 +341,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `DELETE` | `/api/exclusions` | Deletes an exclusion rule (`?rule=...` or JSON body). If no rule has this text, DINIS returns `404`. |
 | `GET` | `/api/alerts` | Returns the active alerts. |
 | `POST` | `/api/alerts/acknowledge` | Acknowledges one alert. Fields: `ip` or `id`, and `ackBy` and `note`. |
-| `POST` | `/api/alerts/acknowledge-all` | Acknowledges all active alerts. Fields: `ackBy`, `note`. The body is optional. If DINIS cannot read the body, DINIS returns `400` and acknowledges nothing. |
+| `POST` | `/api/alerts/acknowledge-all` | Acknowledges all active alerts. Fields: `ackBy`, `note`. The body is optional. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and acknowledges nothing. |
 | `GET` | `/api/alerts/history` | Returns the resolved alerts, the last alert first (`?limit=100`, maximum 500). The field `resolveReason` gives the reason. Refer to [Alerts](#alerts). |
 | `GET`, `PUT`, `POST` | `/api/settings` | Reads or changes the runtime settings. Refer to [Settings](#settings). |
 | `GET` | `/api/config` | Returns the configuration file: the CIDRs, the exclusion rules, and the settings. Refer to [Configuration file](#configuration-file). |
@@ -362,6 +362,13 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss` |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the recent latency list only to the hosts on the page. |
 
+#### Request bodies
+
+- DINIS reads the body of a request only if the request uses it. For example, `DELETE /api/cidrs?cidr=...` does not read a body.
+- A JSON body is one JSON value. Only white space can come after the value. If DINIS cannot read the body, DINIS returns `400` and changes nothing.
+- The maximum size of a body is 1 MB. For a CSV file and a configuration file, the maximum is 16 MB. If the body is longer, DINIS returns `413` and changes nothing. If DINIS finds an error in the JSON before it gets to the limit, DINIS returns `400`.
+- Some requests have an optional body. A request without a body, or with a body of only white space, is a request with no fields.
+
 #### Text fields
 
 The text fields have a maximum length:
@@ -371,7 +378,7 @@ The text fields have a maximum length:
 | The `alias` of a host, the `description` of a CIDR, `ackBy` of an acknowledgement | 255 characters |
 | The `notes` of a host, the `reason` of an exclusion rule, the `note` of an acknowledgement | 2000 characters |
 
-- If a text is too long, DINIS returns `400`. DINIS changes nothing.
+- If a text is too long, DINIS returns `400`. DINIS changes nothing. For the size limit of the full request, refer to [Request bodies](#request-bodies).
 - The alias, the description and `ackBy` are one line of text. DINIS changes a tab, a line break, and each other control character to a space. DINIS removes the spaces at the start and at the end. Two or more spaces become one space.
 - A text must be UTF-8. In a JSON request, DINIS replaces a byte that is not UTF-8 with the character U+FFFD.
 - The CSV import and the configuration file have the same limits.
