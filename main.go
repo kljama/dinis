@@ -105,7 +105,7 @@ func main() {
 	allowedClientIPsFlag := flag.String("allowed-client-ips", os.Getenv("DINIS_ALLOWED_CLIENT_IPS"), "Comma-separated list of allowed client IPs/CIDRs for Web UI and API access (DINIS_ALLOWED_CLIENT_IPS)")
 	trustedProxiesFlag := flag.String("trusted-proxies", os.Getenv("DINIS_TRUSTED_PROXIES"), "Comma-separated list of trusted proxy IPs/CIDRs or preset ('docker'/'private') permitted to provide X-Forwarded-For/Host (DINIS_TRUSTED_PROXIES)")
 	allowedOriginsFlag := flag.String("allowed-origins", os.Getenv("DINIS_ALLOWED_ORIGINS"), "Comma-separated list of origins of other web pages that can read the API in a browser (CORS) and change data; '*' accepts all origins (DINIS_ALLOWED_ORIGINS)")
-	maxMetricHostsFlag := flag.Int("max-metric-hosts", envIntOrDefault("DINIS_MAX_METRIC_HOSTS", 0), "Maximum hosts retained in the in-memory metric store; 0 keeps the stored setting (DINIS_MAX_METRIC_HOSTS)")
+	maxMetricHostsFlag := flag.Int("max-metric-hosts", envIntOrDefault("DINIS_MAX_METRIC_HOSTS", 0), "Maximum hosts retained in the in-memory metric store, 500 to 500000; 0 keeps the stored setting (DINIS_MAX_METRIC_HOSTS)")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -152,16 +152,9 @@ func main() {
 	}
 	defer st.Close()
 
-	if *maxMetricHostsFlag > 0 {
-		settings := st.GetSettings()
-		if settings.MaxMetricHosts != *maxMetricHostsFlag {
-			settings.MaxMetricHosts = *maxMetricHostsFlag
-			// The flag applies to this run also if DINIS cannot save it
-			if err := st.OverrideSettings(settings); err != nil {
-				log.Printf("[DINIS] Cannot save the setting of -max-metric-hosts (%d): %v. The flag applies to this run.", *maxMetricHostsFlag, err)
-			}
-		}
-	}
+	// The flag -max-metric-hosts replaces the saved setting, with a value in the range of
+	// the setting. Zero keeps the saved setting.
+	server.OverrideMaxMetricHosts(st, *maxMetricHostsFlag)
 
 	// Initialize coordinator (ICMP Engine, Alerts, CIDR manager)
 	coord := server.NewCoordinator(st)

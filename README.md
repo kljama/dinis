@@ -589,7 +589,9 @@ If a value is out of range, DINIS uses the nearest value in the range. If `timeo
 | `downProbeIntervalSec` | `0` | 0–86400 | The probe interval for hosts that are `DOWN` for longer than this time. `0` (default) probes `DOWN` hosts at their normal interval. Refer to [Probe capacity during outages](#probe-capacity-during-outages). |
 | `confirmProbeSec` | `10` | 0–3600 | After a failed probe, the time until DINIS probes the host again. `0` probes at the next time slot. Refer to [Probe schedule](#probe-schedule). |
 
-DINIS saves the settings in the data file. If you set `-max-metric-hosts` or `DINIS_MAX_METRIC_HOSTS`, this value replaces `maxMetricHosts` at each start.
+DINIS saves the settings in the data file. If you set `-max-metric-hosts` or `DINIS_MAX_METRIC_HOSTS`, this value replaces `maxMetricHosts` at each start. The range of `maxMetricHosts` applies to this value.
+
+At the start, DINIS brings each saved setting into its range. A saved value can be out of range if you changed the data file, or if an earlier version of DINIS saved a value of `-max-metric-hosts` that was out of range. DINIS writes the new values to the data file, and it writes each change to the log. Then the API and the data file show the values that DINIS uses.
 
 ### Live events (SSE)
 
@@ -621,7 +623,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `-allowed-client-ips` | `DINIS_ALLOWED_CLIENT_IPS` | `""` | A list of client IPs and CIDRs that can use the dashboard and the API, with commas between the items. DINIS always accepts loopback addresses. If an item is not an IP address or a CIDR, or if the value has no item (for example `,`), DINIS does not start. |
 | `-trusted-proxies` | `DINIS_TRUSTED_PROXIES` | `""` | A list of proxy IPs and CIDRs, with commas between the items. DINIS trusts the `X-Forwarded-For`, `X-Real-IP`, and `X-Forwarded-Host` headers from these proxies. The presets `docker` and `private` are the same. They trust all private ranges and loopback ranges. If an item is not valid, DINIS does not start. If the value has no item (for example `,`), DINIS trusts no proxy. Refer to [Security](#security). |
 | `-allowed-origins` | `DINIS_ALLOWED_ORIGINS` | `""` | A list of accepted origins of other web pages, with commas between the items, for example `https://dashboard.example.net`. A page of an accepted origin can read the API in the browser (CORS) and can change data. DINIS always accepts origins with the same host and port. DINIS also accepts `localhost` and `127.0.0.1` origins on all ports. The value `*` accepts all origins. If the value has no item (for example `,`), the list accepts no origin. Refer to [Requests from other web pages](#requests-from-other-web-pages). |
-| `-max-metric-hosts` | `DINIS_MAX_METRIC_HOSTS` | `0` | The maximum number of hosts with a latency history. `0` keeps the saved setting. The default of the saved setting is 10,000. A different value replaces the saved setting at each start. |
+| `-max-metric-hosts` | `DINIS_MAX_METRIC_HOSTS` | `0` | The maximum number of hosts with a latency history (500–500000). `0` keeps the saved setting. The default of the saved setting is 10,000. A different value replaces the saved setting at each start. If the value is out of range, DINIS uses the nearest value in the range and writes a line to the log. DINIS ignores a negative value and writes a line to the log. |
 | `-influxdb-url` | `INFLUXDB3_URL` | `""` | The URL of InfluxDB 3 Core, for example `http://localhost:8181`. If it is empty, the export is off. |
 | `-influxdb-bucket` | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. |
 | `-influxdb-token` | `INFLUXDB3_TOKEN` | `""` | The InfluxDB token. DINIS sends it as `Authorization: Bearer`. |

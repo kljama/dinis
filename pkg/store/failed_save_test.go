@@ -272,7 +272,7 @@ func TestStateThatDINISFoundStaysAfterASaveThatFails(t *testing.T) {
 	if err := s.PruneDiscoveredHostsFunc(func(h DiscoveredHost) bool { return h.IP != "192.0.2.7" }); err == nil {
 		t.Error("PruneDiscoveredHostsFunc: expected the error of the save")
 	}
-	// A flag of the start is in use for the run also if DINIS cannot save it
+	// The settings of the start stay in memory also if DINIS cannot save them
 	flagSettings := s.GetSettings()
 	flagSettings.MaxMetricHosts = 500
 	if err := s.OverrideSettings(flagSettings); err == nil {

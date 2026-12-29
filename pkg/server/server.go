@@ -132,7 +132,7 @@ const (
 
 // NewCoordinator creates and wires the entire monitoring subsystem.
 func NewCoordinator(st *store.Store) *Coordinator {
-	settings := normalizeSettings(st.GetSettings())
+	settings := savedSettingsInRange(st)
 	cfg := engineConfig(settings)
 
 	p := pinger.NewEngine(cfg)
@@ -3289,6 +3289,11 @@ func (s *Server) handleAlertAcknowledgeAll(w http.ResponseWriter, r *http.Reques
 const (
 	// maxConcurrency is the largest number of probe workers.
 	maxConcurrency = 10000
+	// The setting maxMetricHosts (the hosts with a latency history): its range and its
+	// default.
+	metricHostsMin     = 500
+	metricHostsMax     = 500000
+	metricHostsDefault = 10000
 	// A discovery probe waits for the probe timeout setting, but at least discoveryMinTimeout
 	// and at most discoveryMaxTimeout: most addresses of a sweep do not reply, so a long
 	// timeout would make a sweep of a large range take hours.
@@ -3352,13 +3357,7 @@ func normalizeSettings(req store.AppSettings) store.AppSettings {
 	if req.DiscoveryIntervalMin > maxDiscoveryIntervalMin {
 		req.DiscoveryIntervalMin = maxDiscoveryIntervalMin
 	}
-	if req.MaxMetricHosts <= 0 {
-		req.MaxMetricHosts = 10000
-	} else if req.MaxMetricHosts < 500 {
-		req.MaxMetricHosts = 500
-	} else if req.MaxMetricHosts > 500000 {
-		req.MaxMetricHosts = 500000
-	}
+	req.MaxMetricHosts = metricHostsLimit(req.MaxMetricHosts)
 	if req.DownProbeIntervalSec < 0 {
 		req.DownProbeIntervalSec = 0
 	}
@@ -3372,6 +3371,71 @@ func normalizeSettings(req store.AppSettings) store.AppSettings {
 		req.ConfirmProbeSec = 3600
 	}
 	return req
+}
+
+// metricHostsLimit brings a value of the setting maxMetricHosts into its range. Zero or a
+// negative value gives the default.
+func metricHostsLimit(n int) int {
+	switch {
+	case n <= 0:
+		return metricHostsDefault
+	case n < metricHostsMin:
+		return metricHostsMin
+	case n > metricHostsMax:
+		return metricHostsMax
+	}
+	return n
+}
+
+// savedSettingsInRange returns the saved settings, each one in its valid range. A setting
+// in the data file can be outside its range: an operator changed the file, or an older
+// version of DINIS saved the value of the flag -max-metric-hosts as it was. DINIS uses the
+// nearest value in the range, and it puts that value in the store and in the data file.
+// Then the API gives the settings that DINIS uses, and the code that reads a setting from
+// the store gets the value that the engine has.
+//
+// The settings in their ranges apply to this run also if DINIS cannot save them.
+func savedSettingsInRange(st *store.Store) store.AppSettings {
+	saved := st.GetSettings()
+	settings := normalizeSettings(saved)
+	if settings == saved {
+		return settings
+	}
+	for _, change := range settingsDiff(saved, settings) {
+		log.Printf("[DINIS] A saved setting is outside its range. DINIS uses the nearest value in the range: %s", change)
+	}
+	if err := st.OverrideSettings(settings); err != nil {
+		log.Printf("[DINIS] Cannot save the settings in their ranges: %v. They apply to this run.", err)
+	}
+	return settings
+}
+
+// OverrideMaxMetricHosts makes the value of the flag -max-metric-hosts the saved setting
+// maxMetricHosts. main calls it before NewCoordinator. Zero is the default of the flag: it
+// keeps the saved setting. A negative value is not a number of hosts: it also keeps the
+// saved setting, and the log says it. As for each setting, a value outside the range becomes
+// the nearest value in the range, and the log then gives the two values. The limit applies
+// to this run also if DINIS cannot save it.
+func OverrideMaxMetricHosts(st *store.Store, flagValue int) {
+	if flagValue == 0 {
+		return
+	}
+	if flagValue < 0 {
+		log.Printf("[DINIS] -max-metric-hosts %d is not a number of hosts. DINIS keeps the saved setting.", flagValue)
+		return
+	}
+	limit := metricHostsLimit(flagValue)
+	if limit != flagValue {
+		log.Printf("[DINIS] -max-metric-hosts %d is outside the range of maxMetricHosts (%d to %d). DINIS uses %d.", flagValue, metricHostsMin, metricHostsMax, limit)
+	}
+	settings := st.GetSettings()
+	if settings.MaxMetricHosts == limit {
+		return
+	}
+	settings.MaxMetricHosts = limit
+	if err := st.OverrideSettings(settings); err != nil {
+		log.Printf("[DINIS] Cannot save the setting of -max-metric-hosts (%d): %v. The flag applies to this run.", limit, err)
+	}
 }
 
 // applySettings saves normalized settings and applies them to the running engine. The target

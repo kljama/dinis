@@ -758,10 +758,11 @@ func (s *Store) UpdateSettings(cfg AppSettings) error {
 	})
 }
 
-// OverrideSettings sets the settings that a flag of the start gives. A flag is not a
-// request that gets an answer: it must be in use for this run. So if the save fails, the
-// settings stay in memory, and the next save that works writes them. The caller logs the
-// error.
+// OverrideSettings sets the settings that the start of DINIS gives: the saved settings in
+// their ranges, or the settings with the limit of the flag -max-metric-hosts. The start is
+// not a request that gets an answer: DINIS runs with these settings. So if the save fails,
+// the settings stay in memory, and the next save that works writes them. The caller logs
+// the error.
 func (s *Store) OverrideSettings(cfg AppSettings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
