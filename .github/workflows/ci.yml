@@ -32,11 +32,12 @@ on:
 permissions:
   contents: read
 
-# A new commit of a pull request stops the run of its older commit. No other run is stopped
-# while it runs. Each kind of run has groups of its own (a push, a pull request, the run of
-# each week, a run that a person starts), so each push to main gets its result. Two runs of
-# the same kind for the same commit do not run at the same time: the second one waits, and
-# a third one takes the place of the one that waits.
+# The runs of one pull request have one group, and a new run stops the older one (the usual
+# case: a new commit). Each other kind of run (a push, the run of each week, a run that a
+# person starts) has a group of its own for each commit, and no run of these kinds is
+# stopped while it runs: each push to main gets its result. Two runs of one of these kinds
+# for the same commit do not run at the same time: the second one waits, and a third one
+# takes the place of the one that waits.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
