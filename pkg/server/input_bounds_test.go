@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,8 +58,11 @@ func TestHostsPageBeyondTheEndIsEmpty(t *testing.T) {
 	for _, pageNo := range []string{
 		"3",
 		"1000000",
-		"4611686018427387905", // (page-1)*4 wraps to 0
-		"9223372036854775807", // (page-1)*4 wraps to a negative number
+		// The two numbers come from the largest int, so they are numbers for the handler with
+		// an int of 64 bits and of 32 bits. With 64 bits, they are the same as before:
+		// 4611686018427387905 and 9223372036854775807.
+		strconv.Itoa(math.MaxInt/2 + 2), // (page-1)*4 wraps to 0
+		strconv.Itoa(math.MaxInt),       // (page-1)*4 wraps to a negative number
 	} {
 		if p := get(pageNo); len(p.Hosts) != 0 {
 			t.Errorf("page %s is after the last page: expected no hosts, got %d", pageNo, len(p.Hosts))
@@ -132,12 +136,14 @@ func TestDiscoveryIntervalHasUpperLimit(t *testing.T) {
 // A value over the limit in the data file (written by hand or by an older version) does not
 // put the next run in the past. At the start, DINIS brings the value into its range: the
 // discovery status and the store have the limit. updateNextRunUnsafe also limits a value
-// that is over the limit, so the test also gives it the largest int. The overflow of the
-// largest int gives a negative duration, so it shows a function without the limit. The
-// value of the file does not show it: its overflow gives a positive duration.
+// that is over the limit, so the test also gives it the largest int. The next run must be
+// the last full sweep plus the limit, to the nanosecond. Without the limit, the duration of
+// the largest int overflows to a negative number, with an int of 64 bits and of 32 bits.
+//
+// The value of the file fits an int of 32 bits, so the test also runs on such a platform.
 func TestDiscoveryIntervalFromDataFileIsLimited(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dinis.json")
-	raw := `{"schemaVersion":2,"settings":{"discoveryIntervalMin":9000000000000000000,"intervalSec":60,"timeoutMs":1000,"failThreshold":2,"concurrency":10,"maxMetricHosts":10000}}`
+	raw := `{"schemaVersion":2,"settings":{"discoveryIntervalMin":2000000000,"intervalSec":60,"timeoutMs":1000,"failThreshold":2,"concurrency":10,"maxMetricHosts":10000}}`
 	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -157,14 +163,15 @@ func TestDiscoveryIntervalFromDataFileIsLimited(t *testing.T) {
 		t.Errorf("expected the interval of the store to be limited to %d, got %d", maxDiscoveryIntervalMin, inStore)
 	}
 	now := time.Now()
+	want := now.Add(time.Duration(maxDiscoveryIntervalMin) * time.Minute)
 	for _, intervalMin := range []int{inStore, math.MaxInt} {
 		coord.discMu.Lock()
 		coord.lastFullSweep = now
 		coord.updateNextRunUnsafe(intervalMin)
 		next := coord.discoveryStatus.NextRun
 		coord.discMu.Unlock()
-		if next == nil || !next.After(now) {
-			t.Errorf("updateNextRunUnsafe(%d): expected the next run after the last full sweep (%v), got %v", intervalMin, now, next)
+		if next == nil || !next.Equal(want) {
+			t.Errorf("updateNextRunUnsafe(%d): expected the next run %d minutes after the last full sweep (%v), got %v", intervalMin, maxDiscoveryIntervalMin, want, next)
 		}
 	}
 }

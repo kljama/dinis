@@ -630,6 +630,12 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `-influxdb-retention-days` | `INFLUXDB3_RETENTION_DAYS` | `60` | The retention period in days that DINIS sets on the InfluxDB database. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
 | `-version` | — | `false` | Shows the version, then DINIS stops. |
 
+The value of a flag on the command line is first: DINIS then does not use the environment variable of that flag. An empty environment variable is the same as no variable.
+
+`DINIS_PORT`, `DINIS_MAX_METRIC_HOSTS` and `INFLUXDB3_RETENTION_DAYS` must be whole numbers. DINIS reads digits, with a sign before them or not: `60` is a whole number for DINIS, and `60d`, `60.0` and `0x3C` are not. At the start, DINIS checks each of these three variables, unless the flag of the variable is on the command line. It checks `INFLUXDB3_RETENTION_DAYS` also if the InfluxDB export is off. If DINIS cannot read a value, or if the number is too large or too small for DINIS (for example, a number with 20 digits), DINIS does not start, and the log gives the variable and the value.
+
+DINIS also does not start if the value of `-port`, `-max-metric-hosts` or `-influxdb-retention-days` is not a number, for example `-port 80a`. These three flags also read the number forms of the Go language: `0x1F90` is 8080, and `010` is the octal number 8. In a variable, `010` is 10.
+
 ### Environment variables for Docker Compose
 
 | Variable | Default | Description |
@@ -648,12 +654,12 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `DINIS_ALLOWED_CLIENT_IPS` | `""` | The client IPs and CIDRs that can use DINIS. |
 | `DINIS_TRUSTED_PROXIES` | `172.30.0.0/24` | The trusted proxies. The default is the network of the Compose stack, where Nginx operates. |
 | `DINIS_ALLOWED_ORIGINS` | `""` | The accepted origins of other web pages. |
-| `DINIS_MAX_METRIC_HOSTS` | `""` | The maximum number of hosts with a latency history (500–500000). If it is empty, DINIS keeps the saved setting. |
+| `DINIS_MAX_METRIC_HOSTS` | `""` | The maximum number of hosts with a latency history (500–500000). If it is empty, DINIS keeps the saved setting. If it is not a whole number, DINIS does not start. |
 | `INFLUXDB3_URL` | `http://influxdb3:8181` | The InfluxDB endpoint. In Docker Compose, the export is on by default. The Explorer connection also uses this value. |
 | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. The Explorer connection also uses this value. |
 | `INFLUXDB3_TOKEN` | `""` | The InfluxDB admin token. InfluxDB accepts only tokens that start with `apiv3_`. The Explorer connection also uses this value. **If the token is empty, InfluxDB operates without authentication.** |
 | `INFLUXDB3_NODE_ID` | `dinis-node` | The node identifier of InfluxDB 3. |
-| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. Use a whole number. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
+| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. Use only digits, with no sign. The `influxdb3` service also reads this value: for a value with another character, it does not set the limits that keep all of these days available for queries. With a value such as `60d`, DINIS does not start. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
 | `INFLUXDB3_EXPLORER_SESSION_KEY` | `""` | The session key of InfluxDB 3 Explorer. Explorer keeps its saved settings only while this key does not change. If it is empty, Docker Compose uses a fixed default key. |
 
 ## InfluxDB data
