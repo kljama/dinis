@@ -328,9 +328,10 @@ func TestAllowedHostsLimitTheSameHostOrigin(t *testing.T) {
 	}
 }
 
-// An empty item in the list of allowed hosts is not a host. A comma at the end of
-// -allowed-hosts makes such an item. Before, the empty item was equal to the empty host name
-// of a Host header such as ":8080", and DINIS accepted that request.
+// An empty item in the list of allowed hosts is not a host. main removes each empty item of
+// -allowed-hosts, so only another caller of SetAllowedHosts can give such an item. Before,
+// main kept the empty item that a comma at the end of the list makes. That item was equal to
+// the empty host name of a Host header such as ":8080", and DINIS accepted that request.
 func TestEmptyAllowedHostMatchesNoHost(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()
