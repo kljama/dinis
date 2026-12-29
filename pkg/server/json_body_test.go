@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"dinis/pkg/store"
 )
 
 // A request body is one JSON value. Before, DINIS read the first JSON value of the body and
@@ -151,27 +153,44 @@ func TestConfigFileWithDataAfterTheJSONValueIsRefused(t *testing.T) {
 	// A rebuild of the target list in this test must not use the public default targets
 	_ = coord.store.DeleteCIDR("1.1.1.1/32")
 	_ = coord.store.DeleteCIDR("8.8.8.8/32")
+	_ = coord.store.AddOrUpdateExclusion(store.ExclusionConfig{Rule: "192.0.2.9", Enabled: true})
 	cidrs := len(coord.store.GetCIDRs())
 	if cidrs == 0 {
 		t.Fatal("the test needs a CIDR in the configuration")
 	}
+	settings := coord.store.GetSettings()
+	if settings.IntervalSec == 45 {
+		t.Fatal("the test needs a probe interval that is not 45 seconds")
+	}
 
-	// A valid file. If DINIS applies it, DINIS deletes all CIDRs.
-	file := `{"version":1,"cidrs":[],"exclusions":[]}`
+	// A valid file. If DINIS applies it, DINIS deletes all CIDRs and all exclusion rules,
+	// and it changes the probe interval.
+	file := `{"version":1,"settings":{"intervalSec":45},"cidrs":[],"exclusions":[]}`
+	const syntax, moreData = "invalid character", "data after the JSON value"
 	for _, tc := range []struct {
-		name, method, target, body string
+		name, method, target, body, reason string
 	}{
-		{"apply, text after the value", http.MethodPut, "/api/config", file + " x"},
-		{"apply, a second value", http.MethodPut, "/api/config", file + file},
-		{"apply with POST, a second value on the next line", http.MethodPost, "/api/config", file + "\n" + file},
-		{"preview, text after the value", http.MethodPost, "/api/config/preview", file + " x"},
+		{"apply, text after the value", http.MethodPut, "/api/config", file + " x", syntax},
+		{"apply, a second value", http.MethodPut, "/api/config", file + file, moreData},
+		{"apply with POST, a second value on the next line", http.MethodPost, "/api/config", file + "\n" + file, moreData},
+		{"preview, text after the value", http.MethodPost, "/api/config/preview", file + " x", syntax},
+		{"preview, a second value", http.MethodPost, "/api/config/preview", file + file, moreData},
 	} {
 		rec := serve(srv, tc.method, tc.target, tc.body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid configuration file") {
 			t.Errorf("%s: expected 400 \"invalid configuration file\", got %d: %.200s", tc.name, rec.Code, rec.Body.String())
 		}
+		if !strings.Contains(rec.Body.String(), tc.reason) {
+			t.Errorf("%s: expected the reason %q, got: %.200s", tc.name, tc.reason, rec.Body.String())
+		}
 		if n := len(coord.store.GetCIDRs()); n != cidrs {
 			t.Fatalf("%s: the refused file changed the CIDRs: %d, before %d", tc.name, n, cidrs)
+		}
+		if n := len(coord.store.GetExclusions()); n != 1 {
+			t.Fatalf("%s: the refused file changed the exclusion rules: %d, before 1", tc.name, n)
+		}
+		if got := coord.store.GetSettings(); got != settings {
+			t.Fatalf("%s: the refused file changed the settings: %+v", tc.name, got)
 		}
 	}
 

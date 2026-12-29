@@ -47,6 +47,9 @@ func TestSameOriginHostForms(t *testing.T) {
 		{"http://dinis.lan/page", "dinis.lan", false},
 		{"http://dinis.lan?x=1", "dinis.lan", false},
 		{"http://dinis.lan#x", "dinis.lan", false},
+		{"http://dinis.lan?", "dinis.lan", false},
+		{"http://dinis.lan#", "dinis.lan", false},
+		{"http://dinis.lan:80?", "dinis.lan", false},
 	} {
 		if got := sameOriginHost(tc.origin, tc.host); got != tc.want {
 			t.Errorf("sameOriginHost(%q, %q) = %v, expected %v", tc.origin, tc.host, got, tc.want)
@@ -276,6 +279,8 @@ func TestSameHostInAnotherFormGetsTheCORSHeaders(t *testing.T) {
 		{"the host has another port", "dinis.lan:8080", "http://dinis.lan", false},
 		{"another host", "dinis.lan", "http://evil.example", false},
 		{"an origin that is not http or https", "dinis.lan", "ftp://dinis.lan", false},
+		// A browser sends an origin without a path
+		{"an Origin with a path", "dinis.lan", "http://dinis.lan/", false},
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, browserRequest(http.MethodGet, "/api/summary", tc.host, "",

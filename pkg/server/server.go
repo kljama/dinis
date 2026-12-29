@@ -1772,7 +1772,9 @@ func sameOriginHost(origin, reqHost string) bool {
 	if err != nil || u.Host == "" || reqHost == "" {
 		return false
 	}
-	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	// An origin is the scheme and the host only. This refuses a user name, a path, a query
+	// and a fragment, also an empty one ("http://host?" and "http://host#").
+	if !strings.EqualFold(origin, u.Scheme+"://"+u.Host) {
 		return false
 	}
 	defaultPort := ""
