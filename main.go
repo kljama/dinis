@@ -125,9 +125,9 @@ func main() {
 		settings := st.GetSettings()
 		if settings.MaxMetricHosts != *maxMetricHostsFlag {
 			settings.MaxMetricHosts = *maxMetricHostsFlag
-			// The flag is in use for this run also if DINIS cannot save it
+			// The flag applies to this run also if DINIS cannot save it
 			if err := st.OverrideSettings(settings); err != nil {
-				log.Printf("[DINIS] Cannot save the limit of -max-metric-hosts (%d). It is in use for this run: %v", *maxMetricHostsFlag, err)
+				log.Printf("[DINIS] Cannot save the setting of -max-metric-hosts (%d): %v. The flag applies to this run.", *maxMetricHostsFlag, err)
 			}
 		}
 	}

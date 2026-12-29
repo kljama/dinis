@@ -23,7 +23,10 @@ func newServerWithDataFile(t *testing.T) (*Server, *Coordinator, string) {
 		t.Fatal(err)
 	}
 	coord := NewCoordinator(st)
-	t.Cleanup(coord.Stop)
+	t.Cleanup(func() {
+		coord.Stop()
+		_ = st.Close()
+	})
 
 	now := time.Now()
 	for _, err := range []error{
@@ -59,7 +62,10 @@ func newServerFromDataFile(t *testing.T, content []byte) (*Server, *Coordinator,
 		t.Fatal(err)
 	}
 	coord := NewCoordinator(st)
-	t.Cleanup(coord.Stop)
+	t.Cleanup(func() {
+		coord.Stop()
+		_ = st.Close()
+	})
 	return NewServer(coord, ""), coord, dataPath
 }
 
@@ -72,29 +78,38 @@ type savedState struct {
 	Settings   store.AppSettings
 }
 
-func stateText(t *testing.T, state savedState, monitored []string) string {
+// runningState is the state that DINIS uses and that is not in the data file: the hosts
+// that it monitors, with the alias and the notes of each one, and the discovery interval
+// that is in use. DINIS gives new settings to the probe engine and to the discovery
+// schedule in one step (applyEngineSettings), so the discovery interval shows if that step
+// ran.
+type runningState struct {
+	Monitored            []string
+	DiscoveryIntervalMin int
+}
+
+func stateText(t *testing.T, saved savedState, running runningState) string {
 	t.Helper()
 	raw, err := json.Marshal(struct {
-		Saved     savedState
-		Monitored []string
-	}{state, monitored})
+		Saved   savedState
+		Running runningState
+	}{saved, running})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(raw)
 }
 
-// stateInMemory returns the data that DINIS has in memory and the hosts that it monitors,
-// with the alias of each one.
-func stateInMemory(t *testing.T, coord *Coordinator) (savedState, []string) {
+// stateInMemory returns the data that DINIS has in memory and the state that it runs with.
+func stateInMemory(t *testing.T, coord *Coordinator) (savedState, runningState) {
 	t.Helper()
-	monitored := []string{}
+	running := runningState{Monitored: []string{}, DiscoveryIntervalMin: coord.GetDiscoveryStatus().IntervalMin}
 	for _, h := range coord.pinger.GetAllHostsLite() {
-		monitored = append(monitored, h.IP+" alias="+h.Alias+" notes="+h.Notes)
+		running.Monitored = append(running.Monitored, h.IP+" alias="+h.Alias+" notes="+h.Notes)
 	}
-	sort.Strings(monitored)
+	sort.Strings(running.Monitored)
 	st := coord.store
-	return savedState{st.GetCIDRs(), st.GetExclusions(), st.GetAllHostMeta(), st.GetDiscoveredHosts(), st.GetSettings()}, monitored
+	return savedState{st.GetCIDRs(), st.GetExclusions(), st.GetAllHostMeta(), st.GetDiscoveredHosts(), st.GetSettings()}, running
 }
 
 // stateInFile returns the data that the data file holds now.
@@ -126,11 +141,12 @@ func difference(nameA, a, nameB, b string) string {
 }
 
 // A request that changes data gets 500 if DINIS cannot save the change. Then the change
-// must not be made: DINIS has the data of before in memory, it monitors the same hosts, and
-// the next save that works does not write the change to the data file. Before, DINIS
-// answered 500 and kept the change in memory, and the next save wrote it.
+// must not be made: DINIS has the data of before in memory, it monitors the same hosts, it
+// uses the same discovery interval, and the next save that works does not write the change
+// to the data file. Before, DINIS answered 500 and kept the change in memory, and the next
+// save wrote it.
 func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
-	const configFile = `{"version": 1, "settings": {"intervalSec": 30},
+	const configFile = `{"version": 1, "settings": {"intervalSec": 30, "discoveryIntervalMin": 7},
 		"cidrs": [{"cidr": "203.0.113.0/30", "description": "only this one", "enabled": true}],
 		"exclusions": []}`
 
@@ -152,20 +168,23 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 		{"delete an exclusion rule", http.MethodDelete, "/api/exclusions", `{"rule":"192.0.2.9"}`},
 		{"change the text of a host", http.MethodPut, "/api/hosts/192.0.2.5/meta", `{"alias":"changed","notes":"changed"}`},
 		{"import the text of hosts", http.MethodPost, "/api/hosts/import", "ip,alias,notes\n192.0.2.5,imported,from a file\n192.0.2.6,second,x\n"},
-		{"change the settings", http.MethodPut, "/api/settings", `{"intervalSec":5,"autoDiscovery":false}`},
+		{"change the settings", http.MethodPut, "/api/settings", `{"intervalSec":5,"autoDiscovery":false,"discoveryIntervalMin":7}`},
 		{"stop monitoring a host", http.MethodDelete, "/api/hosts/192.0.2.5/enrollment", ""},
 		{"make a host a static target", http.MethodPost, "/api/hosts/192.0.2.6/promote", ""},
 		{"apply a configuration file", http.MethodPost, "/api/config", configFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, coord, dataPath := newServerFromDataFile(t, seed)
-			savedBefore, monitoredBefore := stateInMemory(t, coord)
-			before := stateText(t, savedBefore, monitoredBefore)
-			if inFile := stateText(t, stateInFile(t, dataPath), monitoredBefore); inFile != before {
+			savedBefore, runningBefore := stateInMemory(t, coord)
+			before := stateText(t, savedBefore, runningBefore)
+			if inFile := stateText(t, stateInFile(t, dataPath), runningBefore); inFile != before {
 				t.Fatalf("test setup: the data file is not the data in memory\n%s", difference("memory", before, "file", inFile))
 			}
-			if len(monitoredBefore) != 4 {
-				t.Fatalf("test setup: expected 4 monitored hosts (127.0.0.1, 192.0.2.5, 192.0.2.6, 198.51.100.7), got %q", monitoredBefore)
+			if len(runningBefore.Monitored) != 4 {
+				t.Fatalf("test setup: expected 4 monitored hosts (127.0.0.1, 192.0.2.5, 192.0.2.6, 198.51.100.7), got %q", runningBefore.Monitored)
+			}
+			if runningBefore.DiscoveryIntervalMin == 7 {
+				t.Fatal("test setup: the discovery interval is 7 minutes before the request, so the rows that set 7 minutes cannot show a change")
 			}
 
 			// Each save fails: the store cannot make its temporary file, because a directory
@@ -178,8 +197,8 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 			if rec.Code != http.StatusInternalServerError {
 				t.Fatalf("expected 500, got %d: %s", rec.Code, rec.Body.String())
 			}
-			saved, monitored := stateInMemory(t, coord)
-			if after := stateText(t, saved, monitored); after != before {
+			saved, running := stateInMemory(t, coord)
+			if after := stateText(t, saved, running); after != before {
 				t.Errorf("the request got 500, but DINIS made the change in memory\n%s", difference("before", before, "after", after))
 			}
 
@@ -196,7 +215,7 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 				t.Errorf("the data file does not have the change that DINIS saved after the failure: %+v", m)
 			}
 			delete(inFile.HostMeta, "192.0.2.6")
-			if got := stateText(t, inFile, monitoredBefore); got != before {
+			if got := stateText(t, inFile, runningBefore); got != before {
 				t.Errorf("the data file has the change of the request that got 500\n%s", difference("before", before, "in file", got))
 			}
 		})

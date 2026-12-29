@@ -182,10 +182,16 @@ func TestChangeThatCannotBeSavedHasNoEffect(t *testing.T) {
 	}
 }
 
-// The target of a single-IP CIDR is a static host. DeleteCIDRAndHosts deletes the two with
-// one save. Before, the coordinator used two saves: if the second one failed, the CIDR was
-// deleted, its host was still a static target, and the request got an error.
-func TestDeleteCIDRAndHostsIsOneChange(t *testing.T) {
+// The target of a single-IP CIDR is a static host. DeleteCIDRAndHosts deletes the two, and
+// the data file has the result. Each other CIDR and each other host stays.
+//
+// This test does not show that DeleteCIDRAndHosts saves only one time: a test cannot make
+// only a second save fail. The function has one call of changeUnsafe, and the row
+// DeleteCIDRAndHosts of TestChangeThatCannotBeSavedHasNoEffect shows that a save that fails
+// changes neither the CIDR nor the host. Before, the coordinator used two saves: if the
+// second one failed, the CIDR was deleted, its host was still a static target, and the
+// request got an error.
+func TestDeleteCIDRAndHostsDeletesTheCIDRAndTheHosts(t *testing.T) {
 	s, path := newSeededStore(t)
 	if err := s.DeleteCIDRAndHosts("192.0.2.7/32", []string{"192.0.2.7"}); err != nil {
 		t.Fatal(err)
