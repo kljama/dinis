@@ -5,9 +5,10 @@ import (
 	"testing"
 )
 
-// listenAddress makes the address of the listener from -host and -port. An IPv6 address
-// without brackets gets brackets. Each other host is used as it is, also if it is not
-// valid: the listener then refuses it, as before.
+// listenAddress makes the address of the listener from -host and -port. A host with a colon
+// and no bracket at the start gets brackets: this is the address for an IPv6 address
+// without brackets. Each other host is used as it is, also if it is not valid: the listener
+// then refuses it, as before.
 func TestListenAddress(t *testing.T) {
 	for _, tc := range []struct {
 		host string
@@ -39,6 +40,9 @@ func TestListenAddress(t *testing.T) {
 		// A host with a port is not an address. It has a colon, so it gets brackets, and the
 		// listener then looks for a host with the name "127.0.0.1:9000".
 		{"127.0.0.1:9000", 8080, "[127.0.0.1:9000]:8080"},
+		// A host with a colon and a bracket in it also gets brackets. The listener refuses
+		// this address: net.SplitHostPort does not accept a text after the first "]".
+		{"::1]", 8080, "[::1]]:8080"},
 	} {
 		if got := listenAddress(tc.host, tc.port); got != tc.want {
 			t.Errorf("listenAddress(%q, %d) = %q, expected %q", tc.host, tc.port, got, tc.want)
@@ -69,8 +73,9 @@ func FuzzListenAddress(f *testing.F) {
 		"", "0.0.0.0", "127.0.0.1", "192.0.2.10", "localhost", "dinis.example",
 		"[::1]", "[::]", "[fe80::1%eth0]", "[2001:db8::1]",
 		"[]", "[0.0.0.0]", "[127.0.0.1]", "[localhost]",
-		// IPv6 addresses without brackets
+		// IPv6 addresses without brackets. The last two are other texts for all interfaces.
 		"::1", "::", "fe80::1%eth0", "2001:db8::1", "::ffff:192.0.2.1",
+		"::ffff:0.0.0.0", "0:0:0:0:0:0:0:0",
 		// Spaces and a tab
 		" ", "  ", " 127.0.0.1", "127.0.0.1 ", " ::1", "::1 ", " [::1]", "[::1] ", "\u0009",
 		// More than one pair of brackets, and brackets with no pair

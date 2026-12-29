@@ -66,12 +66,13 @@ func filterFlag(value string) ([]string, error) {
 // host:port, and "-host ::1" stopped it with "too many colons in address".
 //
 // The address is different from host:port only for a host that has a colon and does not
-// start with a bracket. Before, DINIS always stopped with such a host. Now the listener
-// gets exactly this host: an IPv6 address works, and the listener looks for each other
-// text as a name. For each other host, also a host that is not valid, the address is the
-// same as before. So listenAddress never gives the listener another host than the value of
-// the operator. (A first version removed a pair of brackets around each host. "[[]]" then
-// gave "[]:port", which is an address with no host: all interfaces.)
+// start with a bracket. Before, DINIS always stopped with such a host. Now the host gets
+// brackets. The listener then refuses the address (for a host with a bracket in it, such
+// as "::1]"), or it gets exactly this host: an IPv6 address works, and the listener looks
+// for each other text as a name. For each other host, also a host that is not valid, the
+// address is the same as before. So listenAddress never gives the listener another host
+// than the value of the operator. (A first version removed a pair of brackets around each
+// host. "[[]]" then gave "[]:port", which is an address with no host: all interfaces.)
 func listenAddress(host string, port int) string {
 	if strings.HasPrefix(host, "[") {
 		return host + ":" + strconv.Itoa(port)
