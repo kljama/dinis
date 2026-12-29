@@ -40,13 +40,17 @@ if [ -n "${INFLUXDB3_TOKEN:-}" ]; then
   mkdir -p /var/lib/influxdb3
   # In JSON, a backslash comes before each quote and each backslash of the token
   TOKEN=$(printf '%s' "$INFLUXDB3_TOKEN" | sed 's/["\\]/\\&/g')
-  # Only the owner can read the file, from the start
-  (umask 077 && printf '{"token": "%s", "name": "admin"}\n' "$TOKEN" > /var/lib/influxdb3/admin-token.json)
+  # Only the owner can read the file, from the start: umask sets the mode of a new file only
+  FILE=/var/lib/influxdb3/admin-token.json
+  (umask 077 && rm -f "$FILE" && printf '{"token": "%s", "name": "admin"}\n' "$TOKEN" > "$FILE") || {
+    echo "influxdb3: cannot write the token file $FILE." >&2
+    exit 1
+  }
   exec influxdb3 serve \
     --node-id="${INFLUXDB3_NODE_ID:-dinis-node}" \
     --object-store=file \
     --data-dir=/var/lib/influxdb3/data \
-    --admin-token-file=/var/lib/influxdb3/admin-token.json \
+    --admin-token-file="$FILE" \
     $LIMITS \
     --disable-authz health,ping
 else

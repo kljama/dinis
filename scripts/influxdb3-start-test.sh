@@ -34,7 +34,13 @@ PATH=/tmp/bin:$PATH
 export PATH
 TOKEN_FILE=/var/lib/influxdb3/admin-token.json
 unset INFLUXDB3_RETENTION_DAYS INFLUXDB3_NODE_ID INFLUXDB3_TOKEN
-fail=0
+failed=0
+
+# fail <description>: prints $want and $got. echo changes a backslash in them, printf does not.
+fail() {
+    printf "FAIL  %s\n      expected: %s\n      received: %s\n" "$1" "$want" "$got"
+    failed=1
+}
 
 # check <description> <expected exit code> <expected output> [NAME=value ...]
 check() {
@@ -47,10 +53,7 @@ check() {
     if [ "$got" = "$want" ]; then
         echo "ok    $desc"
     else
-        echo "FAIL  $desc"
-        echo "      expected: $want"
-        echo "      received: $got"
-        fail=1
+        fail "$desc"
     fi
 }
 
@@ -107,10 +110,15 @@ for value in 1000000000000000 +1000000000000000 -99999999999999999999; do
 done
 no_limits -999999999999999
 
-[ ! -e "$TOKEN_FILE" ] || { echo "FAIL  a start without a token made $TOKEN_FILE"; fail=1; }
+want="no token file"
+got=$(ls "$TOKEN_FILE" 2>/dev/null) || got="no token file"
+[ "$got" = "$want" ] || fail "a start without a token"
+mkdir -p "$(dirname "$TOKEN_FILE")"
 # with_token <token> <token in the JSON file> <node>: a start with a token and a node name
 with_token() {
-    rm -f "$TOKEN_FILE"
+    # A file from an earlier start of the same container, with a mode that is too wide
+    echo old > "$TOKEN_FILE"
+    chmod 0644 "$TOKEN_FILE"
     check "a start with the token $1 and the node \"$3\"" 0 \
         "started: [serve] [--node-id=$3] [--object-store=file] [--data-dir=/var/lib/influxdb3/data] [--admin-token-file=$TOKEN_FILE] [--gen1-lookback-duration=60d] [--query-file-limit=17280] [--disable-authz] [health,ping]" \
         "INFLUXDB3_TOKEN=$1" "INFLUXDB3_NODE_ID=$3"
@@ -119,16 +127,26 @@ with_token() {
     if [ "$got" = "$want" ]; then
         echo "ok    the file for the token $1"
     else
-        echo "FAIL  the file for the token $1"
-        echo "      expected: $want"
-        echo "      received: $got"
-        fail=1
+        fail "the file for the token $1"
     fi
 }
 with_token apiv3_test apiv3_test node-2
 with_token "apiv3_a\"b\\z" "apiv3_a\\\"b\\\\z" "node 2"
 
-if [ "$fail" -ne 0 ]; then
+# The script cannot write the token file: here, a directory has its name
+rm -f "$TOKEN_FILE"
+mkdir "$TOKEN_FILE"
+want="exit code 1: "
+code=0
+out=$(INFLUXDB3_TOKEN=apiv3_test /bin/sh /start.sh 2>/dev/null) || code=$?
+got="exit code $code: $out"
+if [ "$got" = "$want" ]; then
+    echo "ok    no start if the script cannot write the token file"
+else
+    fail "no start if the script cannot write the token file"
+fi
+
+if [ "$failed" -ne 0 ]; then
     echo "the start script of the influxdb3 service is not correct"
     exit 1
 fi
