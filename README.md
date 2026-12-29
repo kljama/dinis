@@ -126,7 +126,7 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
 
 ### Limits
 
-- DINIS operates only with IPv4. DINIS accepts an IPv6 address as a `/128` target. But each probe to this target fails, and its status is `DOWN`.
+- DINIS monitors only IPv4 addresses. DINIS accepts an IPv6 address as a `/128` target. But each probe to this target fails, and its status is `DOWN`.
 - A CIDR entry can contain a maximum of a /16 range (65,536 addresses). DINIS rejects larger ranges. For a larger range, add more than one CIDR entry.
 - When DINIS starts without a data file, it adds three targets: `127.0.0.1`, `1.1.1.1`, and `8.8.8.8`. The last two targets are public DNS resolvers. To stop the pings to them, delete their CIDR entries.
 - DINIS keeps the latency history for a maximum of `maxMetricHosts` hosts. The default is 10,000. DINIS also probes the other hosts and starts alerts for them. But these hosts have no history charts. Each host with a history uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it.
@@ -173,7 +173,7 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
    ```
 3. Open the dashboard at `http://localhost:8080`.
 
-**CAUTION:** Read [Security](#security) before you connect DINIS to a network that is not safe. By default, DINIS listens on all interfaces (`0.0.0.0`) and does not use authentication.
+**CAUTION:** Read [Security](#security) before you connect DINIS to a network that is not safe. By default, DINIS listens on all interfaces (`0.0.0.0`, which includes IPv6 if the system has IPv6) and does not use authentication.
 
 **NOTE:** In this installation, the InfluxDB export is off. To set the export to on, use the `-influxdb-url` flag.
 
@@ -613,7 +613,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 | Flag | Environment variable | Default | Description |
 |---|---|---|---|
 | `-port` | `DINIS_PORT` | `8080` | The HTTP port for the API and the dashboard. |
-| `-host` | `DINIS_HOST` | `0.0.0.0` | The HTTP listen address. The default is all interfaces. |
+| `-host` | `DINIS_HOST` | `0.0.0.0` | The HTTP listen address. The default is all interfaces. With `0.0.0.0`, DINIS also accepts IPv6 connections if the system has IPv6. An IPv6 address can have brackets or not: `::1` and `[::1]` are the same. If DINIS cannot listen on this address and the port, it does not start. |
 | `-data` | `DINIS_DATA` | `data/dinis.json` | The path of the JSON data file. If the file does not exist, DINIS makes the file and adds the default targets. |
 | `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files in place of the built-in files. |
 | `-api-token` | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
