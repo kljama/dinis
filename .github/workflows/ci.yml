@@ -171,12 +171,16 @@ jobs:
 
       # A test with this tag skips if it does not find its network, and "go test" also passes
       # if the -run pattern of the script matches no test. So this step compares two lists of
-      # names: the tests that only a build with the tag has ("go test -list" for all packages,
-      # with the tag and without it), and the tests that passed in the network namespace. The
-      # script runs the tests of pkg/pinger with the name TestNetns... . A test with the tag
-      # that it does not run is only in the first list. A test without the tag that it runs
-      # is not in the first list. Each difference makes the step fail. A test or a subtest
-      # that skips also does.
+      # names of tests (functions Test...). The first list: the names that "go test -list"
+      # gives for all packages with the tag, and not without it (builds without the race
+      # detector). The second list: the tests with a PASS line in the output of the script,
+      # which runs the tests of pkg/pinger with the name TestNetns... . The step fails if the
+      # lists are different, if the first one is empty, and if the output has a SKIP line (a
+      # test or a subtest that skipped). For example, it fails for a test with the tag that
+      # has another name or is in another package.
+      # The lists have names without the package, and no benchmarks, fuzz tests or examples.
+      # If a test with the tag and a test without it have the same name, the step can pass
+      # with a test that did not run.
       - name: Run Tests in a Network Namespace with Race Detector
         run: |
           set -o pipefail
@@ -191,7 +195,7 @@ jobs:
           if ! diff "$RUNNER_TEMP/netns-want.txt" "$RUNNER_TEMP/netns-got.txt"; then FAULT=1; fi
           if grep -e '--- SKIP' "$RUNNER_TEMP/netns-tests.txt"; then FAULT=1; fi
           if [ "$FAULT" != 0 ]; then
-            echo "::error file=scripts/netns-test.sh::The tests that only a build with the tag netns has and the tests that passed in the network namespace must be the same list, the list must not be empty, and a test or a subtest must not skip. The log has the difference of the two lists (a line with < is a test with the tag that has no PASS line) and the lines of the tests that skipped."
+            echo "::error file=scripts/netns-test.sh::The tests that only a build with the tag netns has and the tests that passed in the network namespace must be the same list, the list must not be empty, and the output must have no SKIP line. The log has the difference of the two lists (a line with < is a name of the first list, a line with > is a name of the second list) and the SKIP lines."
             exit 1
           fi
 
