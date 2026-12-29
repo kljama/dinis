@@ -183,14 +183,22 @@ func TestConfigFileWithDataAfterTheJSONValueIsRefused(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), tc.reason) {
 			t.Errorf("%s: expected the reason %q, got: %.200s", tc.name, tc.reason, rec.Body.String())
 		}
+		// A refused file must change nothing. After a change, the next cases have no use.
+		changed := false
 		if n := len(coord.store.GetCIDRs()); n != cidrs {
-			t.Fatalf("%s: the refused file changed the CIDRs: %d, before %d", tc.name, n, cidrs)
+			t.Errorf("%s: the refused file changed the CIDRs: %d, before %d", tc.name, n, cidrs)
+			changed = true
 		}
 		if n := len(coord.store.GetExclusions()); n != 1 {
-			t.Fatalf("%s: the refused file changed the exclusion rules: %d, before 1", tc.name, n)
+			t.Errorf("%s: the refused file changed the exclusion rules: %d, before 1", tc.name, n)
+			changed = true
 		}
 		if got := coord.store.GetSettings(); got != settings {
-			t.Fatalf("%s: the refused file changed the settings: %+v", tc.name, got)
+			t.Errorf("%s: the refused file changed the settings: %+v, before %+v", tc.name, got, settings)
+			changed = true
+		}
+		if changed {
+			t.FailNow()
 		}
 	}
 
