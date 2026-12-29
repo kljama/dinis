@@ -97,8 +97,8 @@ jobs:
         run: go tool -modfile=tools/go.mod staticcheck ./...
 
       # pkg/pinger/icmp_netns_test.go has the build tag "netns". The go vet and staticcheck
-      # steps above do not set this tag, so they do not check the file: a change with a type
-      # error there passes them. These two steps check all packages with the tag.
+      # steps above do not set this tag, so they do not check the types in the file: a change
+      # with a type error there passes them. These two steps check all packages with the tag.
       - name: Static Analysis with the Build Tag netns (go vet)
         run: go vet -tags netns ./...
 
@@ -170,18 +170,28 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # A test with this tag skips if it does not find its network, and "go test" also passes
-      # if the -run pattern of the script matches no test. So this step counts: each test
-      # function with the name TestNetns... must pass (the script runs the tests with such a
-      # name). The comparison is one of texts, so it also fails if a count is missing.
+      # if the -run pattern of the script matches no test. So this step compares two lists of
+      # names: the tests that only a build with the tag has ("go test -list" for all packages,
+      # with the tag and without it), and the tests that passed in the network namespace. The
+      # script runs the tests of pkg/pinger with the name TestNetns... . A test with the tag
+      # that it does not run is only in the first list. A test without the tag that it runs
+      # is not in the first list. Each difference makes the step fail. A test or a subtest
+      # that skips also does.
       - name: Run Tests in a Network Namespace with Race Detector
         run: |
           set -o pipefail
           scripts/netns-test.sh -v -race | tee "$RUNNER_TEMP/netns-tests.txt"
-          WANT=$(cat pkg/pinger/*_test.go | grep -c '^func TestNetns' || true)
-          GOT=$(grep -c '^--- PASS: TestNetns' "$RUNNER_TEMP/netns-tests.txt" || true)
-          echo "Test functions with the name TestNetns...: $WANT. Passed: $GOT."
-          if [ -z "$WANT" ] || [ "$WANT" = 0 ] || [ "$GOT" != "$WANT" ]; then
-            echo "::error file=scripts/netns-test.sh::Not each test with the name TestNetns... passed in the network namespace. The log has the output of go test."
+          go test -count=1 -list '^Test' ./... | grep '^Test' | sort > "$RUNNER_TEMP/tests-without-the-tag.txt"
+          go test -count=1 -tags netns -list '^Test' ./... | grep '^Test' | sort > "$RUNNER_TEMP/tests-with-the-tag.txt"
+          comm -13 "$RUNNER_TEMP/tests-without-the-tag.txt" "$RUNNER_TEMP/tests-with-the-tag.txt" > "$RUNNER_TEMP/netns-want.txt"
+          sed -n 's/^--- PASS: \(Test[^ ]*\) .*/\1/p' "$RUNNER_TEMP/netns-tests.txt" | sort > "$RUNNER_TEMP/netns-got.txt"
+          echo "Tests that only a build with the tag has: $(wc -l < "$RUNNER_TEMP/netns-want.txt"). Tests that passed in the network namespace: $(wc -l < "$RUNNER_TEMP/netns-got.txt")."
+          FAULT=0
+          if [ ! -s "$RUNNER_TEMP/netns-want.txt" ]; then FAULT=1; fi
+          if ! diff "$RUNNER_TEMP/netns-want.txt" "$RUNNER_TEMP/netns-got.txt"; then FAULT=1; fi
+          if grep -e '--- SKIP' "$RUNNER_TEMP/netns-tests.txt"; then FAULT=1; fi
+          if [ "$FAULT" != 0 ]; then
+            echo "::error file=scripts/netns-test.sh::The tests that only a build with the tag netns has and the tests that passed in the network namespace must be the same list, the list must not be empty, and a test or a subtest must not skip. The log has the difference of the two lists (a line with < is a test with the tag that has no PASS line) and the lines of the tests that skipped."
             exit 1
           fi
 
