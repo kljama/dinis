@@ -71,7 +71,8 @@ def influx_points(ip, alias):
     answer of InfluxDB if it refused the query."""
     query = {
         "db": INFLUXDB_DATABASE,
-        "q": f"SELECT count(*) AS points FROM icmp_probe WHERE ip = '{ip}' AND alias = '{alias}'",
+        "q": "SELECT count(*) AS points FROM icmp_probe WHERE ip = $ip AND alias = $alias",
+        "params": {"ip": ip, "alias": alias},
         "format": "json",
     }
     headers = {'Content-Type': 'application/json'}

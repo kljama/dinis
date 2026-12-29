@@ -2945,11 +2945,15 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 
 	case http.MethodDelete:
 		cidr := r.URL.Query().Get("cidr")
-		if cidr == "" && r.Body != nil {
+		if cidr == "" {
+			// The CIDR can be in an optional body
 			var body struct {
 				CIDR string `json:"cidr"`
 			}
-			_ = decodeJSON(r, &body)
+			if err := decodeOptionalJSON(r, &body); err != nil {
+				writeDecodeError(w, err)
+				return
+			}
 			cidr = body.CIDR
 		}
 		if cidr == "" {
@@ -3025,11 +3029,15 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 
 	case http.MethodDelete:
 		rule := r.URL.Query().Get("rule")
-		if rule == "" && r.Body != nil {
+		if rule == "" {
+			// The rule can be in an optional body
 			var body struct {
 				Rule string `json:"rule"`
 			}
-			_ = decodeJSON(r, &body)
+			if err := decodeOptionalJSON(r, &body); err != nil {
+				writeDecodeError(w, err)
+				return
+			}
 			rule = body.Rule
 		}
 		if rule == "" {

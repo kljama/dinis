@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"dinis/pkg/alerts"
+	"dinis/pkg/store"
 )
 
 // activeAlerts returns the active alerts from the API.
@@ -98,5 +99,66 @@ func TestDiscoveryRunWithoutBody(t *testing.T) {
 	coord.discMu.RUnlock()
 	if !used {
 		t.Error("expected the request to use the rate limit of the discovery")
+	}
+}
+
+// DELETE of a CIDR or of an exclusion rule takes the key from the query, or from an optional
+// body. If DINIS cannot read the body, it must delete nothing. Before, DINIS ignored the
+// error of the JSON decoder and used the part of the body that the decoder could read.
+func TestDeleteRefusesBodyThatItCannotRead(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	// A rebuild of the target list in this test must not use the public default targets
+	_ = coord.store.DeleteCIDR("1.1.1.1/32")
+	_ = coord.store.DeleteCIDR("8.8.8.8/32")
+	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "192.0.2.0/30"})
+	_ = coord.store.AddOrUpdateExclusion(store.ExclusionConfig{Rule: "192.0.2.9", Enabled: true})
+
+	hasCIDR := func() bool {
+		for _, c := range coord.store.GetCIDRs() {
+			if c.CIDR == "192.0.2.0/30" {
+				return true
+			}
+		}
+		return false
+	}
+	hasRule := func() bool {
+		for _, e := range coord.store.GetExclusions() {
+			if e.Rule == "192.0.2.9" {
+				return true
+			}
+		}
+		return false
+	}
+
+	cases := []struct {
+		name, url, body string
+	}{
+		// The decoder reports the number as an error, but it puts the first value in the struct
+		{"CIDR, second value has the wrong type", "/api/cidrs", `{"cidr":"192.0.2.0/30","cidr":5}`},
+		{"CIDR, body is not complete", "/api/cidrs", `{"cidr":"192.0.2.0/30"`},
+		{"rule, second value has the wrong type", "/api/exclusions", `{"rule":"192.0.2.9","rule":5}`},
+		{"rule, body is not complete", "/api/exclusions", `{"rule":"192.0.2.9"`},
+	}
+	for _, tc := range cases {
+		rec := serve(srv, http.MethodDelete, tc.url, tc.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Invalid JSON payload") {
+			t.Errorf("%s: expected 400 \"Invalid JSON payload\", got %d: %s", tc.name, rec.Code, rec.Body.String())
+		}
+		if !hasCIDR() || !hasRule() {
+			t.Fatalf("%s: the refused request deleted an entry (CIDR there: %v, rule there: %v)", tc.name, hasCIDR(), hasRule())
+		}
+	}
+
+	// A body that DINIS can read deletes the entry, as before
+	if rec := serve(srv, http.MethodDelete, "/api/cidrs", `{"cidr":"192.0.2.0/30"}`); rec.Code != http.StatusOK || hasCIDR() {
+		t.Errorf("CIDR in the body: expected 200 and no CIDR, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := serve(srv, http.MethodDelete, "/api/exclusions", `{"rule":"192.0.2.9"}`); rec.Code != http.StatusOK || hasRule() {
+		t.Errorf("rule in the body: expected 200 and no rule, got %d: %s", rec.Code, rec.Body.String())
+	}
+	// A request without a key gets the same answer as before
+	if rec := serve(srv, http.MethodDelete, "/api/cidrs", ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Missing cidr parameter") {
+		t.Errorf("no key: expected 400 \"Missing cidr parameter\", got %d: %s", rec.Code, rec.Body.String())
 	}
 }
