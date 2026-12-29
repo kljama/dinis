@@ -96,6 +96,15 @@ jobs:
       - name: Static Analysis (staticcheck)
         run: go tool -modfile=tools/go.mod staticcheck ./...
 
+      # pkg/pinger/icmp_netns_test.go has the build tag "netns". The steps above do not set
+      # this tag, so they do not read the file: a change that does not compile there passes
+      # them. These two steps read all packages with the tag.
+      - name: Static Analysis with the Build Tag netns (go vet)
+        run: go vet -tags netns ./...
+
+      - name: Static Analysis with the Build Tag netns (staticcheck)
+        run: go tool -modfile=tools/go.mod staticcheck -tags netns ./...
+
       # govulncheck fails for a known vulnerability in code that DINIS calls. This job has the
       # newest release of the Go line of the Dockerfile (check-latest above).
       # The step can also fail for a pull request that changes no code: the vulnerability
@@ -150,6 +159,23 @@ jobs:
       # The race detector does not support a 32-bit platform
       - name: Run Tests for a 32-bit Platform
         run: GOARCH=386 CGO_ENABLED=0 go test -count=1 ./...
+
+      # The tests with the build tag "netns" need a raw socket and a network with addresses
+      # that do not answer. scripts/netns-test.sh makes them in a network namespace of its own.
+      # A test of that file skips if it does not find its network, and "go test" also passes
+      # if the -run pattern of the script matches no test. So this step counts: each test
+      # function with the name TestNetns... must pass.
+      - name: Run Tests in a Network Namespace with Race Detector
+        run: |
+          set -o pipefail
+          scripts/netns-test.sh -v -race | tee "$RUNNER_TEMP/netns-tests.txt"
+          WANT=$(cat pkg/pinger/*_test.go | grep -c '^func TestNetns' || true)
+          GOT=$(grep -c '^--- PASS: TestNetns' "$RUNNER_TEMP/netns-tests.txt" || true)
+          echo "Test functions with the name TestNetns...: $WANT. Passed: $GOT."
+          if [ "$WANT" -eq 0 ] || [ "$GOT" -ne "$WANT" ]; then
+            echo "::error file=scripts/netns-test.sh::Not each test with the name TestNetns... passed in the network namespace. The log has the output of go test."
+            exit 1
+          fi
 
       - name: Run Alert Benchmarks
         run: go test -bench=. -run=^$ ./pkg/alerts
