@@ -169,17 +169,20 @@ func TestShortTextLimitsTheLogLine(t *testing.T) {
 // The reason for the log has the same limit if it comes from a JSON answer of InfluxDB.
 func TestRefusedLinesLimitsTheReason(t *testing.T) {
 	long := strings.Repeat("x", 5000)
-	for _, answer := range []string{
-		`{"error":"partial write of line protocol occurred","data":[{"error_message":"` + long + `","line_number":1}]}`,
-		`{"error":"` + long + `"}`,
-		long,
+	for _, tc := range []struct {
+		answer string
+		want   int // refused lines of a request with 3 lines
+	}{
+		{`{"error":"partial write of line protocol occurred","data":[{"error_message":"` + long + `","line_number":1}]}`, 1},
+		{`{"error":"` + long + `"}`, 3},
+		{long, 3},
 	} {
-		refused, reason := refusedLines([]byte(answer), 3)
-		if len(reason) > 303 {
-			t.Errorf("answer %.50q: the reason has %d characters, the maximum is 303", answer, len(reason))
+		refused, reason := refusedLines([]byte(tc.answer), 3)
+		if len(reason) != 303 || !strings.HasSuffix(reason, "...") {
+			t.Errorf("answer %.50q: expected a reason of 300 bytes and \"...\", got %d bytes", tc.answer, len(reason))
 		}
-		if refused < 1 || refused > 3 {
-			t.Errorf("answer %.50q: %d refused lines of a request with 3 lines", answer, refused)
+		if refused != tc.want {
+			t.Errorf("answer %.50q: expected %d refused lines, got %d", tc.answer, tc.want, refused)
 		}
 	}
 }
