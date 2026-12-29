@@ -14,12 +14,13 @@ cd "$(dirname "$0")/.."
 # kernel.apparmor_restrict_unprivileged_userns is 1: unshare stops with "write failed
 # /proc/self/uid_map: Operation not permitted".
 if ! unshare --user --map-root-user --net true; then
-  echo "netns-test.sh: this system does not permit a new user namespace with a network namespace." >&2
-  echo "On Ubuntu, AppArmor can be the cause. This command permits such namespaces for all" >&2
-  echo "programs until the next start of the system:" >&2
+  echo "netns-test.sh: could not make a new user namespace with a network namespace (see the message above)." >&2
+  echo "If the system refuses it: on Ubuntu, AppArmor can be the cause. This command permits such" >&2
+  echo "namespaces for all programs until the next start of the system:" >&2
   echo "  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" >&2
   exit 1
 fi
+# -run: the tests with a name that starts with TestNetns. CI counts the same names.
 exec unshare --user --map-root-user --net sh -ec '
   ip link set lo up
   ip link add veth0 type veth peer name veth1
@@ -27,5 +28,5 @@ exec unshare --user --map-root-user --net sh -ec '
   ip link set veth0 up
   ip link set veth1 up
   echo "0 0" > /proc/sys/net/ipv4/ping_group_range
-  go test -tags netns -count=1 -run Netns "$@" ./pkg/pinger
+  go test -tags netns -count=1 -run "^TestNetns" "$@" ./pkg/pinger
 ' netns-test "$@"

@@ -96,9 +96,9 @@ jobs:
       - name: Static Analysis (staticcheck)
         run: go tool -modfile=tools/go.mod staticcheck ./...
 
-      # pkg/pinger/icmp_netns_test.go has the build tag "netns". The steps above do not set
-      # this tag, so they do not read the file: a change that does not compile there passes
-      # them. These two steps read all packages with the tag.
+      # pkg/pinger/icmp_netns_test.go has the build tag "netns". The go vet and staticcheck
+      # steps above do not set this tag, so they do not check the file: a change with a type
+      # error there passes them. These two steps check all packages with the tag.
       - name: Static Analysis with the Build Tag netns (go vet)
         run: go vet -tags netns ./...
 
@@ -171,7 +171,8 @@ jobs:
 
       # A test with this tag skips if it does not find its network, and "go test" also passes
       # if the -run pattern of the script matches no test. So this step counts: each test
-      # function with the name TestNetns... must pass.
+      # function with the name TestNetns... must pass (the script runs the tests with such a
+      # name). The comparison is one of texts, so it also fails if a count is missing.
       - name: Run Tests in a Network Namespace with Race Detector
         run: |
           set -o pipefail
@@ -179,7 +180,7 @@ jobs:
           WANT=$(cat pkg/pinger/*_test.go | grep -c '^func TestNetns' || true)
           GOT=$(grep -c '^--- PASS: TestNetns' "$RUNNER_TEMP/netns-tests.txt" || true)
           echo "Test functions with the name TestNetns...: $WANT. Passed: $GOT."
-          if [ "$WANT" -eq 0 ] || [ "$GOT" -ne "$WANT" ]; then
+          if [ -z "$WANT" ] || [ "$WANT" = 0 ] || [ "$GOT" != "$WANT" ]; then
             echo "::error file=scripts/netns-test.sh::Not each test with the name TestNetns... passed in the network namespace. The log has the output of go test."
             exit 1
           fi

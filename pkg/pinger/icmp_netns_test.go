@@ -48,8 +48,8 @@ func forceRaw(t *testing.T) {
 	t.Cleanup(func() { socketTypes = old })
 }
 
-// percentile returns the value of a sorted list that has p percent of the values before it
-// (p from 0 to 99).
+// percentile returns the value at the index len*p/100 of a sorted list that is not empty
+// (p from 0 to 99): about p percent of the values are before it.
 func percentile(sorted []float64, p int) float64 {
 	return sorted[len(sorted)*p/100]
 }
