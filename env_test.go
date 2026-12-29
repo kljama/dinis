@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -10,10 +11,12 @@ import (
 // envInt gives the number of an environment variable. A variable that is not set or that is
 // empty gives the default, with no error. For each other value, the number is the same as
 // before: the result of strconv.Atoi, or the default if strconv.Atoi cannot read the value.
-// The error is new. Before, DINIS used the default for such a value and said nothing.
+// The error is new. Before, DINIS used the default for such a value and said nothing. The
+// text of the error says if the value is not a whole number, or if it is a whole number
+// that does not fit an int.
 func TestEnvInt(t *testing.T) {
 	const key, fallback = "DINIS_TEST_ENV_INT", 4321
-	const cannotRead, outOfRange = "as a whole number", "is out of range"
+	const cannotRead, tooLarge, tooSmall = "as a whole number", "is too large for DINIS", "is too small for DINIS"
 	for _, tc := range []struct {
 		value   string
 		want    int
@@ -39,11 +42,19 @@ func TestEnvInt(t *testing.T) {
 		{"0x1F90", fallback, cannotRead},
 		{"8_080", fallback, cannotRead},
 		{"-", fallback, cannotRead},
+		{"+", fallback, cannotRead},
+		{"--5", fallback, cannotRead},
 		{"eight", fallback, cannotRead},
 		// Digits of another script
 		{"\u0668\u0660", fallback, cannotRead},
-		{"99999999999999999999", fallback, outOfRange},
-		{"-99999999999999999999", fallback, outOfRange},
+		// Whole numbers that do not fit an int, with 64 bits and with 32 bits
+		{"99999999999999999999", fallback, tooLarge},
+		{"+99999999999999999999", fallback, tooLarge},
+		{"-99999999999999999999", fallback, tooSmall},
+		// Not numbers. For them, the error of strconv.Atoi is "value out of range": the
+		// digits are too large a number before strconv.Atoi gets to the other characters.
+		{"99999999999999999999abc", fallback, cannotRead},
+		{"-99999999999999999999 ", fallback, cannotRead},
 	} {
 		t.Setenv(key, tc.value)
 		got, err := envInt(key, fallback)
@@ -74,5 +85,10 @@ func TestEnvInt(t *testing.T) {
 	}
 	if got, err := envInt(key, fallback); got != fallback || err != nil {
 		t.Errorf("envInt with a variable that is not set gives %d, %v; expected %d and no error", got, err, fallback)
+	}
+
+	// Why envInt does not use the kind of the error of strconv.Atoi for its text
+	if _, err := strconv.Atoi("99999999999999999999abc"); !errors.Is(err, strconv.ErrRange) {
+		t.Errorf("strconv.Atoi gives the error %v for digits with letters after them, expected a range error. The comment of isWholeNumber is not true for this version of Go.", err)
 	}
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -31,10 +30,10 @@ func envOrDefault(key, fallback string) string {
 }
 
 // envInt returns the whole number in the environment variable key. A variable that is not
-// set or that is empty gives fallback. If DINIS cannot read the value as a whole number,
-// envInt returns fallback and an error. main does not start with such a variable, unless
-// the flag of the variable is on the command line. Before, DINIS used fallback and said
-// nothing: INFLUXDB3_RETENTION_DAYS=365d gave 60 days.
+// set or that is empty gives fallback. If DINIS cannot read the value as a whole number, or
+// if the number does not fit an int, envInt returns fallback and an error. main does not
+// start with such a variable, unless the flag of the variable is on the command line.
+// Before, DINIS used fallback and said nothing: INFLUXDB3_RETENTION_DAYS=365d gave 60 days.
 //
 // The number of a value is the same as before. DINIS reads it with strconv.Atoi: digits,
 // with a sign before them or not, always as a decimal number.
@@ -44,13 +43,38 @@ func envInt(key string, fallback int) (int, error) {
 		return fallback, nil
 	}
 	i, err := strconv.Atoi(val)
-	if errors.Is(err, strconv.ErrRange) {
-		return fallback, fmt.Errorf("the value %q is out of range", val)
-	}
-	if err != nil {
+	switch {
+	case err == nil:
+		return i, nil
+	case isWholeNumber(val):
+		// strconv.Atoi reads each whole number that fits an int
+		size := "large"
+		if val[0] == '-' {
+			size = "small"
+		}
+		return fallback, fmt.Errorf("the value %q is too %s for DINIS", val, size)
+	default:
 		return fallback, fmt.Errorf("DINIS cannot read the value %q as a whole number (use only digits)", val)
 	}
-	return i, nil
+}
+
+// isWholeNumber reports if s has the form of a whole number for strconv.Atoi: one or more
+// of the digits 0 to 9, with one sign before them or not. envInt does not use the kind of
+// the error of strconv.Atoi for this: for a value such as 99999999999999999999abc, that
+// error says "out of range", because the number is too large before the letters come.
+func isWholeNumber(s string) bool {
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // envProblem is an environment variable whose value DINIS cannot read, with the name of the
@@ -150,10 +174,11 @@ func main() {
 	}
 
 	// DINIS does not start with an environment variable for a number whose value it cannot
-	// read: it does not use the default in place of the value. The value of a flag on the
-	// command line is first, so DINIS does not use the variable of such a flag, and its
-	// value does not stop the start. As for the access lists below, a start that DINIS
-	// refuses must not open or change the data file.
+	// read: it does not use the default in place of the value. It checks each of the three
+	// variables, also the retention days while the InfluxDB export is off. The value of a
+	// flag on the command line is first, so DINIS does not use the variable of such a flag,
+	// and its value does not stop the start. As for the access lists below, a start that
+	// DINIS refuses must not open or change the data file.
 	onCommandLine := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { onCommandLine[f.Name] = true })
 	refused := false

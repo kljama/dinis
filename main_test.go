@@ -357,9 +357,10 @@ func TestStartStopsIfItCannotListen(t *testing.T) {
 }
 
 // DINIS reads three numbers from the environment: DINIS_PORT, DINIS_MAX_METRIC_HOSTS and
-// INFLUXDB3_RETENTION_DAYS. If DINIS uses one of these variables and cannot read its value
-// as a whole number, it does not start, and it says which variable is wrong. Before, DINIS
-// used the default and said nothing: with INFLUXDB3_RETENTION_DAYS=365d, it used 60 days.
+// INFLUXDB3_RETENTION_DAYS. It checks each of them, unless the flag of the variable is on
+// the command line. If it cannot read a value as a whole number, it does not start, and it
+// says which variable is wrong. Before, DINIS used the default and said nothing: with
+// INFLUXDB3_RETENTION_DAYS=365d, it used 60 days.
 //
 // DINIS stops before it opens the data file, as for an access list that is not valid.
 func TestStartStopsForAnEnvironmentVariableThatIsNotAWholeNumber(t *testing.T) {
@@ -374,15 +375,16 @@ func TestStartStopsForAnEnvironmentVariableThatIsNotAWholeNumber(t *testing.T) {
 	}{
 		{"the port", []string{"DINIS_PORT=80a"}, nil,
 			[]string{cannotRead("DINIS_PORT", "80a")}},
-		{"the limit of hosts", []string{"DINIS_MAX_METRIC_HOSTS=10k"}, []string{"-port", "0"},
+		{"the limit of hosts", []string{"DINIS_MAX_METRIC_HOSTS=10k"}, nil,
 			[]string{cannotRead("DINIS_MAX_METRIC_HOSTS", "10k")}},
-		{"the retention days", []string{"INFLUXDB3_RETENTION_DAYS=365d"}, []string{"-port", "0"},
+		// DINIS checks the retention days also while the InfluxDB export is off
+		{"the retention days", []string{"INFLUXDB3_RETENTION_DAYS=365d"}, nil,
 			[]string{cannotRead("INFLUXDB3_RETENTION_DAYS", "365d")}},
 		{"a number with a space before it", []string{"DINIS_PORT= 8080"}, nil,
 			[]string{cannotRead("DINIS_PORT", " 8080")}},
 		{"a number that is too large", []string{"DINIS_PORT=99999999999999999999"}, nil,
-			[]string{`Invalid environment variable DINIS_PORT: the value "99999999999999999999" is out of range`}},
-		{"two variables", []string{"DINIS_MAX_METRIC_HOSTS=10k", "INFLUXDB3_RETENTION_DAYS=60d"}, []string{"-port", "0"},
+			[]string{`Invalid environment variable DINIS_PORT: the value "99999999999999999999" is too large for DINIS`}},
+		{"two variables", []string{"DINIS_MAX_METRIC_HOSTS=10k", "INFLUXDB3_RETENTION_DAYS=60d"}, nil,
 			[]string{cannotRead("DINIS_MAX_METRIC_HOSTS", "10k"), cannotRead("INFLUXDB3_RETENTION_DAYS", "60d")}},
 		// A flag on the command line is first only for its own variable
 		{"the flag of another number", []string{"DINIS_PORT=80a"}, []string{"-max-metric-hosts", "2000"},
@@ -392,10 +394,13 @@ func TestStartStopsForAnEnvironmentVariableThatIsNotAWholeNumber(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
-			// If a later change makes main accept the value, DINIS starts in the new process
-			// with the default targets. It then listens only on the loopback address, and the
-			// test stops it after 10 seconds.
-			args := append([]string{"-host", "127.0.0.1", "-data", filepath.Join(dataDir, "dinis.json")}, tc.args...)
+			// The host is an address for documentation (RFC 5737), which a system does not
+			// have. If a later change makes main accept the value, DINIS goes on: it makes
+			// the data file, and then it cannot listen on this host and stops, before it
+			// starts the probes (TestStartStopsIfItCannotListen). On a system that has this
+			// address, or that permits a listener on each address, DINIS would run until
+			// the test stops it after 10 seconds.
+			args := append([]string{"-host", "192.0.2.1", "-data", filepath.Join(dataDir, "dinis.json")}, tc.args...)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
