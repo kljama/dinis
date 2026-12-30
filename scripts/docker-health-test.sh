@@ -62,11 +62,15 @@ expect healthy "an address that is not loopback" --hostname dinis-test -e DINIS_
     # DINIS listens on one address of a name, the IPv4 address if there is one
     expect healthy "localhost with IPv6" $IPV6 -e DINIS_HOST=localhost "$IMAGE"
     expect healthy "localhost without IPv6" $NO_IPV6 -e DINIS_HOST=localhost "$IMAGE"
+    expect healthy "localhost in brackets with IPv6" $IPV6 -e DINIS_HOST='[localhost]' "$IMAGE"
+    expect healthy "localhost in capital letters with IPv6" $IPV6 -e DINIS_HOST=LOCALHOST "$IMAGE"
     expect healthy "an IPv6 address" $IPV6 -e DINIS_HOST=::1 "$IMAGE"
     expect healthy "an IPv6 address in brackets" $IPV6 -e DINIS_HOST='[::1]' -e DINIS_PORT=9090 "$IMAGE"
     expect healthy "all IPv6 interfaces" $IPV6 -e DINIS_HOST=:: "$IMAGE"
     expect healthy "all IPv6 interfaces, a system without IPv6" $NO_IPV6 -e DINIS_HOST=:: "$IMAGE"
     expect healthy "all IPv6 interfaces in brackets, a system without IPv6" $NO_IPV6 -e DINIS_HOST='[::]' "$IMAGE"
+    expect healthy "another text for all IPv6 interfaces, a system without IPv6" $NO_IPV6 -e DINIS_HOST=::0 "$IMAGE"
+    expect healthy "the long text for all IPv6 interfaces, a system without IPv6" $NO_IPV6 -e DINIS_HOST=0:0:0:0:0:0:0:0 "$IMAGE"
     expect healthy "empty brackets" $NO_IPV6 -e DINIS_HOST='[]' "$IMAGE"
 }
 # The health check cannot see a flag. This case also shows that the check can fail.
