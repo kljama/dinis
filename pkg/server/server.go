@@ -2029,8 +2029,12 @@ func (s *Server) routes() {
 
 	// Static UI assets
 	if s.distFS != nil {
-		fileServer := http.FileServer(s.distFS)
-		s.mux.Handle("/", s.cacheControlMiddleware(fileServer))
+		files := s.cacheControlMiddleware(http.FileServer(s.distFS))
+		if s.staticPath == "" {
+			// The page in a directory of the operator can need files of other sites
+			files = dashboardPolicyMiddleware(files)
+		}
+		s.mux.Handle("/", files)
 	} else {
 		s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
@@ -2096,6 +2100,24 @@ func (s *Server) getAssetETag(path string) string {
 	etag = fmt.Sprintf(`W/"dinis-%s"`, strings.ReplaceAll(path, "/", "-"))
 	s.assetETags[path] = etag
 	return etag
+}
+
+// dashboardPolicy is the Content-Security-Policy of the built-in dashboard. The browser runs
+// only the script files of DINIS, and it loads files and sends requests only to DINIS. A script
+// that gets into the page through a fault cannot run. (The API token is in the storage of the
+// browser, where each script of the page can read it.)
+//
+// 'unsafe-inline' is only for styles: the HTML code of the dashboard has style attributes. The
+// scripts read all forms, so the browser itself sends none (form-action).
+const dashboardPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
+// dashboardPolicyMiddleware adds the Content-Security-Policy to each file of the built-in
+// dashboard.
+func dashboardPolicyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", dashboardPolicy)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) cacheControlMiddleware(next http.Handler) http.Handler {

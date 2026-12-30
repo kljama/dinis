@@ -635,7 +635,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `-port` | `DINIS_PORT` | `8080` | The HTTP port for the API and the dashboard, 0 to 65535. With `0`, the system gives DINIS a free port, and the log shows it. For another number, DINIS does not start. |
 | `-host` | `DINIS_HOST` | `0.0.0.0` | The HTTP listen address. The default is all interfaces. With `0.0.0.0`, DINIS also accepts IPv6 connections if the system has IPv6. An IPv6 address can have brackets or not: `::1` and `[::1]` are the same. If DINIS cannot listen on this address and the port, it does not start. |
 | `-data` | `DINIS_DATA` | `data/dinis.json` | The path of the JSON data file. If the file does not exist, DINIS makes the file and adds the default targets. |
-| `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files in place of the built-in files. |
+| `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files in place of the built-in files, and it sends no `Content-Security-Policy` for them. |
 | `-api-token` | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `-allowed-hosts` | `DINIS_ALLOWED_HOSTS` | `""` | A list of accepted `Host` header values, with commas between the items. This gives protection against DNS rebinding. DINIS always accepts `localhost`, `127.0.0.1`, and `::1`. The value `*` accepts all hosts. If the value has no item (for example `,`), DINIS does not start. |
 | `-allowed-client-ips` | `DINIS_ALLOWED_CLIENT_IPS` | `""` | A list of client IPs and CIDRs that can use the dashboard and the API, with commas between the items. DINIS always accepts loopback addresses. If an item is not an IP address or a CIDR, or if the value has no item (for example `,`), DINIS does not start. |
@@ -795,6 +795,12 @@ The default settings are for a safe test network. Before you use DINIS on a diff
   - Docker publishes port 8181 on all interfaces. If you do not set a token, InfluxDB accepts reads and writes without authentication.
 - **Limit the access to port 8888.** The InfluxDB Explorer has no login, and its configured connection uses the admin token.
 
+### Files and scripts of the dashboard
+
+The dashboard loads all its files from DINIS, also the fonts. It needs no connection to the internet, and it sends no request to another site.
+
+DINIS sends a `Content-Security-Policy` with the built-in dashboard: the browser runs only the script files of DINIS. If a proxy in front of DINIS adds its own script to the page, the browser does not run that script.
+
 ### Requests from other web pages
 
 A web page of a different site can send requests to DINIS from the browser of an operator. The browser has network access to DINIS, also when the site does not. DINIS has these protections:
@@ -835,7 +841,7 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
     ├── network/          # CIDR parser, IP expansion, exclusion rules
     ├── pinger/           # ICMP sockets, probe engine, probe schedule for each host, UP and DOWN status
     ├── server/           # Coordinator for the engine, the alerts, the discovery, and the storage. REST API, SSE, health check, metrics, CSV and configuration file.
-    │   └── web_dist/     # Built-in web dashboard
+    │   └── web_dist/     # Built-in web dashboard. fonts/ has the fonts Inter and JetBrains Mono with their licenses (SIL Open Font License 1.1).
     ├── store/            # Data file and alert state file with atomic writes, lock for one process
     └── timeseries/       # Latency history in memory, rollups, outlier detection
 ```
