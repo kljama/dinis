@@ -47,10 +47,11 @@ fi
 # The tokens belong to the node, so the file that says "done" is in the directory of the node.
 DONE=/var/lib/influxdb3/data/${INFLUXDB3_NODE_ID:-dinis-node}/.dinis-admin-token-made
 
-# stop_server: SIGTERM, and SIGKILL if InfluxDB does not stop in 20 seconds
+# stop_server: SIGTERM, and SIGKILL if InfluxDB does not stop in 20 seconds. A signal can
+# start it a second time while it waits: the time then continues.
+WAITED=0
 stop_server() {
   kill -TERM "$SERVER" 2>/dev/null
-  WAITED=0
   while kill -0 "$SERVER" 2>/dev/null && [ "$WAITED" -lt 40 ]; do
     sleep 0.5
     WAITED=$((WAITED + 1))
@@ -71,12 +72,11 @@ make_admin_token() {
   SERVER=$!
   trap 'stop_server; exit 143' TERM INT
   STATUS=000
-  TRIES=0
-  # 000: InfluxDB does not listen yet. The limit is about two minutes.
-  while [ "$STATUS" = 000 ] && [ "$TRIES" -lt 240 ] && kill -0 "$SERVER" 2>/dev/null; do
+  END=$(($(date +%s) + 120))
+  # 000: InfluxDB does not listen yet, or it does not answer
+  while [ "$STATUS" = 000 ] && [ "$(date +%s)" -lt "$END" ] && kill -0 "$SERVER" 2>/dev/null; do
     STATUS=$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' -X POST "http://$ADDRESS/api/v3/configure/token/admin") || true
     [ "$STATUS" != 000 ] || sleep 0.5
-    TRIES=$((TRIES + 1))
   done
   # Before the stop, which can take some time: a signal can end this script there. The
   # parentheses: a shell can stop if it cannot write the file of ":".
@@ -119,9 +119,8 @@ if [ -n "${INFLUXDB3_TOKEN:-}" ]; then
     $LIMITS \
     --disable-authz health,ping
 else
-  # Without authentication, each client can make or change tokens. So the next start with a
-  # token must not trust "_admin".
-  rm -f "$DONE"
+  # The file $DONE stays: without authentication, InfluxDB refuses each request to make or
+  # change a token (status 405).
   exec influxdb3 serve \
     --node-id="${INFLUXDB3_NODE_ID:-dinis-node}" \
     --object-store=file \
