@@ -208,7 +208,7 @@ The stack has four containers and one start job:
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
 - When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
-- If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`. Without this entry, DINIS also sends the InfluxDB token to the proxy. After the change, make the containers again with `docker compose up -d --force-recreate`: a restart is not sufficient.
+- If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`. Without this entry, DINIS also sends the InfluxDB token to the proxy: if you do not trust the proxy, [change the token](#change-the-influxdb-token) after you correct `noProxy`. After the change of `noProxy`, make the containers again with `docker compose up -d --force-recreate`: a restart is not sufficient.
 - Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, the Go image of the build is too old. Docker can have it from an earlier build: get the new images and build again with `docker compose build --pull`, then run `docker compose up -d`. If the message comes again, the registry that your Docker uses (for example a mirror) does not have the new Go image yet.
 
 #### Update
@@ -256,11 +256,7 @@ InfluxDB keeps its first token: it reads `INFLUXDB3_TOKEN` only if it has no tok
    docker compose up -d
    ```
 5. Set the new token in Grafana and in your other clients.
-6. Other persons could have made more admin tokens before, and these still work. This is possible in two cases:
-   - They could connect to port 8888. Explorer has no login and uses the admin token, so they did not have to know the token.
-   - They could connect to port 8181, and they could know the old token, for example the public one of `.env.example`.
-
-   In these cases, do the steps of [Unknown admin tokens in InfluxDB](#unknown-admin-tokens-in-influxdb), also if the log has no warning.
+6. This change does not stop other admin tokens. Refer to [Unknown admin tokens in InfluxDB](#unknown-admin-tokens-in-influxdb) to find out if other persons could have made one.
 
 DINIS can lose the probe results between step 3 and step 4.
 
@@ -860,24 +856,31 @@ If a client already made the token before the update, that client still has acce
 docker compose logs influxdb3 | grep "influxdb3: WARNING"
 ```
 
-Do the steps below if you see the warning about `_admin`. Do them also if other persons could connect to port 8888, or if they could connect to port 8181 and know the token of `INFLUXDB3_TOKEN`. If they could know the token, or if you are not sure, [change it](#change-the-influxdb-token) first, if you did not do this yet.
+Other persons could have made an admin token in each of these cases:
 
-Before the steps, close the two ports for other persons: set `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888` in `.env`, and run `docker compose up -d`. If not, they can make a new token while you delete the old ones.
+- The log has the warning about `_admin`.
+- They could connect to port 8888. Explorer has no login and uses the admin token, so they did not have to know the token.
+- They could connect to port 8181, and they could know the token of `INFLUXDB3_TOKEN`, for example the public one of `.env.example`. The log has no warning in this case.
 
-1. Make a new `_admin` token and do not keep it. The old one then does not work. Type `yes` and press Enter, also if you see no question:
+If one of the cases applies, or if you are not sure, do these steps in this order:
+
+1. Close the two ports for other persons: set `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888` in `.env`, and run `docker compose up -d`.
+2. If other persons could know the token of `INFLUXDB3_TOKEN`, or if you are not sure, do steps 1 to 5 of [Change the InfluxDB token](#change-the-influxdb-token).
+3. Make a new `_admin` token and do not keep it. The old one then does not work. Type `yes` and press Enter, also if you see no question:
    ```bash
    docker compose exec influxdb3 sh -c 'influxdb3 create token --admin --regenerate --token "$INFLUXDB3_TOKEN" > /dev/null && touch "/var/lib/influxdb3/data/$INFLUXDB3_NODE_ID/.dinis-admin-token-made"'
    ```
-2. Show all tokens. Only `admin` (the token of `INFLUXDB3_TOKEN`), `_admin`, and tokens that you made must be there:
+4. Show all tokens. Only `admin` (the token of `INFLUXDB3_TOKEN`), `_admin`, and tokens that you made must be there:
    ```bash
    docker compose exec influxdb3 sh -c 'influxdb3 show tokens --token "$INFLUXDB3_TOKEN"'
    ```
-3. Delete each unknown token:
+5. Delete each unknown token:
    ```bash
    docker compose exec influxdb3 sh -c 'influxdb3 delete token --token-name <name> --token "$INFLUXDB3_TOKEN"'
    ```
+6. If a Grafana on another system uses InfluxDB, open port 8181 for it again. Refer to [Access from other systems](#access-from-other-systems).
 
-If you made the `_admin` token yourself and use it, step 1 also stops your token. Use the token of `INFLUXDB3_TOKEN` in its place.
+If you made the `_admin` token yourself and use it, step 3 also stops your token. Use the token of `INFLUXDB3_TOKEN` in its place.
 
 If `INFLUXDB3_TOKEN` is empty, InfluxDB has no authentication: each client can read and write the data, but InfluxDB refuses to make or change tokens.
 
