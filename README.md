@@ -204,7 +204,7 @@ The stack has four containers and one start job:
 - In the Compose stack, the InfluxDB export is always on. The default value of `INFLUXDB3_URL` is `http://influxdb3:8181`.
 - With `.env.example`, only programs on the server can connect to ports 8181 and 8888. Refer to [Access from other systems](#access-from-other-systems).
 - If `INFLUXDB3_TOKEN` is empty, InfluxDB operates without authentication. Docker also publishes port 8181 on the host in this condition.
-- `.env.example` contains a placeholder token (`apiv3_dinis_secret_token`). Replace this token with a new secret value.
+- `.env.example` contains a placeholder token (`apiv3_dinis_secret_token`). Replace this token with a new secret value before the first start. After the first start, refer to [Change the InfluxDB token](#change-the-influxdb-token).
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
 - When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
@@ -236,9 +236,27 @@ docker compose up -d --force-recreate
   ```bash
   ssh -L 8888:127.0.0.1:8888 <user>@<server-ip>
   ```
-- **Grafana on another system.** Set your own `INFLUXDB3_TOKEN`. Then set `INFLUXDB3_PORT` to the address of the server in your network, for example `192.168.1.10:8181`, and run `docker compose up -d`.
+  If your computer uses port 8888 for another program, use `-L 9888:127.0.0.1:8888` and open `https://localhost:9888`. The browser shows a warning if the certificate does not have the name `localhost`.
+- **Grafana on another system.** Make sure that InfluxDB does not use the public token of `.env.example`. For an InfluxDB that has data, refer to [Change the InfluxDB token](#change-the-influxdb-token). Then set `INFLUXDB3_PORT` to the address of the server in your network, for example `192.168.1.10:8181`, and run `docker compose up -d`.
 
-A value with only a port, for example `8181`, usually opens the port on all addresses of the server. This is the value of an `.env` from an earlier version of DINIS, and an update does not change it. If no other system uses the two ports, set the values of the new `.env.example`. On Linux, Docker can open a port also if a firewall such as `ufw` blocks it.
+A value with only a port, for example `8181`, usually opens the port on all addresses of the server. This is the value of an `.env` from an earlier version of DINIS, and an update does not change it. If no other system uses the two ports, set the values of the new `.env.example` and run `docker compose up -d`. On Linux, Docker can open a port also if a firewall such as `ufw` blocks it.
+
+#### Change the InfluxDB token
+
+InfluxDB reads `INFLUXDB3_TOKEN` only if it has no admin token yet, that is, at the first start. **If you only change the value in `.env` later, InfluxDB keeps the old token and refuses the new one. DINIS then loses its probe results.** To change the token and keep the data:
+
+1. Set the new token in `.env`. It must start with `apiv3_`. Do not start the containers again yet.
+2. Delete the old token. The command asks for a confirmation:
+   ```bash
+   docker compose exec influxdb3 sh -c 'influxdb3 delete token --token-name admin --token "$INFLUXDB3_TOKEN"'
+   ```
+3. Immediately after that, start the containers with the new token:
+   ```bash
+   docker compose up -d
+   ```
+4. Set the new token in Grafana and in your other clients.
+
+DINIS can lose the probe results between step 2 and step 3.
 
 #### HTTPS certificate
 
@@ -768,7 +786,15 @@ Explorer keeps its settings and saved connections on the `influxdb-explorer-data
 
 ### Connect an external Grafana instance
 
-If Grafana is on another system, open port 8181 for it first. Refer to [Access from other systems](#access-from-other-systems).
+The URL of InfluxDB depends on the location of Grafana. The table is for the ports of `.env.example`:
+
+| Location of Grafana | URL |
+|---|---|
+| On another system | `http://<server-ip>:8181`. Open the port for it first. Refer to [Access from other systems](#access-from-other-systems). |
+| On the server, not in a container | `http://localhost:8181` |
+| In a container of its own on the server | `http://influxdb3:8181`. Connect the container to the network of the stack first: `docker network connect dinis_default <grafana-container>`. The name of the network starts with the name of the directory of `docker-compose.yml`; `docker network ls` shows it. |
+
+DINIS trusts the containers in the network of the stack as proxies (`DINIS_TRUSTED_PROXIES`). Connect only containers that you trust.
 
 Use option A if possible.
 
@@ -778,7 +804,7 @@ Use option A if possible.
 2. Select **InfluxDB**.
 3. Set these values:
    - **Query Language:** `SQL`
-   - **URL:** `http://<dinis-host-ip>:8181`
+   - **URL:** the URL from the table above
    - **Database:** `dinis`, or the value of `INFLUXDB3_BUCKET`
    - **Token:** the value of `INFLUXDB3_TOKEN`
    - **Insecure Connection:** **ON**. This value is necessary for HTTP/2 without TLS.
@@ -789,7 +815,7 @@ Use option A if possible.
 1. In Grafana, select **InfluxDB**.
 2. Set these values:
    - **Query Language:** `InfluxQL`
-   - **URL:** `http://<dinis-host-ip>:8181`
+   - **URL:** the URL from the table above
    - **Database:** `dinis`, or the value of `INFLUXDB3_BUCKET`
    - **HTTP Method:** `POST`
 3. If you set `INFLUXDB3_TOKEN`, go to **Custom HTTP Headers** and click **Add header**.
@@ -810,7 +836,7 @@ The default settings are for a safe test network. Before you use DINIS on a diff
   - In some Docker configurations (for example rootless Docker), Nginx sees the same Docker address for all clients. If you set `DINIS_ALLOWED_CLIENT_IPS` in such a configuration, DINIS refuses all clients.
   - If a different proxy is in front of Nginx, Nginx sees the address of that proxy. Refer to the comment in `docker/nginx/conf.d/default.conf`.
 - **Protect InfluxDB.**
-  - Set a strong `INFLUXDB3_TOKEN`. Do not use the placeholder from `.env.example`.
+  - Set a strong `INFLUXDB3_TOKEN`. Do not use the placeholder from `.env.example`. Set the token before the first start: a later change needs more steps. Refer to [Change the InfluxDB token](#change-the-influxdb-token).
   - If you do not set a token, InfluxDB accepts reads and writes without authentication.
   - Use `127.0.0.1:8181` or one address of your network for `INFLUXDB3_PORT`. With only `8181`, Docker usually publishes the port on all interfaces. Refer to [Access from other systems](#access-from-other-systems).
 - **Limit the access to port 8888.** Use `127.0.0.1:8888` for `NGINX_EXPLORER_PORT`. The InfluxDB Explorer has no login, and its configured connection uses the admin token.
