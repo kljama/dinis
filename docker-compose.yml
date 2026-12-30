@@ -38,8 +38,18 @@ services:
   dinis:
     build: .
     container_name: dinis
-    cap_add:
-      - NET_RAW
+    # DINIS runs without root, without capabilities, and with a file system that it cannot
+    # change. It writes only to /data. The user ID is also in the Dockerfile and in dinis-data.
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    # Permits a ping socket for each group: DINIS then needs no raw socket. The range must
+    # stay below 65536, or rootless Docker does not start the container.
+    sysctls:
+      net.ipv4.ping_group_range: "0 65535"
     # Do not use "network_mode: host" here. Nginx (dinis:8080) and INFLUXDB3_URL use names of
     # the network of this stack: the dashboard then gives 502, and InfluxDB gets no probe
     # results. It also does not change the address of the client, which comes from Nginx.
@@ -65,6 +75,8 @@ services:
     volumes:
       - dinis-data:/data
     depends_on:
+      dinis-data:
+        condition: service_completed_successfully
       influxdb3:
         condition: service_healthy
     # The command is in the Dockerfile
@@ -76,6 +88,27 @@ services:
     restart: unless-stopped
     # Time for the final alert save and the last InfluxDB flush after SIGTERM
     stop_grace_period: 30s
+    logging: *default-logging
+
+  # One-shot job: gives the data to the user of DINIS. A new volume belongs to root, and so do
+  # the files of an earlier version, which ran as root.
+  dinis-data:
+    image: alpine:3.25
+    container_name: dinis-data
+    command: ["chown", "-R", "10001:10001", "/data"]
+    network_mode: none
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      # To read a directory that is only for the user of DINIS
+      - DAC_READ_SEARCH
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    volumes:
+      - dinis-data:/data
+    restart: "no"
     logging: *default-logging
 
   nginx:

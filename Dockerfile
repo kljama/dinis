@@ -11,10 +11,15 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /dinis .
 # Stage 2: Runtime
 FROM alpine:3.25
 
+# DINIS does not run as root. docker-compose.yml has the same user ID and group ID.
 RUN apk add --no-cache ca-certificates iputils tzdata \
-    && mkdir -p /data
+    && adduser -D -H -u 10001 dinis \
+    && mkdir -p /data \
+    && chown dinis:dinis /data
 
 COPY --from=builder /dinis /usr/local/bin/dinis
+
+USER 10001:10001
 
 EXPOSE 8080
 
