@@ -860,7 +860,7 @@ If a client already made the token before the update, that client still has acce
 docker compose logs influxdb3 | grep "influxdb3: WARNING"
 ```
 
-Do the steps below if you see the warning about `_admin`. Do them also if other persons could connect to port 8888, or if they could connect to port 8181 and know the token of `INFLUXDB3_TOKEN`. If they could know the token, [change it](#change-the-influxdb-token) first, if you did not do this yet.
+Do the steps below if you see the warning about `_admin`. Do them also if other persons could connect to port 8888, or if they could connect to port 8181 and know the token of `INFLUXDB3_TOKEN`. If they could know the token, or if you are not sure, [change it](#change-the-influxdb-token) first, if you did not do this yet.
 
 Before the steps, close the two ports for other persons: set `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888` in `.env`, and run `docker compose up -d`. If not, they can make a new token while you delete the old ones.
 
