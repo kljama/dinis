@@ -49,16 +49,26 @@ expect() {
 }
 
 IPV6="--sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0"
+NO_IPV6="--sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.lo.disable_ipv6=1"
 
 expect healthy "no variable" "$IMAGE"
 expect healthy "an empty port and an empty host" -e DINIS_PORT= -e DINIS_HOST= "$IMAGE"
 expect healthy "another port" -e DINIS_PORT=9090 "$IMAGE"
+expect healthy "a port with a sign" -e DINIS_PORT=+9090 "$IMAGE"
 expect healthy "all interfaces and another port" -e DINIS_HOST=0.0.0.0 -e DINIS_PORT=9090 "$IMAGE"
 expect healthy "an address that is not loopback" --hostname dinis-test -e DINIS_HOST=dinis-test "$IMAGE"
-# shellcheck disable=SC2086 # IPV6 has more than one argument
-expect healthy "an IPv6 address" $IPV6 -e DINIS_HOST=::1 "$IMAGE"
-# shellcheck disable=SC2086
-expect healthy "an IPv6 address in brackets" $IPV6 -e DINIS_HOST='[::1]' -e DINIS_PORT=9090 "$IMAGE"
+# shellcheck disable=SC2086 # IPV6 and NO_IPV6 have more than one argument
+{
+    # DINIS listens on one address of a name, the IPv4 address if there is one
+    expect healthy "localhost with IPv6" $IPV6 -e DINIS_HOST=localhost "$IMAGE"
+    expect healthy "localhost without IPv6" $NO_IPV6 -e DINIS_HOST=localhost "$IMAGE"
+    expect healthy "an IPv6 address" $IPV6 -e DINIS_HOST=::1 "$IMAGE"
+    expect healthy "an IPv6 address in brackets" $IPV6 -e DINIS_HOST='[::1]' -e DINIS_PORT=9090 "$IMAGE"
+    expect healthy "all IPv6 interfaces" $IPV6 -e DINIS_HOST=:: "$IMAGE"
+    expect healthy "all IPv6 interfaces, a system without IPv6" $NO_IPV6 -e DINIS_HOST=:: "$IMAGE"
+    expect healthy "all IPv6 interfaces in brackets, a system without IPv6" $NO_IPV6 -e DINIS_HOST='[::]' "$IMAGE"
+    expect healthy "empty brackets" $NO_IPV6 -e DINIS_HOST='[]' "$IMAGE"
+}
 # The health check cannot see a flag. This case also shows that the check can fail.
 expect unhealthy "another port only as a flag" "$IMAGE" -port 9090
 

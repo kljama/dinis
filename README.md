@@ -650,7 +650,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 
 The value of a flag on the command line is first: DINIS then does not use the environment variable of that flag. An empty environment variable is the same as no variable.
 
-In a container, set the port and the listen address with `DINIS_PORT` and `DINIS_HOST`, not with the flags. The health check of the Docker image reads these variables, and it cannot see the flags: with `-port 9090`, Docker shows the container as `unhealthy`. The same applies to the port `0`.
+In a container, set the port and the listen address with `DINIS_PORT` and `DINIS_HOST`, not with the flags. The health check of the Docker image reads these variables, and it cannot see the flags: with `-port 9090`, Docker shows the container as `unhealthy`. The same applies to the port `0`. For `DINIS_HOST`, use an address and not a name that has an IPv4 and an IPv6 address: DINIS listens on only one of them, and the health check can ask the other one. (`localhost` works.)
 
 `DINIS_PORT`, `DINIS_MAX_METRIC_HOSTS` and `INFLUXDB3_RETENTION_DAYS` must be whole numbers. DINIS reads digits, with a sign before them or not: `60` is a whole number for DINIS, and `60d`, `60.0` and `0x3C` are not. At the start, DINIS checks each of these three variables, unless the flag of the variable is on the command line. It checks `INFLUXDB3_RETENTION_DAYS` also if the InfluxDB export is off. If DINIS cannot read a value, or if the value is a whole number that is too large or too small for the computer (for example, `99999999999999999999`), DINIS does not start, and the log gives the variable and the value.
 
@@ -658,7 +658,7 @@ DINIS also does not start if it cannot read the value of `-port`, `-max-metric-h
 
 ### Environment variables for Docker Compose
 
-In the Compose stack, DINIS always uses port 8080 in its container, and Nginx sends the requests to this port. The stack does not read `DINIS_PORT` from `.env`. To change the port for the browser, set `NGINX_HTTPS_PORT`.
+In the Compose stack, DINIS always uses port 8080 in its container, and Nginx sends the requests to this port. The stack does not read `DINIS_PORT` from `.env`. Do not change the port in an override file: Nginx does not follow it. To change the port for the browser, set `NGINX_HTTPS_PORT`.
 
 | Variable | Default | Description |
 |---|---|---|
