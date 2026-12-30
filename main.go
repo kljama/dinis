@@ -20,7 +20,9 @@ import (
 	"dinis/pkg/store"
 )
 
-const version = "1.0.0"
+// version is the version of DINIS, or the next one with "-dev" between two versions. CI
+// compares it with the first section of CHANGELOG.md.
+const version = "1.1.0"
 
 func envOrDefault(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {

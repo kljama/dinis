@@ -214,7 +214,7 @@ The stack has four containers and two start jobs:
 
 #### Update
 
-Get the new version, and make the containers again:
+Read the part "Before you update" of the new version in [CHANGELOG.md](CHANGELOG.md). Then get the new version, and make the containers again:
 
 ```bash
 git pull &&
@@ -223,6 +223,8 @@ docker compose build --pull &&
 docker compose up -d --force-recreate
 ```
 
+- `git pull` gets the newest state of the branch `main`. To use only published versions, run `git fetch --tags && git checkout v1.1.0` (with the number of the version) in place of `git pull`. `git checkout main` goes back to the branch.
+- To see the version that runs, use `docker compose exec dinis dinis -version`.
 - If a command stops with an error, the commands after it do not run. For example, `git pull` can stop if you changed a file of the repository. Correct the problem, then run all commands again.
 - Do not use only `git pull` and `docker compose up -d`. DINIS then continues to run from the old image, and Nginx can continue to use its old configuration. Docker shows no message about it.
 - The Docker volumes stay: the hosts, the aliases, the settings, and the probe results in InfluxDB. The files in `NGINX_CERT_DIR` and your `.env` also stay.
@@ -832,6 +834,8 @@ Use option A if possible.
 
 ## Security
 
+To report a vulnerability, refer to [SECURITY.md](SECURITY.md).
+
 The default settings are for a safe test network. Before you use DINIS on a different network, do these steps:
 
 - **Set `DINIS_API_TOKEN`.** If you do not set a token, all persons who can connect to the dashboard can change the CIDRs, the exclusions, and the settings. They can also make DINIS ping any address.
@@ -913,6 +917,8 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 
 ```
 .
+├── CHANGELOG.md          # The changes of each version, and what to do before an update
+├── SECURITY.md           # How to report a vulnerability
 ├── main.go               # Entry point. Reads the flags and the environment variables, and connects the components.
 ├── Dockerfile            # Multi-stage build with an Alpine runtime image
 ├── .dockerignore         # The Docker build gets only go.mod, the Go files of this directory, and pkg/
