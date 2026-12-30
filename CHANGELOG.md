@@ -10,41 +10,44 @@ The first published version. Earlier states of DINIS had no release, and all of 
 
 ### Before you update
 
-Do the steps of [Update](README.md#update) in the README. Then your hosts, settings and probe results stay. These changes can need an action:
+Do the steps of [Update](README.md#update) in the README. Your hosts, settings and probe results stay (for a data file that is not in `/data`, read the item about `DINIS_DATA` first). These changes can need an action:
 
 **Docker Compose**
 
-- **Look for unknown InfluxDB tokens.** Before, each system that could connect to port 8181 could get an admin token of InfluxDB without authentication. The update closes this, but a token that another person already has still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
-- **Change your `.env`.** An update does not change this file, and the old values are less safe. Compare it with the new `.env.example`:
+- **Close port 8888, and look for unknown InfluxDB tokens.** Explorer on port 8888 has no login and uses the admin token. With an old `.env`, this port usually stays open for all systems in the network after the update, and each person who can connect has admin access to InfluxDB. Set the values of the next item. A person who could connect to port 8888 or 8181 before can also have an admin token that still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
+- **Change your `.env`.** An update does not change this file. Compare it with the new `.env.example`:
   - `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888`: only programs on the server can connect. For a Grafana on another system, refer to [Access from other systems](README.md#access-from-other-systems).
   - `DINIS_TRUSTED_PROXIES=172.30.0.0/24`: the old value `docker` trusts all private addresses.
-- **`DINIS_DATA` must be in `/data`.** If it is not, DINIS does not start. DINIS now runs without root, and the new job `dinis-data` changes the owner of the data at the update.
+- **`DINIS_DATA` must be in `/data`.** If it is not, DINIS does not start. DINIS now runs without root, and the new job `dinis-data` changes the owner of the data at the update. If your data file is in another directory, copy it into the volume before the update, while the old containers run. Then set `DINIS_DATA=/data/dinis.json` (with the name of your file):
+  ```bash
+  docker compose exec dinis sh -c 'cp <old directory>/*.json /data/'
+  ```
+- **Remove `network_mode: host` from the `dinis` service**, if you added it (a comment of the old `docker-compose.yml` had this option). The container does not start with it now.
 - `DINIS_PORT` in `.env` has no effect now. The ports for the browser are `NGINX_HTTPS_PORT` and `NGINX_HTTP_PORT`.
 
 **All installations**
 
-- **DINIS does not start with a wrong value.** Before, it ignored the value or used the default. This applies to:
-  - a number that is not a whole number in `DINIS_PORT`, `DINIS_MAX_METRIC_HOSTS` or `INFLUXDB3_RETENTION_DAYS` (for example `60d`)
-  - a port that is not in the range 0 to 65535
-  - an invalid address in the allowed client IPs or in the trusted proxies
-  - a list of allowed hosts or allowed client IPs that has a value but no item (for example `,`)
-- **DINIS removes IPv6 targets at the start.** It cannot probe them, and they always had the status `DOWN`. The log has a line for each one. A configuration file with an IPv6 target is not valid.
+- **DINIS does not start with some wrong values that it accepted before:**
+  - `DINIS_PORT`, `DINIS_MAX_METRIC_HOSTS` or `INFLUXDB3_RETENTION_DAYS` is not a whole number, for example `60d`. Before, DINIS used the default. With such a number of days, the `influxdb3` container also does not start, and its log has the reason.
+  - An address in the allowed client IPs or in the trusted proxies is not valid. Before, DINIS ignored the address.
+  - The allowed client IPs or the allowed hosts have a value but no item, for example `,`. Before, such a list of client IPs let all clients in, and such a list of hosts refused all names apart from the local ones.
+- **DINIS removes IPv6 targets at the start.** It cannot probe them: an enabled one had the status `DOWN`. The log has a line for each one. A configuration file with an IPv6 target is not valid.
 - **The dashboard does not read the API token from its URL** (`?token=`). Enter the token in the dialog. If you used such a URL, a log can have the token: set a new one.
 - **DINIS refuses changes from pages of other sites.** Add the address of such a page to `DINIS_ALLOWED_ORIGINS`. Behind your own reverse proxy, refer to [Requests from other web pages](README.md#requests-from-other-web-pages).
 - A build from the source code needs Go 1.27.5 or a later version.
 
 **Programs that use the API**
 
-- `400` for a wrong `page`, `limit` or `window` (for example `window=7d`: use `168h`), and for data after the JSON value of a request body. Before, DINIS used the default or ignored the data.
+- `400` for a wrong `page`, `limit` or `window` (for example `window=7d`: use `168h`), for data after the JSON value of a request body, and for an optional body that is not valid JSON (for example of `POST /api/discovery/run`). Before, DINIS used the default or ignored the data.
 - `400` for an alias, a description or a name with more than 255 characters, and for notes or a reason with more than 2000 characters.
 - `404` for the alias or the notes of a host that DINIS does not monitor.
 
 ### Security
 
-- A client without a token cannot get an admin token of InfluxDB. (#47, #48)
+- InfluxDB on port 8181 does not give an admin token to a client without a token. Before, the first client that asked got one with full access. (#47, #48)
 - DINIS runs without root, without capabilities, and with a read-only file system in its container. (#50)
 - DINIS refuses changes that a page of another site sends through the browser of an operator. (#16, #20, #22)
-- An invalid or empty access filter does not let all clients in. (#16, #23)
+- DINIS does not start with a filter for client IPs that has an invalid address, or a value but no item. Before, such a filter could let all clients in. (No value is still no filter.) (#16, #23)
 - Nginx replaces the `X-Forwarded-For` header of the client, so a client cannot pass the filter for client IPs with it. (#16)
 - The dashboard loads no file from other sites (before: fonts from Google), and it has a Content-Security-Policy. (#42)
 - The API token and the query string of a page do not get into the access log of Nginx. (#39, #40)
