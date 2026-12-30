@@ -35,6 +35,51 @@ if [ -n "$DAYS" ]; then
   LIMITS="--gen1-lookback-duration=${DAYS}d --query-file-limit=$FILES"
 fi
 
+# InfluxDB gives an admin token with the name "_admin" to the first client that asks for it, and
+# it does not check the client. The token of the file has the name "admin" and does not stop
+# this: each system that can connect to InfluxDB could get full access. So this script makes
+# "_admin" itself and does not keep it. After that, InfluxDB refuses such a request.
+#
+# For this, InfluxDB starts one time on an address that only this container can use. It cannot
+# get the name "_admin" for the token of the file: with data from an earlier version of this
+# script, InfluxDB then does not start, because two names have the same token.
+DONE=/var/lib/influxdb3/data/.dinis-admin-token-made
+make_admin_token() {
+  ADDRESS=127.0.0.1:8182
+  influxdb3 serve \
+    --node-id="${INFLUXDB3_NODE_ID:-dinis-node}" \
+    --object-store=file \
+    --data-dir=/var/lib/influxdb3/data \
+    --admin-token-file="$FILE" \
+    $LIMITS \
+    --http-bind="$ADDRESS" &
+  SERVER=$!
+  trap 'kill -TERM "$SERVER" 2>/dev/null; wait "$SERVER"; exit 143' TERM INT
+  STATUS=000
+  TRIES=0
+  # 000: InfluxDB does not listen yet
+  while [ "$STATUS" = 000 ] && [ "$TRIES" -lt 120 ] && kill -0 "$SERVER" 2>/dev/null; do
+    STATUS=$(curl --noproxy '*' -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://$ADDRESS/api/v3/configure/token/admin") || true
+    [ "$STATUS" != 000 ] || sleep 0.5
+    TRIES=$((TRIES + 1))
+  done
+  kill -TERM "$SERVER" 2>/dev/null
+  wait "$SERVER"
+  trap - TERM INT
+  case "$STATUS" in
+    201)
+      : > "$DONE"
+      echo "influxdb3: made the admin token \"_admin\" and did not keep it. No client can make it now."
+      ;;
+    409)
+      echo "influxdb3: WARNING: InfluxDB has an admin token \"_admin\" that this script did not make. A client that is not known can have it. Refer to \"Unknown admin tokens in InfluxDB\" in the README." >&2
+      ;;
+    *)
+      echo "influxdb3: WARNING: cannot make the admin token \"_admin\" (status $STATUS). Each client that can connect to InfluxDB can possibly make it and get full access. The next start tries again." >&2
+      ;;
+  esac
+}
+
 # $LIMITS has no quotes below: it is two arguments, or none
 if [ -n "${INFLUXDB3_TOKEN:-}" ]; then
   mkdir -p /var/lib/influxdb3
@@ -47,6 +92,7 @@ if [ -n "${INFLUXDB3_TOKEN:-}" ]; then
     echo "influxdb3: cannot write the token file $FILE." >&2
     exit 1
   }
+  [ -e "$DONE" ] || make_admin_token
   exec influxdb3 serve \
     --node-id="${INFLUXDB3_NODE_ID:-dinis-node}" \
     --object-store=file \

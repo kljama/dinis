@@ -797,7 +797,37 @@ The default settings are for a safe test network. Before you use DINIS on a diff
 - **Protect InfluxDB.**
   - Set a strong `INFLUXDB3_TOKEN`. Do not use the placeholder from `.env.example`.
   - Docker publishes port 8181 on all interfaces. If you do not set a token, InfluxDB accepts reads and writes without authentication.
+  - After an update from an earlier version, look for unknown admin tokens. Refer to [Unknown admin tokens in InfluxDB](#unknown-admin-tokens-in-influxdb).
 - **Limit the access to port 8888.** The InfluxDB Explorer has no login, and its configured connection uses the admin token.
+
+### Unknown admin tokens in InfluxDB
+
+InfluxDB gives an admin token with the name `_admin` to the first client that asks for it, without authentication. In earlier versions of the Compose stack, each system that could connect to port 8181 could get full access to InfluxDB in this way, also if `INFLUXDB3_TOKEN` was set. Now the `influxdb3` service makes this token itself at its first start and does not keep it. InfluxDB then refuses such a request.
+
+If a client already made the token before the update, that client still has access. The log then has a warning at each start:
+
+```bash
+docker compose logs influxdb3 | grep "influxdb3: WARNING"
+```
+
+If you see the warning about `_admin`, do these steps:
+
+1. Make a new `_admin` token and do not keep it. The old one then does not work. Type `yes` and press Enter, also if you see no question:
+   ```bash
+   docker compose exec influxdb3 sh -c 'influxdb3 create token --admin --regenerate --token "$INFLUXDB3_TOKEN" > /dev/null && touch /var/lib/influxdb3/data/.dinis-admin-token-made'
+   ```
+2. Show all tokens. Only `admin` (the token of `INFLUXDB3_TOKEN`), `_admin`, and tokens that you made must be there:
+   ```bash
+   docker compose exec influxdb3 sh -c 'influxdb3 show tokens --token "$INFLUXDB3_TOKEN"'
+   ```
+3. Delete each unknown token:
+   ```bash
+   docker compose exec influxdb3 sh -c 'influxdb3 delete token --token-name <name> --token "$INFLUXDB3_TOKEN"'
+   ```
+
+If you made the `_admin` token yourself and use it, step 1 also stops your token. Use the token of `INFLUXDB3_TOKEN` in its place.
+
+If `INFLUXDB3_TOKEN` is empty, InfluxDB has no authentication, and this section does not apply.
 
 ### Files and scripts of the dashboard
 

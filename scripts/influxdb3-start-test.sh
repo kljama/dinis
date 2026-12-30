@@ -117,7 +117,10 @@ if [ "$got" = "$want" ]; then
 else
     fail "a start without a token makes no token file"
 fi
-mkdir -p "$(dirname "$TOKEN_FILE")"
+mkdir -p "$(dirname "$TOKEN_FILE")/data"
+# With this file, the script does not start InfluxDB a first time to make the token "_admin".
+# scripts/influxdb3-token-test.sh tests that part with a real InfluxDB.
+: > "$(dirname "$TOKEN_FILE")/data/.dinis-admin-token-made"
 # with_token <token> <token in the JSON file> <node>: a start with a token and a node name
 with_token() {
     # A file from an earlier start of the same container, with a mode that is too wide
