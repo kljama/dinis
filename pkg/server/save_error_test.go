@@ -18,7 +18,7 @@ import (
 // other part of a save error can have the path of the data file.
 func TestSaveErrorAnswer(t *testing.T) {
 	const start = "DINIS cannot save the change"
-	const end = ", and it did not make the change. The log of DINIS has the full error."
+	const end = ", and it did not make the change. Refer to the log of DINIS."
 	const dir = "/secret/dir"
 	const tmp = dir + "/dinis.json.tmp"
 
@@ -58,7 +58,7 @@ func TestSaveErrorAnswerForAFullDisk(t *testing.T) {
 		t.Skipf("this system has another text for ENOSPC: %q", syscall.ENOSPC.Error())
 	}
 	err := fmt.Errorf("failed to write tmp file: %w", &fs.PathError{Op: "write", Path: "/data/dinis.json.tmp", Err: syscall.ENOSPC})
-	want := "DINIS cannot save the change (no space left on device), and it did not make the change. The log of DINIS has the full error."
+	want := "DINIS cannot save the change (no space left on device), and it did not make the change. Refer to the log of DINIS."
 	if got := saveErrorAnswer(err); got != want {
 		t.Errorf("saveErrorAnswer gives %q, expected %q", got, want)
 	}
@@ -101,12 +101,14 @@ func TestLoggedPath(t *testing.T) {
 // start a new line in the log. (The handler of /api/hosts/ does not look at the text after
 // the action of a path, so a request with such a path can get to a save.)
 func TestWriteSaveErrorWritesOneLineToTheLog(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
 	logged := captureLog(t)
 	saveErr := fmt.Errorf("failed to write tmp file: %w", &fs.PathError{Op: "write", Path: "/data/dinis.json.tmp", Err: syscall.ENOSPC})
 	req := httptest.NewRequest(http.MethodPut, "/api/hosts/192.0.2.5/meta/%0A2026%2F12%2F29%20%5BDINIS%5D%20a%20line%20of%20the%20client", nil)
 	rec := httptest.NewRecorder()
 
-	writeSaveError(rec, req, saveErr)
+	srv.writeSaveError(rec, req, saveErr)
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("expected 500, got %d", rec.Code)

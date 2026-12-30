@@ -104,7 +104,7 @@ DINIS keeps its data in these locations:
 
 - **Data file.** This JSON file contains the CIDRs, the exclusion rules, the discovered hosts, the host aliases and notes, and the settings. It also contains the time of the last reply of each host. DINIS saves these times each 5 minutes and when it stops. Thus, after a restart, DINIS shows when each host replied last.
 
-  If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). For each such request, DINIS writes a line with the full error to its log. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
+  If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). DINIS writes the request and the full error to its log. If more such requests come, DINIS does not write a line for each one: it writes one line each minute, with the number of these requests and with the last one. It does the same if it cannot write the alert state file. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
 - **Alert state file.** This file is in the same directory as the data file. Its name is the name of the data file with `.alerts.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.alerts.json`. The file contains:
   - The active alerts and their acknowledgements.
   - The last 500 resolved alerts. Each host has a maximum of 20 of these alerts. Thus a host with frequent outages cannot remove the alerts of all other hosts from the history.
@@ -375,8 +375,8 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 | Parameter | Values |
 |---|---|
-| `page` | The page number. The first page is 1. A page after the last page contains no hosts. For a value that is not a whole number of 1 or more, and for a number that is too large for the computer (for example, `99999999999999999999`), DINIS returns `400`. |
-| `limit` | The number of hosts on each page. The default is 50. The maximum is 500: a larger number gives 500. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. This is the same for the `limit` of `/api/outliers` and `/api/alerts/history`. |
+| `page` | The page number. The first page is 1. A page after the last page contains no hosts. If the parameter has no value, DINIS uses 1. For another value that is not a whole number of 1 or more, and for a number that is too large for the computer (for example, `99999999999999999999`), DINIS returns `400`. |
+| `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500: a larger number gives 500, if it is not too large for the computer. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. The maximum and the wrong values are the same for the `limit` of `/api/outliers` (default 50) and of `/api/alerts/history` (default 100). |
 | `status` | `all`, `up`, `down` (not acknowledged), `ack` (acknowledged `DOWN` hosts), `pending`, `excluded` |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss` |
