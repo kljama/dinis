@@ -106,12 +106,13 @@ check "HTTP/1.0 without a Host header: nginx sends its server name" \
     --http1.0 -H "Host:" https://127.0.0.1/api/summary
 
 # check_log <description> <Referer header> <Referer in the log>: the request has a query
-# string. nginx writes the line after it sent the answer, so the test waits for it.
+# string. nginx writes the line after it sent the answer, so the test waits for the line with
+# the user agent "test". The line of an earlier request can still come into the empty file.
 check_log() {
     : > /tmp/access.log
     curl -sk -m 5 -o /dev/null --http1.1 -A test -H "Referer: $2" "https://127.0.0.1/api/summary?ticket=SECRET" || true
     i=0
-    until [ -s /tmp/access.log ] || [ "$i" -ge 20 ]; do i=$((i + 1)); sleep 0.1; done
+    until grep -q -F "\"test\"" /tmp/access.log || [ "$i" -ge 20 ]; do i=$((i + 1)); sleep 0.1; done
     got=$(cat /tmp/access.log)
     want="\"GET /api/summary HTTP/1.1\" 200 [0-9]* \"$3\" \"test\" "
     if printf "%s\n" "$got" | grep -q -e "$want" && ! printf "%s\n" "$got" | grep -q SECRET; then

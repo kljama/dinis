@@ -19,9 +19,9 @@ import (
 )
 
 // DINIS does not start with an access list that has an invalid item, or with a port that is
-// not in the range of a port. It checks these values
-// before it opens the data file: a start that DINIS refuses must not make or change the data
-// file. Before, DINIS made the data directory and the data file, and then it stopped.
+// not in the range of a port. It checks these values before it opens the data file: a start
+// that DINIS refuses must not make or change the data file. Before, DINIS made the data
+// directory and the data file, and then it stopped.
 //
 // main ends the process, so the test runs it in a new process: the test binary starts
 // again, and this test calls main there.

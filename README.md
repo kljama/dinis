@@ -375,8 +375,8 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 | Parameter | Values |
 |---|---|
-| `page` | The page number. The first page is 1. A page after the last page contains no hosts. For a value that is not a whole number of 1 or more, DINIS returns `400`. |
-| `limit` | The number of hosts on each page. The default is 50. The maximum is 500: a larger number gives 500. For a value that is not a whole number of 1 or more, DINIS returns `400`. This is the same for the `limit` of `/api/outliers` and `/api/alerts/history`. |
+| `page` | The page number. The first page is 1. A page after the last page contains no hosts. For a value that is not a whole number of 1 or more, and for a number that is too large for the computer (for example, `99999999999999999999`), DINIS returns `400`. |
+| `limit` | The number of hosts on each page. The default is 50. The maximum is 500: a larger number gives 500. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. This is the same for the `limit` of `/api/outliers` and `/api/alerts/history`. |
 | `status` | `all`, `up`, `down` (not acknowledged), `ack` (acknowledged `DOWN` hosts), `pending`, `excluded` |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss` |
