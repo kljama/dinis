@@ -207,6 +207,7 @@ The stack has four containers and one start job:
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
 - When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
+- If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`.
 - Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, the Go image of the build is too old. Docker can have it from an earlier build: get the new images and build again with `docker compose build --pull`, then run `docker compose up -d`. If the message comes again, the registry that your Docker uses (for example a mirror) does not have the new Go image yet.
 
 #### Update
@@ -650,7 +651,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 
 The value of a flag on the command line is first: DINIS then does not use the environment variable of that flag. An empty environment variable is the same as no variable.
 
-In a container, set the port and the listen address with `DINIS_PORT` and `DINIS_HOST`, not with the flags. The health check of the Docker image reads these variables, and it cannot see the flags: with `-port 9090`, Docker shows the container as `unhealthy`. The same applies to the port `0`. For `DINIS_HOST`, use an address and not a name that has an IPv4 and an IPv6 address: DINIS listens on only one of them, and the health check can ask the other one. (`localhost` works.)
+In a container, set the port and the listen address with `DINIS_PORT` and `DINIS_HOST`, not with the flags. The health check of the Docker image reads these variables, and it cannot see the flags: if the port of `-port` is not the port of `DINIS_PORT`, Docker shows the container as `unhealthy`. The same applies to the port `0`. For `DINIS_HOST`, use an address and not a name that has an IPv4 and an IPv6 address: DINIS listens on only one of them, and the health check can ask the other one. (`localhost` works.)
 
 `DINIS_PORT`, `DINIS_MAX_METRIC_HOSTS` and `INFLUXDB3_RETENTION_DAYS` must be whole numbers. DINIS reads digits, with a sign before them or not: `60` is a whole number for DINIS, and `60d`, `60.0` and `0x3C` are not. At the start, DINIS checks each of these three variables, unless the flag of the variable is on the command line. It checks `INFLUXDB3_RETENTION_DAYS` also if the InfluxDB export is off. If DINIS cannot read a value, or if the value is a whole number that is too large or too small for the computer (for example, `99999999999999999999`), DINIS does not start, and the log gives the variable and the value.
 
