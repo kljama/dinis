@@ -244,6 +244,11 @@ jobs:
         # DINIS and the start script must get the same number from INFLUXDB3_RETENTION_DAYS
         run: scripts/influxdb3-start-test.sh
 
+      - name: Test the Admin Tokens of InfluxDB
+        # With a real InfluxDB: a client without a token must not get an admin token, also not
+        # during the start and not with data from an earlier version
+        run: scripts/influxdb3-token-test.sh
+
       - name: Validate Docker Compose Config
         run: docker compose config
 

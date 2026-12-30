@@ -117,9 +117,13 @@ if [ "$got" = "$want" ]; then
 else
     fail "a start without a token makes no token file"
 fi
-mkdir -p "$(dirname "$TOKEN_FILE")"
+mkdir -p "$(dirname "$TOKEN_FILE")/data"
 # with_token <token> <token in the JSON file> <node>: a start with a token and a node name
 with_token() {
+    # With this file, the script does not start InfluxDB a first time to make the token "_admin".
+    # scripts/influxdb3-token-test.sh tests that part with a real InfluxDB.
+    mkdir -p "$(dirname "$TOKEN_FILE")/data/$3"
+    : > "$(dirname "$TOKEN_FILE")/data/$3/.dinis-admin-token-made"
     # A file from an earlier start of the same container, with a mode that is too wide
     echo old > "$TOKEN_FILE"
     chmod 0644 "$TOKEN_FILE"
@@ -136,6 +140,13 @@ with_token() {
 }
 with_token apiv3_test apiv3_test node-2
 with_token "apiv3_a\"b\\z" "apiv3_a\\\"b\\\\z" "node 2"
+
+# The stand-in ends immediately, as an InfluxDB that does not start. The script must say that
+# it did not make "_admin", and it must then start InfluxDB in the usual way.
+check "InfluxDB does not start for the token _admin" 0 \
+    "started: [serve] [--node-id=node-3] [--object-store=file] [--data-dir=/var/lib/influxdb3/data] [--admin-token-file=$TOKEN_FILE] [--gen1-lookback-duration=60d] [--query-file-limit=17280] [--http-bind=127.0.0.1:8182]influxdb3: WARNING: cannot make the admin token \"_admin\" (status 000). Each client that can connect to InfluxDB can possibly make it and get full access. The next start tries again.
+started: [serve] [--node-id=node-3] [--object-store=file] [--data-dir=/var/lib/influxdb3/data] [--admin-token-file=$TOKEN_FILE] [--gen1-lookback-duration=60d] [--query-file-limit=17280] [--disable-authz] [health,ping]" \
+    INFLUXDB3_TOKEN=apiv3_test INFLUXDB3_NODE_ID=node-3
 
 # no_token_file <description> [NAME=value ...]: the script cannot write the token file, so
 # it must not start InfluxDB. Its message is the last line: before it, a command that failed
