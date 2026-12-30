@@ -411,11 +411,24 @@ func TestCORSAndSecurityHeaders(t *testing.T) {
 	if rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
 		t.Errorf("expected X-Frame-Options: SAMEORIGIN")
 	}
-	// With this value, the Referer header of a browser has no path and no query string. With
+	// With this value, the Referer header of a browser has at most the origin of the page. With
 	// strict-origin-when-cross-origin, a request to DINIS had the full URL of the page: for a
 	// page with ?token= in its URL, a proxy could write the token to its log for each request.
-	if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin" {
-		t.Errorf("expected Referrer-Policy: strict-origin, got %q", got)
+	// The page at / is the one that decides for a browser. The last request gets 403.
+	for _, probe := range []struct{ method, path, origin string }{
+		{http.MethodGet, "/api/summary", ""},
+		{http.MethodGet, "/", ""},
+		{http.MethodOptions, "/api/settings", "https://malicious-site.com"},
+	} {
+		req := httptest.NewRequest(probe.method, probe.path, nil)
+		if probe.origin != "" {
+			req.Header.Set("Origin", probe.origin)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin" {
+			t.Errorf("%s %s (status %d): expected Referrer-Policy: strict-origin, got %q", probe.method, probe.path, rec.Code, got)
+		}
 	}
 
 	// 2. Localhost Origin

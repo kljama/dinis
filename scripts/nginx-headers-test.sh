@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests the proxy headers that nginx sends to DINIS.
+# Tests the proxy headers that nginx sends to DINIS, and the access log of nginx.
 #
 # DINIS reads the host and the address of the client from these headers. It uses them for
 # the client IP filter (DINIS_ALLOWED_CLIENT_IPS), for the host filter (DINIS_ALLOWED_HOSTS),
@@ -9,6 +9,8 @@
 #   - nginx sends the host of the client with its port.
 #   - nginx sends the address that it sees, and not an X-Forwarded-For or X-Real-IP header
 #     of the client.
+# A URL can have a credential in its query string. The test makes sure that the access log
+# has no query string, not of the request and not of the Referer header.
 #
 # The test needs Docker and jq. It uses the images of docker-compose.yml. Its containers and
 # its temporary certificate are removed at the end.
@@ -48,10 +50,12 @@ rm -f /etc/nginx/conf.d/*
 cp /repo/conf.d/*.conf /etc/nginx/conf.d/
 # The echo server takes the place of DINIS. An IP address needs no DNS resolver.
 sed -i "s#http://dinis:8080#http://127.0.0.1:8080#" /etc/nginx/conf.d/default.conf
-sed -i "s#access_log .*;#access_log off;#" /etc/nginx/nginx.conf
+# In the image, the access log is the output of the container. The test reads it from a file.
+sed -i "s#access_log  */var/log/nginx/access.log#access_log /tmp/access.log#" /etc/nginx/nginx.conf
 cat > /etc/nginx/conf.d/zz-echo.conf <<"EOF"
 server {
     listen 127.0.0.1:8080;
+    access_log off;
     location / {
         default_type text/plain;
         return 200 "host=[$http_host] forwarded-host=[$http_x_forwarded_host] forwarded-for=[$http_x_forwarded_for] real-ip=[$http_x_real_ip]";
@@ -101,9 +105,36 @@ check "HTTP/1.0 without a Host header: nginx sends its server name" \
     "host=[_] forwarded-host=[_]" \
     --http1.0 -H "Host:" https://127.0.0.1/api/summary
 
+# check_log <description> <Referer header> <Referer in the log>: the request has a query
+# string. nginx writes the line after it sent the answer, so the test waits for the line with
+# the user agent "test". The line of an earlier request can still come into the empty file.
+check_log() {
+    : > /tmp/access.log
+    curl -sk -m 5 -o /dev/null --http1.1 -A test -H "Referer: $2" "https://127.0.0.1/api/summary?ticket=SECRET" || true
+    i=0
+    until grep -q -F "\"test\"" /tmp/access.log || [ "$i" -ge 20 ]; do i=$((i + 1)); sleep 0.1; done
+    got=$(cat /tmp/access.log)
+    want="\"GET /api/summary HTTP/1.1\" 200 [0-9]* \"$3\" \"test\" "
+    if printf "%s\n" "$got" | grep -q -e "$want" && ! printf "%s\n" "$got" | grep -q SECRET; then
+        echo "ok    access log: $1"
+    else
+        echo "FAIL  access log: $1"
+        echo "      expected: $want"
+        echo "      received: $got"
+        fail=1
+    fi
+}
+# With no text after the colon, curl sends no Referer header
+check_log "no Referer header" "" "-"
+check_log "a Referer header with no query string" "https://dinis.example:8443/a/b" "https://dinis.example:8443/a/b"
+check_log "a Referer header with a query string" "https://dinis.example/a?token=SECRET" "https://dinis.example/a"
+check_log "a Referer header with two question marks" "https://dinis.example/?a=1?token=SECRET" "https://dinis.example/"
+check_log "a Referer header with a fragment" "https://dinis.example/#token=SECRET" "https://dinis.example/"
+check_log "a Referer header with only a query string" "?token=SECRET" ""
+
 if [ "$fail" -ne 0 ]; then
-    echo "nginx does not send the correct proxy headers to DINIS"
+    echo "the proxy headers or the access log of nginx are not correct"
     exit 1
 fi
-echo "nginx sends the correct proxy headers to DINIS"
+echo "the proxy headers and the access log of nginx are correct"
 '

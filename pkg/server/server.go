@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -1884,7 +1885,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	// The Referer header of a browser then has only the origin of the page, not its query string
+	// The Referer header of a browser then has at most the origin of the page, not its query string
 	w.Header().Set("Referrer-Policy", "strict-origin")
 
 	// Public health check for Docker and Kubernetes: no authentication, no client filters
@@ -2132,6 +2133,29 @@ func writeJSONBytes(w http.ResponseWriter, status int, body []byte) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// queryNumber returns the number in the query parameter name (page, limit): a whole number,
+// 1 or more. A parameter that is not in the request or that has no value gives fallback. For
+// each other value, queryNumber sends the answer 400 and returns false.
+func queryNumber(w http.ResponseWriter, r *http.Request, name string, fallback int) (int, bool) {
+	value := r.URL.Query().Get(name)
+	if value == "" {
+		return fallback, true
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("The query parameter %s must be a whole number from 1 to %d", name, math.MaxInt))
+		return 0, false
+	}
+	return n, true
+}
+
+// queryLimit returns the query parameter limit (queryNumber). A number over the maximum
+// gives the maximum.
+func queryLimit(w http.ResponseWriter, r *http.Request, fallback int) (int, bool) {
+	limit, ok := queryNumber(w, r, "limit", fallback)
+	return min(limit, maxPaginationLimit), ok
 }
 
 // saveErrorAnswer returns the text of the 500 answer for a change that DINIS cannot save.
@@ -2452,6 +2476,14 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	page, ok := queryNumber(w, r, "page", 1)
+	if !ok {
+		return
+	}
+	limit, ok := queryLimit(w, r, 50)
+	if !ok {
+		return
+	}
 	pageStr := r.URL.Query().Get("page")
 	limitStr := r.URL.Query().Get("limit")
 	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
@@ -2586,22 +2618,6 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	total := len(filtered)
-	page := 1
-	limit := 50
-
-	if pageStr != "" {
-		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
-			page = p
-		}
-	}
-	if limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
-			limit = l
-			if limit > maxPaginationLimit {
-				limit = maxPaginationLimit
-			}
-		}
-	}
 
 	// A page after the last page is empty. The comparison comes before the multiplication:
 	// with a very large page number, (page-1)*limit overflows to 0 or to a negative number.
@@ -2746,14 +2762,9 @@ func (s *Server) handleOutliers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tsStore := s.coord.pinger.GetTimeseriesStore()
-	limit := 50
-	if lStr := r.URL.Query().Get("limit"); lStr != "" {
-		if l, err := strconv.Atoi(lStr); err == nil && l > 0 {
-			limit = l
-			if limit > maxPaginationLimit {
-				limit = maxPaginationLimit
-			}
-		}
+	limit, ok := queryLimit(w, r, 50)
+	if !ok {
+		return
 	}
 
 	body, err := s.coord.cachedSnapshotJSON("outliers:"+strconv.Itoa(limit), func() interface{} {
@@ -2823,9 +2834,12 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 		windowStr := r.URL.Query().Get("window")
 		windowDur := 1 * time.Hour
 		if windowStr != "" {
-			if d, err := time.ParseDuration(windowStr); err == nil && d > 0 {
-				windowDur = d
+			d, err := time.ParseDuration(windowStr)
+			if err != nil || d <= 0 {
+				writeError(w, http.StatusBadRequest, "The query parameter window must be a duration of more than 0, for example 30m, 24h, or 168h for 7 days (there is no unit for days)")
+				return
 			}
+			windowDur = d
 		}
 		if windowDur > 2*time.Hour && s.coord.influxQuery != nil {
 			if maxWindow := s.coord.maxHistoryWindow(); windowDur > maxWindow {
@@ -3236,14 +3250,9 @@ func (s *Server) handleAlertHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	limit := 100
-	if lStr := r.URL.Query().Get("limit"); lStr != "" {
-		if l, err := strconv.Atoi(lStr); err == nil && l > 0 {
-			limit = l
-			if limit > maxPaginationLimit {
-				limit = maxPaginationLimit
-			}
-		}
+	limit, ok := queryLimit(w, r, 100)
+	if !ok {
+		return
 	}
 	history := s.coord.alerts.GetAlertHistory(limit)
 	writeJSON(w, http.StatusOK, history)

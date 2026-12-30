@@ -18,9 +18,10 @@ import (
 	"time"
 )
 
-// DINIS does not start with an access list that has an invalid item. It checks the lists
-// before it opens the data file: a start that DINIS refuses must not make or change the data
-// file. Before, DINIS made the data directory and the data file, and then it stopped.
+// DINIS does not start with an access list that has an invalid item, or with a port that is
+// not in the range of a port. It checks these values before it opens the data file: a start
+// that DINIS refuses must not make or change the data file. Before, DINIS made the data
+// directory and the data file, and then it stopped.
 //
 // main ends the process, so the test runs it in a new process: the test binary starts
 // again, and this test calls main there.
@@ -56,6 +57,12 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 			`Invalid client IP filter (-allowed-client-ips, DINIS_ALLOWED_CLIENT_IPS): the value " " has no item`},
 		{"allowed hosts with no item", []string{"-allowed-hosts", " , "},
 			`Invalid allowed hosts (-allowed-hosts, DINIS_ALLOWED_HOSTS): the value " , " has no item`},
+		// A port that no system has. Before, DINIS made the data file, and then it could
+		// not listen. The last -port on the command line is the one that DINIS uses.
+		{"port that is too large", []string{"-port", "65536"},
+			"Invalid port (-port, DINIS_PORT): 65536 is not in the range 0 to 65535"},
+		{"negative port", []string{"-port", "-1"},
+			"Invalid port (-port, DINIS_PORT): -1 is not in the range 0 to 65535"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
@@ -498,6 +505,16 @@ func TestVersionWorksWithAWrongEnvironmentVariable(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if want := "DINIS ICMP Network Monitor v" + version; err != nil || !strings.Contains(string(out), want) {
 		t.Errorf("expected the exit code 0 and the text %q, got %v: %s", want, err, out)
+	}
+}
+
+// The two limits of the range are ports that DINIS accepts. With the port 0, the system
+// gives DINIS a free port.
+func TestCheckPort(t *testing.T) {
+	for port, ok := range map[int]bool{-1: false, 0: true, 1: true, 8080: true, 65535: true, 65536: false} {
+		if err := checkPort(port); (err == nil) != ok {
+			t.Errorf("checkPort(%d) = %v; expected that DINIS accepts the port: %v", port, err, ok)
+		}
 	}
 }
 

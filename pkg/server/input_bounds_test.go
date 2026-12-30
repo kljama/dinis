@@ -70,6 +70,77 @@ func TestHostsPageBeyondTheEndIsEmpty(t *testing.T) {
 	}
 }
 
+// DINIS refuses a query parameter that it cannot read with 400, and the answer names the
+// parameter. Before, it used the default and said nothing: page=abc gave the first page, and
+// window=7d (a Go duration has no unit for days) gave the history of 1 hour.
+func TestQueryParameterThatDINISCannotReadIsRefused(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	addStaticHosts(coord, "10.0.0.1")
+
+	// In a query, a plus sign is a space, so "+1" is " 1"
+	wrongNumbers := []string{"abc", "0", "-1", "1.5", "+1", "%201", "0x10", "99999999999999999999"}
+	wrongWindows := []string{"7d", "24", "0", "0s", "-1h", "abc", "%201h"}
+	for _, tc := range []struct {
+		url, name string
+		values    []string
+	}{
+		{"/api/hosts?page=", "page", wrongNumbers},
+		{"/api/hosts?limit=", "limit", wrongNumbers},
+		{"/api/hosts?page=1&lightweight=true&limit=", "limit", wrongNumbers},
+		{"/api/outliers?limit=", "limit", wrongNumbers},
+		{"/api/alerts/history?limit=", "limit", wrongNumbers},
+		{"/api/hosts/10.0.0.1/history?window=", "window", wrongWindows},
+	} {
+		for _, value := range tc.values {
+			rec := serve(srv, http.MethodGet, tc.url+value, "")
+			var answer struct {
+				Error string `json:"error"`
+			}
+			err := json.Unmarshal(rec.Body.Bytes(), &answer)
+			if want := "The query parameter " + tc.name + " must be "; rec.Code != http.StatusBadRequest || err != nil || !strings.HasPrefix(answer.Error, want) {
+				t.Errorf("GET %s%s: expected 400 and an error that starts with %q, got %d: %.200s", tc.url, value, want, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+// A parameter with no value is the same as no parameter: the dashboard sends "search=". A
+// limit over the maximum gives the maximum.
+func TestQueryParameterDefaultsAndMaximum(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	addStaticHosts(coord, "10.0.0.1")
+
+	for _, tc := range []struct {
+		query       string
+		page, limit int
+	}{
+		{"sort=status", 1, 50},
+		{"page=&limit=&sort=status", 1, 50},
+		{"page=2&limit=1", 2, 1},
+		{"page=%2B2&limit=007", 2, 7}, // the same numbers as before
+		{"limit=500", 1, 500},
+		{"limit=501", 1, 500},
+	} {
+		rec := serve(srv, http.MethodGet, "/api/hosts?"+tc.query, "")
+		var got struct{ Page, Limit int }
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || got.Page != tc.page || got.Limit != tc.limit {
+			t.Errorf("GET /api/hosts?%s: expected 200, page %d and limit %d, got %d, page %d and limit %d (%v)", tc.query, tc.page, tc.limit, rec.Code, got.Page, got.Limit, err)
+		}
+	}
+	for _, url := range []string{
+		"/api/outliers", "/api/outliers?limit=", "/api/outliers?limit=501",
+		"/api/alerts/history", "/api/alerts/history?limit=", "/api/alerts/history?limit=501",
+		"/api/hosts/10.0.0.1/history", "/api/hosts/10.0.0.1/history?window=",
+		"/api/hosts/10.0.0.1/history?window=30m", "/api/hosts/10.0.0.1/history?window=1h30m",
+	} {
+		if rec := serve(srv, http.MethodGet, url, ""); rec.Code != http.StatusOK {
+			t.Errorf("GET %s: expected 200, got %d: %.200s", url, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // A row that the CSV reader cannot parse is reported as invalid, also when the error is in
 // its first column. Before, the import asked the reader for the position of a field that it
 // did not have, and the handler panicked.
