@@ -208,7 +208,7 @@ The stack has four containers and one start job:
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
 - When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
-- If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`.
+- If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`. Without this entry, DINIS also sends the InfluxDB token to the proxy: if you do not trust the proxy, [change the token](#change-the-influxdb-token) after you correct `noProxy`. After the change of `noProxy`, make the containers again with `docker compose up -d --force-recreate`: a restart is not sufficient.
 - Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, the Go image of the build is too old. Docker can have it from an earlier build: get the new images and build again with `docker compose build --pull`, then run `docker compose up -d`. If the message comes again, the registry that your Docker uses (for example a mirror) does not have the new Go image yet.
 
 #### Update
@@ -237,7 +237,7 @@ docker compose up -d --force-recreate
   ssh -L 8888:127.0.0.1:8888 <user>@<server-ip>
   ```
   If your computer uses port 8888 for another program, use `-L 9888:127.0.0.1:8888` and open `https://localhost:9888`. The browser shows a warning if the certificate does not have the name `localhost`.
-- **Grafana on another system.** InfluxDB must have your own secret token first: not an empty one, and not the public one of `.env.example`. To set or change it, refer to [Change the InfluxDB token](#change-the-influxdb-token). Then set `INFLUXDB3_PORT` to the address of the server in your network, for example `192.168.1.10:8181`, and run `docker compose up -d`.
+- **Grafana on another system.** InfluxDB must have your own secret token first: not an empty one, and not the public one of `.env.example`. To set or change it, refer to [Change the InfluxDB token](#change-the-influxdb-token). Then set `INFLUXDB3_PORT` to the address of the server in your network, for example `192.168.1.10:8181`, and run `docker compose up -d`. Programs on the server must then also use this address, and not `localhost`. The port has no TLS: Grafana sends the token without encryption, so do this only in a network that you trust.
 
 A value with only a port, for example `8181`, usually opens the port on all addresses of the server. This is the value of an `.env` from an earlier version of DINIS, and an update does not change it. If no other system uses the two ports, set the values of the new `.env.example` and run `docker compose up -d`. On Linux, Docker can open a port also if a firewall such as `ufw` blocks it.
 
@@ -245,7 +245,7 @@ A value with only a port, for example `8181`, usually opens the port on all addr
 
 InfluxDB keeps its first token: it reads `INFLUXDB3_TOKEN` only if it has no token with the name `admin`. **If you only change the value in `.env` later, InfluxDB keeps the old token and refuses the new one. DINIS then loses its probe results.** To change the token and keep the data:
 
-1. If you already changed `.env` and started the containers again, put the old token back in `.env` first, and run `docker compose up -d`.
+1. If you already changed `.env` and started the containers again, put the old token back in `.env` first, and run `docker compose up -d`. Without the old token, these steps do not work. If you never set your own token, it is the one of `.env.example`. If the token was always empty, refer to the end of this section.
 2. Set the new token in `.env`. It must start with `apiv3_`. Do not start the containers again yet.
 3. Delete the old token. Type `yes` and press Enter, also if you see no question:
    ```bash
@@ -256,6 +256,7 @@ InfluxDB keeps its first token: it reads `INFLUXDB3_TOKEN` only if it has no tok
    docker compose up -d
    ```
 5. Set the new token in Grafana and in your other clients.
+6. This change does not stop other admin tokens. Refer to [Unknown admin tokens in InfluxDB](#unknown-admin-tokens-in-influxdb) to find out if other persons could have made one.
 
 DINIS can lose the probe results between step 3 and step 4.
 
@@ -855,22 +856,31 @@ If a client already made the token before the update, that client still has acce
 docker compose logs influxdb3 | grep "influxdb3: WARNING"
 ```
 
-If you see the warning about `_admin`, do these steps:
+Other persons could have made an admin token in each of these cases:
 
-1. Make a new `_admin` token and do not keep it. The old one then does not work. Type `yes` and press Enter, also if you see no question:
+- The log has the warning about `_admin`.
+- They could connect to port 8888. Explorer has no login and uses the admin token, so they did not have to know the token.
+- They could connect to port 8181, and they could know the token of `INFLUXDB3_TOKEN`, for example the public one of `.env.example`. The log has no warning in this case.
+
+If one of the cases applies, or if you are not sure, do these steps in this order:
+
+1. Close the two ports for other persons: set `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888` in `.env`, and run `docker compose up -d`.
+2. If other persons could know the token of `INFLUXDB3_TOKEN`, or if you are not sure, do steps 1 to 5 of [Change the InfluxDB token](#change-the-influxdb-token).
+3. Make a new `_admin` token and do not keep it. The old one then does not work. Type `yes` and press Enter, also if you see no question:
    ```bash
    docker compose exec influxdb3 sh -c 'influxdb3 create token --admin --regenerate --token "$INFLUXDB3_TOKEN" > /dev/null && touch "/var/lib/influxdb3/data/$INFLUXDB3_NODE_ID/.dinis-admin-token-made"'
    ```
-2. Show all tokens. Only `admin` (the token of `INFLUXDB3_TOKEN`), `_admin`, and tokens that you made must be there:
+4. Show all tokens. Only `admin` (the token of `INFLUXDB3_TOKEN`), `_admin`, and tokens that you made must be there:
    ```bash
    docker compose exec influxdb3 sh -c 'influxdb3 show tokens --token "$INFLUXDB3_TOKEN"'
    ```
-3. Delete each unknown token:
+5. Delete each unknown token:
    ```bash
    docker compose exec influxdb3 sh -c 'influxdb3 delete token --token-name <name> --token "$INFLUXDB3_TOKEN"'
    ```
+6. If a Grafana on another system uses InfluxDB, open port 8181 for it again. Refer to [Access from other systems](#access-from-other-systems).
 
-If you made the `_admin` token yourself and use it, step 1 also stops your token. Use the token of `INFLUXDB3_TOKEN` in its place.
+If you made the `_admin` token yourself and use it, step 3 also stops your token. Use the token of `INFLUXDB3_TOKEN` in its place.
 
 If `INFLUXDB3_TOKEN` is empty, InfluxDB has no authentication: each client can read and write the data, but InfluxDB refuses to make or change tokens.
 
