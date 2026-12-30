@@ -295,8 +295,7 @@ func TestRequestThatCannotBeSavedGetsNoPathAndWritesTheLog(t *testing.T) {
 // The handler of /api/hosts/ does not look at the text after the action of a path, so a
 // client decides the length and the content of such a path. The line in the log for a
 // failed save has only the start of the path, in quotes. So a client cannot write a line of
-// its own to the log, and one request cannot write a long text to the log. Each request
-// that DINIS cannot save gets its own line: the number of lines has no limit.
+// its own to the log, and one request cannot write a long text to the log.
 func TestFailedSaveLogsOnlyTheStartOfALongPath(t *testing.T) {
 	srv, _, dataPath := newServerWithDataFile(t)
 	logged := captureLog(t)
@@ -323,6 +322,57 @@ func TestFailedSaveLogsOnlyTheStartOfALongPath(t *testing.T) {
 	}
 	if len(got) > 1000 {
 		t.Errorf("the line of the log has %d characters for a path of %d characters, expected only the start of the path", len(got), len(url))
+	}
+}
+
+// Many requests that DINIS cannot save do not fill the log: the first one gets a line, and
+// the other ones of the same minute get one line with their number and the last request.
+// DINIS also writes that line when it stops. Before, each request wrote its own line.
+func TestManyRequestsThatCannotBeSavedWriteTwoLines(t *testing.T) {
+	srv, coord, dataPath := newServerWithDataFile(t)
+	logged := captureLog(t)
+	if err := os.Mkdir(dataPath+".tmp", 0755); err != nil {
+		t.Fatal(err)
+	}
+	const requests = 200
+	for i := range requests {
+		rec := serve(srv, http.MethodPut, fmt.Sprintf("/api/hosts/192.0.2.5/meta/%d", i), `{"alias":"changed"}`)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("request %d: expected 500, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if got := logged.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, `the request PUT "/api/hosts/192.0.2.5/meta/0": `) {
+		t.Errorf("expected one line in the log, for the first request, got %d lines: %.500s", strings.Count(got, "\n"), got)
+	}
+
+	coord.Stop()
+	want := fmt.Sprintf(`[DINIS] %d more error(s) of this kind in the last minute. The last one: Cannot save the change of the request PUT "/api/hosts/192.0.2.5/meta/%d": `, requests-1, requests-1)
+	if got := logged.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, want) {
+		t.Errorf("after the stop, expected a second line with %q, got %d lines: %.500s", want, strings.Count(got, "\n"), got)
+	}
+}
+
+// DINIS tries to save the alert state again each 5 seconds until a save works. While the
+// saves fail, it does not write a line for each try. The last try is at the stop of DINIS,
+// and the log then has the number of all tries.
+func TestAlertStateThatCannotBeSavedWritesTwoLines(t *testing.T) {
+	_, coord, dataPath := newServerWithDataFile(t)
+	logged := captureLog(t)
+	if err := os.Mkdir(strings.TrimSuffix(dataPath, ".json")+".alerts.json.tmp", 0755); err != nil {
+		t.Fatal(err)
+	}
+	coord.alerts.Trigger("192.0.2.5", "", "192.0.2.0/28", "timeout")
+	for range 10 {
+		coord.saveAlertState()
+	}
+	if got := logged.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "[DINIS] Error saving alert state: ") {
+		t.Errorf("expected one line in the log for 10 tries, got %d lines: %.500s", strings.Count(got, "\n"), got)
+	}
+
+	coord.Stop()
+	want := "[DINIS] 10 more error(s) of this kind in the last minute. The last one: Error saving alert state: "
+	if got := logged.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, want) {
+		t.Errorf("after the stop, expected a second line with %q, got %d lines: %.500s", want, strings.Count(got, "\n"), got)
 	}
 }
 

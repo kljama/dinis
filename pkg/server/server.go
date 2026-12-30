@@ -86,6 +86,10 @@ type Coordinator struct {
 
 	alertsSavedVersion atomic.Uint64 // alert manager version last written to disk
 
+	// Errors that can come many times while DINIS cannot write its files
+	requestSaveErrors repeatedError // changes of requests (writeSaveError)
+	alertSaveErrors   repeatedError // the alert state (saveAlertState)
+
 	// Short-lived cache of expensive full-snapshot API responses (matrix, outliers).
 	// snapGen invalidates entries lock-free so probe workers never block on snapshot builds.
 	snapMu     sync.Mutex
@@ -249,6 +253,8 @@ func (c *Coordinator) Stop() {
 		c.pinger.Stop()
 		c.saveAlertState() // final state, after the last probe results are in
 		c.saveLastReplies()
+		c.requestSaveErrors.flush()
+		c.alertSaveErrors.flush()
 		c.CloseStreams()
 	})
 }
@@ -1268,13 +1274,14 @@ func (c *Coordinator) alertPersistLoop() {
 }
 
 // saveAlertState writes active alerts and history to disk if they changed since the last save.
+// After a save that failed, the next call tries again: the error can come each alertSaveInterval.
 func (c *Coordinator) saveAlertState() {
 	v := c.alerts.Version()
 	if v == c.alertsSavedVersion.Load() {
 		return
 	}
 	if err := c.store.SaveAlertState(c.alerts.ExportState()); err != nil {
-		log.Printf("[DINIS] Error saving alert state: %v", err)
+		c.alertSaveErrors.log(fmt.Sprintf("Error saving alert state: %v", err))
 		return
 	}
 	c.alertsSavedVersion.Store(v)
@@ -2195,9 +2202,10 @@ func loggedPath(r *http.Request) string {
 // saveErrorAnswer. It also writes the request and the full error to the log, because the
 // answer does not have the full error. The store makes a change of an operator only if it
 // can save the change (changeUnsafe in pkg/store), so the two texts say that DINIS did not
-// make the change. Each such request gets its own line: the number of lines has no limit.
-func writeSaveError(w http.ResponseWriter, r *http.Request, err error) {
-	log.Printf("[DINIS] Cannot save the change of the request %s %s: %v. DINIS did not make the change.", r.Method, loggedPath(r), err)
+// make the change. A client can send many such requests: the log gets a line for the first
+// one, and then a maximum of one line each minute (repeatedError).
+func (s *Server) writeSaveError(w http.ResponseWriter, r *http.Request, err error) {
+	s.coord.requestSaveErrors.log(fmt.Sprintf("Cannot save the change of the request %s %s: %v. DINIS did not make the change.", r.Method, loggedPath(r), err))
 	writeError(w, http.StatusInternalServerError, saveErrorAnswer(err))
 }
 
@@ -2882,7 +2890,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if err := s.coord.store.RemoveDiscoveredHost(ip); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 		// The rebuild stops monitoring the host and closes its alert (reason "removed")
@@ -2931,7 +2939,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			LastDiscovered: now,
 			IsStatic:       true,
 		}); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 		s.coord.RebuildTargetList()
@@ -2966,7 +2974,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, h)
@@ -3034,7 +3042,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.store.AddOrUpdateCIDR(cidrCfg); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 
@@ -3110,7 +3118,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.store.AddOrUpdateCIDR(*targetCfg); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 
@@ -3136,7 +3144,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.DeleteCIDR(cidr); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 
@@ -3194,7 +3202,7 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.store.AddOrUpdateExclusion(exclCfg); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 
@@ -3224,7 +3232,7 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusNotFound, fmt.Sprintf("No exclusion rule %q", rule))
 				return
 			}
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 
@@ -3542,7 +3550,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		req = normalizeSettings(req)
 
 		if err := s.coord.applySettings(req); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, req)

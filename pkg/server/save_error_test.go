@@ -101,12 +101,14 @@ func TestLoggedPath(t *testing.T) {
 // start a new line in the log. (The handler of /api/hosts/ does not look at the text after
 // the action of a path, so a request with such a path can get to a save.)
 func TestWriteSaveErrorWritesOneLineToTheLog(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
 	logged := captureLog(t)
 	saveErr := fmt.Errorf("failed to write tmp file: %w", &fs.PathError{Op: "write", Path: "/data/dinis.json.tmp", Err: syscall.ENOSPC})
 	req := httptest.NewRequest(http.MethodPut, "/api/hosts/192.0.2.5/meta/%0A2026%2F12%2F29%20%5BDINIS%5D%20a%20line%20of%20the%20client", nil)
 	rec := httptest.NewRecorder()
 
-	writeSaveError(rec, req, saveErr)
+	srv.writeSaveError(rec, req, saveErr)
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("expected 500, got %d", rec.Code)

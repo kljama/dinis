@@ -104,7 +104,7 @@ func (s *Server) handleHostsImport(w http.ResponseWriter, r *http.Request) {
 	res.DryRun = r.URL.Query().Get("dryRun") == "true"
 	if !res.DryRun && len(metas) > 0 {
 		if err := s.coord.ImportHostMeta(metas); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 	}
@@ -329,7 +329,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.coord.ApplyConfig(plan); err != nil {
-			writeSaveError(w, r, err)
+			s.writeSaveError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, plan.changes)
