@@ -23,7 +23,7 @@ FAULTS=0
 
 cleanup() {
     docker rm -f "$NAME" > /dev/null 2>&1 || true
-    docker volume rm "$NAME-1" "$NAME-2" "$NAME-3" "$NAME-4" > /dev/null 2>&1 || true
+    docker volume rm "$NAME-1" "$NAME-2" "$NAME-3" "$NAME-4" "$NAME-5" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -38,11 +38,15 @@ expect() {
     fi
 }
 
-# start <volume> <token>: the start script, as in the Compose stack. A client in the container
-# asks for an admin token again and again, from the first moment, and writes each status.
+# start <volume> <token> [node]: the start script, as in the Compose stack. A client in the
+# container asks for an admin token again and again, from the first moment, and writes each status.
 start() {
+    run "$@"
+    ready
+}
+run() {
     docker rm -f "$NAME" > /dev/null 2>&1 || true
-    docker run -d --name "$NAME" --user 0:0 -e "INFLUXDB3_TOKEN=$2" \
+    docker run -d --name "$NAME" --user 0:0 -e "INFLUXDB3_TOKEN=$2" -e "INFLUXDB3_NODE_ID=${3:-}" \
         -v "$START:/start.sh:ro" -v "$NAME-$1:/var/lib/influxdb3/data" \
         --entrypoint /bin/sh "$IMAGE" -c '
             (for i in $(seq 1 600); do
@@ -50,7 +54,6 @@ start() {
                  sleep 0.05
              done > /tmp/asked.txt 2>/dev/null) &
             exec /bin/sh /start.sh' > /dev/null
-    ready
 }
 
 # old_start <volume> <token>: InfluxDB as an earlier version of start.sh started it
@@ -128,6 +131,37 @@ expect "a request without a token works" 200 "$(docker exec "$NAME" curl -s -o /
 start 4 "$OTHER"
 expect "the token works" 200 "$(list "$OTHER")"
 expect "another token does not work" 401 "$(list "$TOKEN")"
+expect "a client without a token gets no admin token" 409 "$(ask)"
+
+echo "== another node on the same data volume"
+# Each node has its own tokens
+start 1 "$TOKEN" node-2
+expect "the token works" 200 "$(list "$TOKEN")"
+expect "a client without a token gets no admin token" 409 "$(ask)"
+sleep 3
+expect "a client that asks during the start gets no admin token" 0 "$(asked)"
+expect "no warning" 0 "$(warnings)"
+start 1 "$TOKEN"
+expect "the first node again: a client without a token gets no admin token" 409 "$(ask)"
+expect "no warning" 0 "$(warnings)"
+
+echo "== some time without a token, then the token again"
+# Without authentication, each client can make or change tokens
+start 1 ""
+start 1 "$TOKEN"
+expect "the token works" 200 "$(list "$TOKEN")"
+expect "a client without a token gets no admin token" 409 "$(ask)"
+expect "the log has a warning" 1 "$(warnings)"
+
+echo "== a stop during the first start"
+run 5 "$TOKEN"
+sleep 1
+BEGIN=$(date +%s)
+docker stop -t 30 "$NAME" > /dev/null
+TIME=$(($(date +%s) - BEGIN))
+expect "the script stops on the signal of Docker" yes "$([ "$TIME" -lt 25 ] && echo yes || echo "$TIME s")"
+start 5 "$TOKEN"
+expect "the token works" 200 "$(list "$TOKEN")"
 expect "a client without a token gets no admin token" 409 "$(ask)"
 
 echo "== the stop"

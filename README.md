@@ -814,7 +814,7 @@ If you see the warning about `_admin`, do these steps:
 
 1. Make a new `_admin` token and do not keep it. The old one then does not work. Type `yes` and press Enter, also if you see no question:
    ```bash
-   docker compose exec influxdb3 sh -c 'influxdb3 create token --admin --regenerate --token "$INFLUXDB3_TOKEN" > /dev/null && touch /var/lib/influxdb3/data/.dinis-admin-token-made'
+   docker compose exec influxdb3 sh -c 'influxdb3 create token --admin --regenerate --token "$INFLUXDB3_TOKEN" > /dev/null && touch "/var/lib/influxdb3/data/$INFLUXDB3_NODE_ID/.dinis-admin-token-made"'
    ```
 2. Show all tokens. Only `admin` (the token of `INFLUXDB3_TOKEN`), `_admin`, and tokens that you made must be there:
    ```bash
@@ -827,7 +827,7 @@ If you see the warning about `_admin`, do these steps:
 
 If you made the `_admin` token yourself and use it, step 1 also stops your token. Use the token of `INFLUXDB3_TOKEN` in its place.
 
-If `INFLUXDB3_TOKEN` is empty, InfluxDB has no authentication, and this section does not apply.
+If `INFLUXDB3_TOKEN` is empty, InfluxDB has no authentication, and each client can make tokens. If you then set a token again, the log has the warning also if no unknown client made a token. Do the steps in this case too.
 
 ### Files and scripts of the dashboard
 

@@ -43,7 +43,22 @@ fi
 # For this, InfluxDB starts one time on an address that only this container can use. It cannot
 # get the name "_admin" for the token of the file: with data from an earlier version of this
 # script, InfluxDB then does not start, because two names have the same token.
-DONE=/var/lib/influxdb3/data/.dinis-admin-token-made
+#
+# The tokens belong to the node, so the file that says "done" is in the directory of the node.
+DONE=/var/lib/influxdb3/data/${INFLUXDB3_NODE_ID:-dinis-node}/.dinis-admin-token-made
+
+# stop_server: SIGTERM, and SIGKILL if InfluxDB does not stop in 20 seconds
+stop_server() {
+  kill -TERM "$SERVER" 2>/dev/null
+  WAITED=0
+  while kill -0 "$SERVER" 2>/dev/null && [ "$WAITED" -lt 40 ]; do
+    sleep 0.5
+    WAITED=$((WAITED + 1))
+  done
+  kill -KILL "$SERVER" 2>/dev/null
+  wait "$SERVER" 2>/dev/null
+}
+
 make_admin_token() {
   ADDRESS=127.0.0.1:8182
   influxdb3 serve \
@@ -54,25 +69,28 @@ make_admin_token() {
     $LIMITS \
     --http-bind="$ADDRESS" &
   SERVER=$!
-  trap 'kill -TERM "$SERVER" 2>/dev/null; wait "$SERVER"; exit 143' TERM INT
+  trap 'stop_server; exit 143' TERM INT
   STATUS=000
   TRIES=0
-  # 000: InfluxDB does not listen yet
-  while [ "$STATUS" = 000 ] && [ "$TRIES" -lt 120 ] && kill -0 "$SERVER" 2>/dev/null; do
-    STATUS=$(curl --noproxy '*' -s -m 10 -o /dev/null -w '%{http_code}' -X POST "http://$ADDRESS/api/v3/configure/token/admin") || true
+  # 000: InfluxDB does not listen yet. The limit is about two minutes.
+  while [ "$STATUS" = 000 ] && [ "$TRIES" -lt 240 ] && kill -0 "$SERVER" 2>/dev/null; do
+    STATUS=$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' -X POST "http://$ADDRESS/api/v3/configure/token/admin") || true
     [ "$STATUS" != 000 ] || sleep 0.5
     TRIES=$((TRIES + 1))
   done
-  kill -TERM "$SERVER" 2>/dev/null
-  wait "$SERVER"
+  # Before the stop, which can take some time: a signal can end this script there. The
+  # parentheses: a shell can stop if it cannot write the file of ":".
+  if [ "$STATUS" = 201 ] && ! (: > "$DONE"); then
+    echo "influxdb3: WARNING: cannot write $DONE. The next start will have a warning about \"_admin\"." >&2
+  fi
+  stop_server
   trap - TERM INT
   case "$STATUS" in
     201)
-      : > "$DONE"
       echo "influxdb3: made the admin token \"_admin\" and did not keep it. No client can make it now."
       ;;
     409)
-      echo "influxdb3: WARNING: InfluxDB has an admin token \"_admin\" that this script did not make. A client that is not known can have it. Refer to \"Unknown admin tokens in InfluxDB\" in the README." >&2
+      echo "influxdb3: WARNING: InfluxDB has an admin token \"_admin\", and it is not sure that this script made it. An unknown client can have it. (It can also come from a first start that was interrupted.) Refer to \"Unknown admin tokens in InfluxDB\" in the README." >&2
       ;;
     *)
       echo "influxdb3: WARNING: cannot make the admin token \"_admin\" (status $STATUS). Each client that can connect to InfluxDB can possibly make it and get full access. The next start tries again." >&2
@@ -101,6 +119,9 @@ if [ -n "${INFLUXDB3_TOKEN:-}" ]; then
     $LIMITS \
     --disable-authz health,ping
 else
+  # Without authentication, each client can make or change tokens. So the next start with a
+  # token must not trust "_admin".
+  rm -f "$DONE"
   exec influxdb3 serve \
     --node-id="${INFLUXDB3_NODE_ID:-dinis-node}" \
     --object-store=file \

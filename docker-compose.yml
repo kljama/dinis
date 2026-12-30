@@ -30,6 +30,8 @@ services:
       # At the first start with a token, InfluxDB starts two times (start.sh)
       start_period: 60s
     restart: unless-stopped
+    # Time for InfluxDB to write its data after SIGTERM
+    stop_grace_period: 30s
     logging: *default-logging
 
   dinis:
