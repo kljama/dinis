@@ -1452,8 +1452,7 @@ type Server struct {
 	crossOrigin       http.CrossOriginProtection // finds browser requests from another origin
 	manualPingMu      sync.Mutex
 	manualPingLast    map[string]time.Time
-	etagMu            sync.RWMutex
-	assetETags        map[string]string
+	builtInETags      map[string]string // path of a built-in file -> ETag; does not change
 	ticketMu          sync.Mutex
 	streamTickets     map[string]time.Time // single-use SSE ticket -> expiry
 	version           string               // reported by /metrics
@@ -1471,7 +1470,6 @@ func NewServer(coord *Coordinator, staticDir string) *Server {
 		mux:            http.NewServeMux(),
 		staticPath:     staticDir,
 		manualPingLast: make(map[string]time.Time),
-		assetETags:     make(map[string]string),
 		streamTickets:  make(map[string]time.Time),
 	}
 
@@ -1481,6 +1479,10 @@ func NewServer(coord *Coordinator, staticDir string) *Server {
 		sub, err := fs.Sub(embeddedAssets, "web_dist")
 		if err == nil {
 			s.distFS = http.FS(sub)
+			s.builtInETags, err = builtInETags(sub)
+		}
+		if err != nil {
+			log.Printf("[DINIS] Cannot read the built-in dashboard: %v", err)
 		}
 	}
 
@@ -2069,37 +2071,54 @@ func (s *Server) allowManualPing(ip string) bool {
 	return true
 }
 
-func (s *Server) getAssetETag(path string) string {
-	s.etagMu.RLock()
-	etag, ok := s.assetETags[path]
-	s.etagMu.RUnlock()
-	if ok {
-		return etag
+// hasCacheTime tells if a browser can keep the file for one day. After that, or when the user
+// loads the page again, it asks DINIS with the ETag of the file.
+func hasCacheTime(path string) bool {
+	switch filepath.Ext(path) {
+	case ".js", ".css", ".svg", ".png", ".ico", ".woff2":
+		return true
 	}
+	return false
+}
 
-	s.etagMu.Lock()
-	defer s.etagMu.Unlock()
-	if etag, ok := s.assetETags[path]; ok {
-		return etag
-	}
-
-	if s.distFS != nil {
-		cleanPath := strings.TrimPrefix(path, "/")
-		f, err := s.distFS.Open(cleanPath)
-		if err == nil {
-			defer f.Close()
-			hasher := sha256.New()
-			if _, err := io.Copy(hasher, f); err == nil {
-				etag = fmt.Sprintf(`W/"%x"`, hasher.Sum(nil)[:16])
-				s.assetETags[path] = etag
-				return etag
-			}
+// builtInETags returns the ETag of each built-in file with a cache time. The files are a part
+// of the program and cannot change, so DINIS makes the ETags one time, at the start.
+func builtInETags(files fs.FS) (map[string]string, error) {
+	etags := make(map[string]string)
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !hasCacheTime(name) {
+			return err
 		}
-	}
+		content, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(content)
+		etags["/"+name] = fmt.Sprintf(`W/"%x"`, sum[:16])
+		return nil
+	})
+	return etags, err
+}
 
-	etag = fmt.Sprintf(`W/"dinis-%s"`, strings.ReplaceAll(path, "/", "-"))
-	s.assetETags[path] = etag
-	return etag
+// assetETag returns the ETag of a file, or "" if there is no such file. It keeps nothing for a
+// path of a request: a client can ask for any number of files that do not exist.
+//
+// The files of the operator (-static) can change while DINIS runs, so their ETag has the time
+// of the last change and the size.
+func (s *Server) assetETag(path string) string {
+	if s.staticPath == "" {
+		return s.builtInETags[path]
+	}
+	f, err := s.distFS.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return fmt.Sprintf(`W/"%x-%x"`, info.ModTime().UnixNano(), info.Size())
 }
 
 // dashboardPolicy is the Content-Security-Policy of the built-in dashboard. The page loads files
@@ -2133,15 +2152,11 @@ func (s *Server) cacheControlMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ext := filepath.Ext(path)
-		switch ext {
-		case ".js", ".css", ".svg", ".png", ".ico", ".woff2":
-			w.Header().Set("Cache-Control", "public, max-age=86400, must-revalidate")
-			etag := s.getAssetETag(path)
-			w.Header().Set("ETag", etag)
-			if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, etag) {
-				w.WriteHeader(http.StatusNotModified)
-				return
+		if hasCacheTime(path) {
+			// The file server compares the ETag with If-None-Match and sends the 304 answer
+			if etag := s.assetETag(path); etag != "" {
+				w.Header().Set("Cache-Control", "public, max-age=86400, must-revalidate")
+				w.Header().Set("ETag", etag)
 			}
 		}
 

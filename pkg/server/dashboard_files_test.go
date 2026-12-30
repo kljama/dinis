@@ -35,8 +35,10 @@ var forbiddenInDashboard = []struct {
 	what    string
 	pattern *regexp.Regexp
 }{
-	{"a URL of another site", regexp.MustCompile(`(?i)https?://|wss?://|(?:(?:src|href|url|fetch)\s*[=(]|@import)\s*["'\x60]?//`)},
-	{"an attribute with a script", regexp.MustCompile(`(?i)<[a-z][^<>]*\son[a-z]+\s*=`)},
+	{"a URL of another site", regexp.MustCompile(`(?i)https?://|wss?://|(?:(?:src|srcset|href|url)\s*=|\b(?:url|fetch|import|EventSource|WebSocket)\s*\(|@import)\s*["'\x60]?//`)},
+	// A value in quotes can have each character, for example style="display:none;". Outside of
+	// the quotes, a semicolon is JavaScript and not a tag.
+	{"an attribute with a script", regexp.MustCompile(`(?i)<[a-z](?:[^<>;"']|"[^"]*"|'[^']*')*(?:[\s/]|"[^"]*"|'[^']*')on[a-z]+\s*=`)},
 	{"a javascript: URL", regexp.MustCompile(`(?i)javascript:`)},
 	{"code that makes a script of text", regexp.MustCompile(`\beval\s*\(|\bFunction\s*\(`)},
 }
@@ -95,11 +97,19 @@ func TestDashboardFaults(t *testing.T) {
 		`background: url(//cdn.example/x.png)`,
 		"fetch(`//api.example/x`)",
 		`new WebSocket('wss://live.example')`,
+		`new EventSource('//live.example/s')`,
+		`import('//cdn.example/m.js')`,
+		`<img srcset="//cdn.example/a.png">`,
 		`<script>run()</script>`,
 		`<script >run()</script>`,
 		`<script type="module">run()</script>`,
 		`<button class="a" onclick="run()">`,
 		`<button onclick=run()>`,
+		`<button style="display:none;" onclick="run()">`,
+		`<button style='display:none;'onclick='run()'>`,
+		`<div title="a > b" onclick="run()">`,
+		`const url = '//api.example/x'; fetch(url)`,
+		`<svg/onload=run()>`,
 		`<a href="javascript:run()">`,
 		`eval(text)`,
 		`new Function ('run()')`,
@@ -116,6 +126,7 @@ func TestDashboardFaults(t *testing.T) {
 		`const url = '/api/hosts'; // the path of the hosts`,
 		`src: url("inter-latin.woff2") format("woff2");`,
 		`const f = function (a) { return a; };`,
+		`for (let i = 0; i <count; i++) { const online = 1; }`,
 	} {
 		if faults := dashboardFaults(good); len(faults) != 0 {
 			t.Errorf("found %q in %q", faults, good)
@@ -188,14 +199,15 @@ func TestDashboardContentSecurityPolicy(t *testing.T) {
 			t.Errorf("GET %s: expected %d, got %d", tc.path, tc.want, rec.Code)
 		}
 		policy := rec.Header().Get("Content-Security-Policy")
-		for _, part := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"} {
+		for _, part := range []string{"default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'", "img-src 'self'", "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"} {
 			if !strings.Contains("; "+policy+";", "; "+part+";") {
 				t.Errorf("GET %s (%d): expected a Content-Security-Policy with %q, got %q", tc.path, tc.want, part, policy)
 			}
 		}
 	}
-	if policy, ok := serve(srv, http.MethodGet, "/api/summary", "").Header()["Content-Security-Policy"]; ok {
-		t.Errorf("expected no Content-Security-Policy for an answer of the API, got %q", policy)
+	summary := serve(srv, http.MethodGet, "/api/summary", "")
+	if policy, ok := summary.Header()["Content-Security-Policy"]; ok || summary.Code != http.StatusOK {
+		t.Errorf("GET /api/summary: expected 200 and no Content-Security-Policy, got %d and %q", summary.Code, policy)
 	}
 
 	dir := t.TempDir()
