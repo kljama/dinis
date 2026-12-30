@@ -87,7 +87,7 @@ func ipPhase(ip string) float64 {
 		b := a.Unmap().As4()
 		return float64(binary.BigEndian.Uint32(b[:])*fibMul32) / (1 << 32)
 	}
-	// Other targets (IPv6): a hash of the text, mixed so that every character changes all bits
+	// A text that is not an IPv4 address: a hash of the text, mixed so that every character changes all bits
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(ip))
 	return float64(mix64(h.Sum64())>>11) / (1 << 53)

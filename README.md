@@ -126,7 +126,7 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
 
 ### Limits
 
-- DINIS monitors only IPv4 addresses. DINIS accepts an IPv6 address as a `/128` target. But each probe to this target fails, and its status is `DOWN`.
+- DINIS monitors only IPv4 addresses. It refuses an IPv6 address or range as a target. Earlier versions accepted a single IPv6 address, but each probe failed, and DINIS showed the host as `DOWN`. At the start, DINIS removes all saved IPv6 targets, also disabled and excluded ones, and closes their alerts. The log has a line for each target, with the description of a CIDR entry. The exclusion rules, the aliases and the notes stay. A configuration file with an IPv6 target from an earlier version is not valid: delete the entry from the file before the import.
 - A CIDR entry can contain a maximum of a /16 range (65,536 addresses). DINIS rejects larger ranges. For a larger range, add more than one CIDR entry.
 - When DINIS starts without a data file, it adds three targets: `127.0.0.1`, `1.1.1.1`, and `8.8.8.8`. The last two targets are public DNS resolvers. To stop the pings to them, delete their CIDR entries.
 - DINIS keeps the latency history for a maximum of `maxMetricHosts` hosts. The default is 10,000. DINIS also probes the other hosts and starts alerts for them. But these hosts have no history charts. Each host with a history uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it.

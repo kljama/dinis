@@ -139,6 +139,7 @@ const (
 // NewCoordinator creates and wires the entire monitoring subsystem.
 func NewCoordinator(st *store.Store) *Coordinator {
 	settings := savedSettingsInRange(st)
+	removeIPv6Targets(st)
 	cfg := engineConfig(settings)
 
 	p := pinger.NewEngine(cfg)
@@ -639,10 +640,24 @@ func (c *Coordinator) drainAlertBroadcasts() {
 	}
 }
 
-func singleHostCIDR(ip string) string {
-	if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() == nil {
-		return parsed.String() + "/128"
+// removeIPv6Targets removes the IPv6 targets that an earlier version accepted. DINIS cannot
+// probe them: each of them had the status DOWN and an alert that never ended. The next
+// rebuild of the target list closes these alerts. The log has the description of a CIDR,
+// because it is deleted with the entry.
+func removeIPv6Targets(st *store.Store) {
+	cidrs, hosts, err := st.RemoveTargets(network.IsIPv6)
+	for _, c := range cidrs {
+		log.Printf("[DINIS] Removed the CIDR %s (description %q): DINIS monitors only IPv4 addresses", c.CIDR, c.Description)
 	}
+	for _, ip := range hosts {
+		log.Printf("[DINIS] Removed the host %s: DINIS monitors only IPv4 addresses", ip)
+	}
+	if err != nil {
+		log.Printf("[DINIS] Error saving the targets without IPv6: %v", err)
+	}
+}
+
+func singleHostCIDR(ip string) string {
 	return ip + "/32"
 }
 
@@ -652,7 +667,7 @@ func singleHostCIDR(ip string) string {
 type cidrIndex struct {
 	prefixes []int                     // IPv4 prefix lengths in use, longest first
 	v4       map[int]map[uint32]string // prefix length -> network address -> CIDR
-	other    []*net.IPNet              // other (IPv6) CIDRs, tested one by one
+	other    []*net.IPNet              // CIDRs in the IPv6 form (::ffff:192.0.2.1/128), tested one by one
 	otherStr []string
 }
 
@@ -2940,6 +2955,11 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 	case "promote":
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+			return
+		}
+
+		if network.IsIPv6(ip) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("DINIS monitors only IPv4 addresses, and %s is IPv6", ip))
 			return
 		}
 
