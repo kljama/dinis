@@ -247,6 +247,19 @@ jobs:
       - name: Validate Docker Compose Config
         run: docker compose config
 
+      # InfluxDB (8181) has no TLS, and Explorer (8888) has no login and uses the admin token.
+      # With .env.example, only the system of the stack can connect to them.
+      - name: Published Ports of .env.example
+        run: |
+          PORTS=$(docker compose --env-file .env.example config --format json | jq -r '.services[].ports[]? | "\(.target) \(.host_ip // "all")"')
+          echo "$PORTS"
+          for port in 8181 8888; do
+            if ! echo "$PORTS" | grep -q -x "$port 127.0.0.1"; then
+              echo "::error file=.env.example::.env.example must publish port $port only on 127.0.0.1"
+              exit 1
+            fi
+          done
+
       # .dockerignore: the build of DINIS gets only go.mod, the Go files of the root directory,
       # and pkg/ (the Go code). On the system of a user, the directory has more: .git, .env
       # with tokens, the data file, the TLS key of nginx. This step makes the files of this

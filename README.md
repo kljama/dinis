@@ -194,14 +194,15 @@ The stack has four containers and one start job:
 | Service | Address | Notes |
 |---|---|---|
 | Nginx → DINIS | `https://<server-ip>` (port `NGINX_HTTPS_PORT`, default 443) | Dashboard and REST API, through the reverse proxy. Port `NGINX_HTTP_PORT` (default 80) only sends a redirect to HTTPS. |
-| Nginx → InfluxDB 3 Explorer | `https://<server-ip>:8888` (`NGINX_EXPLORER_PORT`) | Admin mode with the configured connection `dinis`. **There is no login.** A plain HTTP request to this port gets a redirect to HTTPS. |
-| InfluxDB 3 Core | `http://<server-ip>:8181` (`INFLUXDB3_PORT`) | Docker publishes this port directly on the host, not through Nginx. |
+| Nginx → InfluxDB 3 Explorer | `https://localhost:8888`, only on the server (`NGINX_EXPLORER_PORT`) | Admin mode with the configured connection `dinis`. **There is no login.** A plain HTTP request to this port gets a redirect to HTTPS. |
+| InfluxDB 3 Core | `http://localhost:8181`, only on the server (`INFLUXDB3_PORT`) | Docker publishes this port directly on the host, not through Nginx. |
 | DINIS | Only in the container network (`dinis:8080`) | Has the `NET_RAW` capability for ICMP |
 | nginx-certs | — | Start job. It makes a self-signed certificate if there is no certificate, then it stops. Refer to [HTTPS certificate](#https-certificate). |
 
 **NOTES:**
 
 - In the Compose stack, the InfluxDB export is always on. The default value of `INFLUXDB3_URL` is `http://influxdb3:8181`.
+- With `.env.example`, only programs on the server can connect to ports 8181 and 8888. Refer to [Access from other systems](#access-from-other-systems).
 - If `INFLUXDB3_TOKEN` is empty, InfluxDB operates without authentication. Docker also publishes port 8181 on the host in this condition.
 - `.env.example` contains a placeholder token (`apiv3_dinis_secret_token`). Replace this token with a new secret value.
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
@@ -226,6 +227,18 @@ docker compose up -d --force-recreate
 - The Docker volumes stay: the hosts, the aliases, the settings, and the probe results in InfluxDB. The files in `NGINX_CERT_DIR` and your `.env` also stay.
 - Compare your `.env` with the new `.env.example`: a new version can have new variables or new recommended values.
 - DINIS does not monitor the hosts while Docker makes the containers again.
+
+#### Access from other systems
+
+`INFLUXDB3_PORT` and `NGINX_EXPLORER_PORT` can have an address before the port. `.env.example` has `127.0.0.1:8181` and `127.0.0.1:8888`: only programs on the server can connect.
+
+- **Explorer from your computer.** Use an SSH tunnel. Then open `https://localhost:8888`:
+  ```bash
+  ssh -L 8888:127.0.0.1:8888 <user>@<server-ip>
+  ```
+- **Grafana on another system.** Set your own `INFLUXDB3_TOKEN`. Then set `INFLUXDB3_PORT` to the address of the server in your network, for example `192.168.1.10:8181`, and run `docker compose up -d`.
+
+A value with only a port, for example `8181`, usually opens the port on all addresses of the server. This is the value of an `.env` from an earlier version of DINIS, and an update does not change it. If no other system uses the two ports, set the values of the new `.env.example`. On Linux, Docker can open a port also if a firewall such as `ufw` blocks it.
 
 #### HTTPS certificate
 
@@ -665,11 +678,11 @@ In the Compose stack, DINIS always uses port 8080 in its container, and Nginx se
 |---|---|---|
 | `NGINX_HTTP_PORT` | `80` | The plain HTTP host port. It only sends a redirect to HTTPS on port 443. |
 | `NGINX_HTTPS_PORT` | `443` | The HTTPS host port for the dashboard and the REST API, through Nginx. If you change it, the redirect from port 80 does not go to the correct port. |
-| `NGINX_EXPLORER_PORT` | `8888` | The HTTPS host port for InfluxDB 3 Explorer, through Nginx. |
+| `NGINX_EXPLORER_PORT` | `8888` (`.env.example`: `127.0.0.1:8888`) | The HTTPS host port for InfluxDB 3 Explorer, through Nginx. It can have an address before the port. Refer to [Access from other systems](#access-from-other-systems). |
 | `NGINX_CERT_DIR` | `./docker/nginx/certs` | The directory with `tls.crt` and `tls.key`. Refer to [HTTPS certificate](#https-certificate). |
 | `TLS_SELF_SIGNED_CN` | `localhost` | The common name of the self-signed certificate. |
 | `TLS_SELF_SIGNED_SAN` | `DNS:localhost,IP:127.0.0.1` | The names and IPs of the self-signed certificate. |
-| `INFLUXDB3_PORT` | `8181` | The host port for InfluxDB 3 Core (HTTP API and Flight SQL). Docker publishes this port directly. |
+| `INFLUXDB3_PORT` | `8181` (`.env.example`: `127.0.0.1:8181`) | The host port for InfluxDB 3 Core (HTTP API and Flight SQL). Docker publishes this port directly. It can have an address before the port. Refer to [Access from other systems](#access-from-other-systems). |
 | `DINIS_DATA` | `/data/dinis.json` | The path of the data file in the container, on the `dinis-data` volume. |
 | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `DINIS_ALLOWED_HOSTS` | `""` | The accepted `Host` header values. |
@@ -736,7 +749,7 @@ Thus you can query all data in the retention period, also after a restart of Inf
 
 ### InfluxDB 3 Explorer
 
-Use InfluxDB 3 Explorer to examine the tables and to run SQL queries without Grafana. Open `https://<dinis-host-ip>:8888` in your browser.
+Use InfluxDB 3 Explorer to examine the tables and to run SQL queries without Grafana. Open `https://localhost:8888` in a browser on the server, or use an SSH tunnel. Refer to [Access from other systems](#access-from-other-systems).
 
 In the Docker Compose stack, Explorer starts with a configured connection named `dinis`. It is not necessary to configure this connection manually. The connection uses these values from `.env`:
 
@@ -754,6 +767,8 @@ Explorer keeps its settings and saved connections on the `influxdb-explorer-data
 **CAUTION:** Limit the access to port 8888. The Explorer operates in admin mode and has no login. The configured connection uses the InfluxDB admin token. Because of this, all persons who can connect to port 8888 have admin access to InfluxDB.
 
 ### Connect an external Grafana instance
+
+If Grafana is on another system, open port 8181 for it first. Refer to [Access from other systems](#access-from-other-systems).
 
 Use option A if possible.
 
@@ -796,8 +811,9 @@ The default settings are for a safe test network. Before you use DINIS on a diff
   - If a different proxy is in front of Nginx, Nginx sees the address of that proxy. Refer to the comment in `docker/nginx/conf.d/default.conf`.
 - **Protect InfluxDB.**
   - Set a strong `INFLUXDB3_TOKEN`. Do not use the placeholder from `.env.example`.
-  - Docker publishes port 8181 on all interfaces. If you do not set a token, InfluxDB accepts reads and writes without authentication.
-- **Limit the access to port 8888.** The InfluxDB Explorer has no login, and its configured connection uses the admin token.
+  - If you do not set a token, InfluxDB accepts reads and writes without authentication.
+  - Use `127.0.0.1:8181` or one address of your network for `INFLUXDB3_PORT`. With only `8181`, Docker usually publishes the port on all interfaces. Refer to [Access from other systems](#access-from-other-systems).
+- **Limit the access to port 8888.** Use `127.0.0.1:8888` for `NGINX_EXPLORER_PORT`. The InfluxDB Explorer has no login, and its configured connection uses the admin token.
 
 ### Files and scripts of the dashboard
 
