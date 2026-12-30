@@ -60,6 +60,13 @@ stop_server() {
   wait "$SERVER" 2>/dev/null
 }
 
+# uptime_seconds: not the time of day, which can jump, for example at the start of a computer
+# without a clock battery
+uptime_seconds() {
+  read -r UPTIME _ < /proc/uptime
+  echo "${UPTIME%%.*}"
+}
+
 make_admin_token() {
   ADDRESS=127.0.0.1:8182
   influxdb3 serve \
@@ -72,9 +79,9 @@ make_admin_token() {
   SERVER=$!
   trap 'stop_server; exit 143' TERM INT
   STATUS=000
-  END=$(($(date +%s) + 120))
+  END=$(($(uptime_seconds) + 120))
   # 000: InfluxDB does not listen yet, or it does not answer
-  while [ "$STATUS" = 000 ] && [ "$(date +%s)" -lt "$END" ] && kill -0 "$SERVER" 2>/dev/null; do
+  while [ "$STATUS" = 000 ] && [ "$(uptime_seconds)" -lt "$END" ] && kill -0 "$SERVER" 2>/dev/null; do
     STATUS=$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' -X POST "http://$ADDRESS/api/v3/configure/token/admin") || true
     [ "$STATUS" != 000 ] || sleep 0.5
   done

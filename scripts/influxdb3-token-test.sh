@@ -152,6 +152,7 @@ expect "without authentication: a client cannot make _admin" 405 "$(ask)"
 expect "without authentication: a client cannot regenerate _admin" 405 "$(status none POST /api/v3/configure/token/admin/regenerate)"
 expect "without authentication: a client cannot make a named admin token" 405 \
     "$(status none POST /api/v3/configure/token/named_admin '{"token_name":"unknown"}')"
+expect "without authentication: a client cannot delete a token" 405 "$(status none DELETE '/api/v3/configure/token?token_name=_admin')"
 start 1 "$TOKEN"
 expect "the token works" 200 "$(list "$TOKEN")"
 expect "a client without a token gets no admin token" 409 "$(ask)"
