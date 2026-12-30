@@ -126,6 +126,39 @@ func TestChangedStaticFileGetsNewETag(t *testing.T) {
 	}
 }
 
+// A path must not give a file outside the directory of -static, and no ETag that tells a client
+// that there is one. HEAD has the same headers as GET.
+func TestStaticFileOutsideTheDirectory(t *testing.T) {
+	_, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "static")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for file, content := range map[string]string{
+		filepath.Join(parent, "secret.js"): "outside",
+		filepath.Join(dir, "app.js"):       "inside",
+	} {
+		if err := os.WriteFile(file, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer(coord, dir)
+	for _, path := range []string{"/../secret.js", "/..%2Fsecret.js", "/x%2F..%2F..%2Fsecret.js", "/%2e%2e/secret.js", "/..%5Csecret.js", "/secret.js%00.js"} {
+		rec := serve(srv, http.MethodGet, path, "")
+		if rec.Code == http.StatusOK || rec.Code == http.StatusNotModified || rec.Header().Get("ETag") != "" || strings.Contains(rec.Body.String(), "outside") {
+			t.Errorf("GET %s: expected no file and no ETag, got %d, %q and %q", path, rec.Code, rec.Header().Get("ETag"), rec.Body.String())
+		}
+	}
+
+	get := serve(srv, http.MethodGet, "/app.js", "")
+	head := serve(srv, http.MethodHead, "/app.js", "")
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("ETag") == "" || head.Header().Get("ETag") != get.Header().Get("ETag") {
+		t.Errorf("HEAD /app.js: expected 200, no body and the ETag %q, got %d, %d bytes and %q", get.Header().Get("ETag"), head.Code, head.Body.Len(), head.Header().Get("ETag"))
+	}
+}
+
 // Each built-in file with one of the endings has its own ETag, and a request with it gets 304.
 func TestBuiltInFilesHaveETags(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)

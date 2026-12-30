@@ -35,8 +35,10 @@ var forbiddenInDashboard = []struct {
 	what    string
 	pattern *regexp.Regexp
 }{
-	{"a URL of another site", regexp.MustCompile(`(?i)https?://|wss?://|(?:(?:src|srcset|href)\s*=|\b(?:url|fetch|import|EventSource|WebSocket)\s*\(|@import)\s*["'\x60]?//`)},
-	{"an attribute with a script", regexp.MustCompile(`(?i)<[a-z][^<>;]*[\s/"']on[a-z]+\s*=`)},
+	{"a URL of another site", regexp.MustCompile(`(?i)https?://|wss?://|(?:(?:src|srcset|href|url)\s*=|\b(?:url|fetch|import|EventSource|WebSocket)\s*\(|@import)\s*["'\x60]?//`)},
+	// A value in quotes can have each character, for example style="display:none;". Outside of
+	// the quotes, a semicolon is JavaScript and not a tag.
+	{"an attribute with a script", regexp.MustCompile(`(?i)<[a-z](?:[^<>;"']|"[^"]*"|'[^']*')*(?:[\s/]|"[^"]*"|'[^']*')on[a-z]+\s*=`)},
 	{"a javascript: URL", regexp.MustCompile(`(?i)javascript:`)},
 	{"code that makes a script of text", regexp.MustCompile(`\beval\s*\(|\bFunction\s*\(`)},
 }
@@ -103,6 +105,10 @@ func TestDashboardFaults(t *testing.T) {
 		`<script type="module">run()</script>`,
 		`<button class="a" onclick="run()">`,
 		`<button onclick=run()>`,
+		`<button style="display:none;" onclick="run()">`,
+		`<button style='display:none;'onclick='run()'>`,
+		`<div title="a > b" onclick="run()">`,
+		`const url = '//api.example/x'; fetch(url)`,
 		`<svg/onload=run()>`,
 		`<a href="javascript:run()">`,
 		`eval(text)`,
