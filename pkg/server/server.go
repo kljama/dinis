@@ -642,11 +642,15 @@ func (c *Coordinator) drainAlertBroadcasts() {
 
 // removeIPv6Targets removes the IPv6 targets that an earlier version accepted. DINIS cannot
 // probe them: each of them had the status DOWN and an alert that never ended. The next
-// rebuild of the target list closes these alerts.
+// rebuild of the target list closes these alerts. The log has the description of a CIDR,
+// because it is deleted with the entry.
 func removeIPv6Targets(st *store.Store) {
-	removed, err := st.RemoveTargets(network.IsIPv6)
-	for _, target := range removed {
-		log.Printf("[DINIS] Removed the target %s: DINIS monitors only IPv4 addresses", target)
+	cidrs, hosts, err := st.RemoveTargets(network.IsIPv6)
+	for _, c := range cidrs {
+		log.Printf("[DINIS] Removed the CIDR %s (description %q): DINIS monitors only IPv4 addresses", c.CIDR, c.Description)
+	}
+	for _, ip := range hosts {
+		log.Printf("[DINIS] Removed the host %s: DINIS monitors only IPv4 addresses", ip)
 	}
 	if err != nil {
 		log.Printf("[DINIS] Error saving the targets without IPv6: %v", err)

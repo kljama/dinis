@@ -282,8 +282,9 @@ func TestStateThatDINISFoundStaysAfterASaveThatFails(t *testing.T) {
 		t.Error("PruneDiscoveredHostsFunc: expected the error of the save")
 	}
 	// The CIDR and the host that the start removes go together
-	if removed, err := s.RemoveTargets(func(target string) bool { return target == "192.0.2.7/32" || target == "192.0.2.21" }); err == nil || !reflect.DeepEqual(removed, []string{"192.0.2.21", "192.0.2.7/32"}) {
-		t.Errorf("RemoveTargets: expected the two targets and the error of the save, got %v, %v", removed, err)
+	cidrs, removedHosts, err := s.RemoveTargets(func(target string) bool { return target == "192.0.2.7/32" || target == "192.0.2.21" })
+	if err == nil || len(cidrs) != 1 || cidrs[0].CIDR != "192.0.2.7/32" || cidrs[0].Description != "printer" || !reflect.DeepEqual(removedHosts, []string{"192.0.2.21"}) {
+		t.Errorf("RemoveTargets: expected the two targets and the error of the save, got %+v, %v, %v", cidrs, removedHosts, err)
 	}
 	// The settings of the start stay in memory also if DINIS cannot save them
 	flagSettings := s.GetSettings()

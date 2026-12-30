@@ -33,7 +33,7 @@ func TestParseCIDRRefusesIPv6(t *testing.T) {
 
 func TestIsIPv6(t *testing.T) {
 	for target, want := range map[string]bool{
-		"2001:db8::1": true, "2001:db8::1/128": true, "2001:db8::/64": true, "::1": true,
+		"2001:db8::1": true, "2001:db8::1/128": true, "2001:db8::/64": true, "::1": true, " 2001:db8::1/128 ": true,
 		"192.0.2.1": false, "192.0.2.0/24": false, "::ffff:192.0.2.1": false, "::ffff:192.0.2.1/128": false,
 		"": false, "not an address": false, "2001:db8::1/129": false, "2001:db8::x": false,
 	} {
