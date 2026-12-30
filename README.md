@@ -228,7 +228,7 @@ docker compose up -d --force-recreate
 - The Docker volumes stay: the hosts, the aliases, the settings, and the probe results in InfluxDB. The files in `NGINX_CERT_DIR` and your `.env` also stay.
 - Compare your `.env` with the new `.env.example`: a new version can have new variables or new recommended values.
 - DINIS does not monitor the hosts while Docker makes the containers again.
-- In earlier versions, DINIS ran as root in its container. The `dinis-data` job changes the owner of the data at the update, and no other step is necessary. If you use your own Compose file, copy the settings of the `dinis` service: without the `sysctls` entry, DINIS possibly cannot send probes. If you use a different directory for `/data`, change its owner: `chown -R 10001:10001 <directory>`.
+- In earlier versions, DINIS ran as root in its container. The `dinis-data` job changes the owner of the data at the update, and no other step is necessary. If you use your own Compose file, copy the settings of the `dinis` service and the `dinis-data` job: without the job, DINIS cannot open the files of root and does not start, and without the `sysctls` entry, DINIS possibly cannot send probes. If you use a different directory for `/data`, change its owner: `chown -R 10001:10001 <directory>`.
 
 #### Access from other systems
 
@@ -923,7 +923,7 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
 ├── data/                 # Default directory for the data file and the alert state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
-├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script of InfluxDB
+├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
 ├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test
 └── pkg/

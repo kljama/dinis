@@ -5,8 +5,8 @@
 # Usage: scripts/docker-user-test.sh
 #
 # The script starts DINIS and InfluxDB of the Compose stack in a project of its own, with other
-# container names, another network and no published port. It removes them and their volumes at
-# the end. It needs docker, docker compose and jq.
+# container names, another network and no published port. It removes them, their volumes and the
+# image that it builds at the end. It needs docker, docker compose and jq.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -14,14 +14,25 @@ cd "$(dirname "$0")/.."
 TMP=$(mktemp -d)
 FAULTS=0
 
-# The changes for the test. A stack that runs on this system must not be in the way.
+# The changes for the test. A stack that runs on this system must not be in the way. The
+# variables have fixed values: the .env of the user and the variables of the shell have no
+# effect. If not, a DINIS_API_TOKEN there makes the checks fail, and with the INFLUXDB3_URL of
+# a real InfluxDB, this DINIS writes its probe results into that database.
 cat > "$TMP/test.yml" << 'EOF'
 services:
   influxdb3:
     container_name: !reset null
     ports: !reset []
+    environment: !override
+      INFLUXDB3_NODE_ID: dinis-node
+      INFLUXDB3_RETENTION_DAYS: "60"
   dinis:
     container_name: !reset null
+    environment: !override
+      DINIS_DATA: /data/dinis.json
+      DINIS_PORT: "8080"
+      INFLUXDB3_URL: http://influxdb3:8181
+      INFLUXDB3_BUCKET: dinis
   dinis-data:
     container_name: !reset null
 networks:
@@ -29,7 +40,8 @@ networks:
     ipam: !reset null
 EOF
 
-# DINIS as in the earlier versions: root, the default capabilities, no start job
+# DINIS as in the earlier versions: root, the default capabilities, no start job. It is the new
+# image with these settings, not an image of an earlier version.
 cat > "$TMP/earlier.yml" << 'EOF'
 services:
   dinis:
@@ -46,7 +58,7 @@ new() { docker compose -p dinis-user-test -f docker-compose.yml -f "$TMP/test.ym
 earlier() { docker compose -p dinis-user-test -f docker-compose.yml -f "$TMP/test.yml" -f "$TMP/earlier.yml" "$@"; }
 
 cleanup() {
-    new down -v > /dev/null 2>&1 || true
+    new down -v --rmi local > /dev/null 2>&1 || true
     rm -r "$TMP"
 }
 trap cleanup EXIT
