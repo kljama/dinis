@@ -311,6 +311,11 @@ jobs:
         # The health check must ask the address on which DINIS listens (DINIS_HOST, DINIS_PORT)
         run: scripts/docker-health-test.sh dinis:ci
 
+      - name: Test the User of the DINIS Container
+        # DINIS must run without root and without capabilities, and an update from a version
+        # that ran as root must keep the data
+        run: scripts/docker-user-test.sh
+
   e2e:
     name: E2E Integration Test
     runs-on: ubuntu-latest

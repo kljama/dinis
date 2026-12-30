@@ -189,14 +189,15 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
    docker compose up -d
    ```
 
-The stack has four containers and one start job:
+The stack has four containers and two start jobs:
 
 | Service | Address | Notes |
 |---|---|---|
 | Nginx → DINIS | `https://<server-ip>` (port `NGINX_HTTPS_PORT`, default 443) | Dashboard and REST API, through the reverse proxy. Port `NGINX_HTTP_PORT` (default 80) only sends a redirect to HTTPS. |
 | Nginx → InfluxDB 3 Explorer | `https://localhost:8888`, only on the server (`NGINX_EXPLORER_PORT`) | Admin mode with the configured connection `dinis`. **There is no login.** A plain HTTP request to this port gets a redirect to HTTPS. |
 | InfluxDB 3 Core | `http://localhost:8181`, only on the server (`INFLUXDB3_PORT`) | Docker publishes this port directly on the host, not through Nginx. |
-| DINIS | Only in the container network (`dinis:8080`) | Has the `NET_RAW` capability for ICMP |
+| DINIS | Only in the container network (`dinis:8080`) | Runs without root and without capabilities (user ID 10001). It can write only to `/data`. |
+| dinis-data | — | Start job. It gives the files in the `dinis-data` volume to the user of DINIS, then it stops. |
 | nginx-certs | — | Start job. It makes a self-signed certificate if there is no certificate, then it stops. Refer to [HTTPS certificate](#https-certificate). |
 
 **NOTES:**
@@ -227,6 +228,7 @@ docker compose up -d --force-recreate
 - The Docker volumes stay: the hosts, the aliases, the settings, and the probe results in InfluxDB. The files in `NGINX_CERT_DIR` and your `.env` also stay.
 - Compare your `.env` with the new `.env.example`: a new version can have new variables or new recommended values.
 - DINIS does not monitor the hosts while Docker makes the containers again.
+- In earlier versions, DINIS ran as root in its container. The `dinis-data` job changes the owner of the data at the update, and no other step is necessary. If you use your own Compose file, copy the settings of the `dinis` service: without the `sysctls` entry, DINIS possibly cannot send probes. If you use a different directory for `/data`, change its owner: `chown -R 10001:10001 <directory>`.
 
 #### Access from other systems
 
@@ -705,7 +707,7 @@ In the Compose stack, DINIS always uses port 8080 in its container, and Nginx se
 | `TLS_SELF_SIGNED_CN` | `localhost` | The common name of the self-signed certificate. |
 | `TLS_SELF_SIGNED_SAN` | `DNS:localhost,IP:127.0.0.1` | The names and IPs of the self-signed certificate. |
 | `INFLUXDB3_PORT` | `8181` (`.env.example`: `127.0.0.1:8181`) | The host port for InfluxDB 3 Core (HTTP API and Flight SQL). Docker publishes this port directly. It can have an address before the port. Refer to [Access from other systems](#access-from-other-systems). |
-| `DINIS_DATA` | `/data/dinis.json` | The path of the data file in the container, on the `dinis-data` volume. |
+| `DINIS_DATA` | `/data/dinis.json` | The path of the data file in the container, on the `dinis-data` volume. It must be in `/data`: DINIS cannot write to other directories, and it then does not start. |
 | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `DINIS_ALLOWED_HOSTS` | `""` | The accepted `Host` header values. |
 | `DINIS_ALLOWED_CLIENT_IPS` | `""` | The client IPs and CIDRs that can use DINIS. |
