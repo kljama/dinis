@@ -40,7 +40,9 @@ services:
     # network_mode: host
     environment:
       - DINIS_DATA=${DINIS_DATA:-/data/dinis.json}
-      - DINIS_PORT=${DINIS_PORT:-8080}
+      # Not from .env: Nginx sends the requests to dinis:8080. The ports for the browser are
+      # NGINX_HTTPS_PORT and NGINX_HTTP_PORT.
+      - DINIS_PORT=8080
       - DINIS_API_TOKEN=${DINIS_API_TOKEN:-}
       - DINIS_ALLOWED_HOSTS=${DINIS_ALLOWED_HOSTS:-}
       - DINIS_ALLOWED_CLIENT_IPS=${DINIS_ALLOWED_CLIENT_IPS:-}
@@ -60,8 +62,8 @@ services:
     depends_on:
       influxdb3:
         condition: service_healthy
+    # The command is in the Dockerfile
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/health || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 3
