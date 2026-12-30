@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -257,13 +258,21 @@ func TestStateThatDINISFoundStaysAfterASaveThatFails(t *testing.T) {
 		if _, ok := hosts["192.0.2.7"]; ok {
 			t.Errorf("%s: the host that DINIS removed is there", where)
 		}
+		if _, ok := hosts["192.0.2.21"]; ok {
+			t.Errorf("%s: the host that the start removed is there", where)
+		}
+		for _, c := range st.GetCIDRs() {
+			if c.CIDR == "192.0.2.7/32" {
+				t.Errorf("%s: the CIDR that the start removed is there", where)
+			}
+		}
 		if n := st.GetSettings().MaxMetricHosts; n != 500 {
 			t.Errorf("%s: the limit of the start flag is %d, expected 500", where, n)
 		}
 	}
 
 	restore := failSaves(t, path)
-	if err := s.AddOrUpdateDiscoveredHostsBatch([]DiscoveredHost{{IP: "192.0.2.50", CIDR: "192.0.2.0/24"}}); err == nil {
+	if err := s.AddOrUpdateDiscoveredHostsBatch([]DiscoveredHost{{IP: "192.0.2.50", CIDR: "192.0.2.0/24"}, {IP: "192.0.2.21", CIDR: "192.0.2.0/24"}}); err == nil {
 		t.Error("AddOrUpdateDiscoveredHostsBatch: expected the error of the save")
 	}
 	if n, err := s.UpdateLastReplies(map[string]time.Time{"192.0.2.20": reply}); err == nil || n != 1 {
@@ -271,6 +280,10 @@ func TestStateThatDINISFoundStaysAfterASaveThatFails(t *testing.T) {
 	}
 	if err := s.PruneDiscoveredHostsFunc(func(h DiscoveredHost) bool { return h.IP != "192.0.2.7" }); err == nil {
 		t.Error("PruneDiscoveredHostsFunc: expected the error of the save")
+	}
+	// The CIDR and the host that the start removes go together
+	if removed, err := s.RemoveTargets(func(target string) bool { return target == "192.0.2.7/32" || target == "192.0.2.21" }); err == nil || !reflect.DeepEqual(removed, []string{"192.0.2.21", "192.0.2.7/32"}) {
+		t.Errorf("RemoveTargets: expected the two targets and the error of the save, got %v, %v", removed, err)
 	}
 	// The settings of the start stay in memory also if DINIS cannot save them
 	flagSettings := s.GetSettings()

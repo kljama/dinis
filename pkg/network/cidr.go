@@ -18,13 +18,19 @@ type CIDRInfo struct {
 	IPs        []string `json:"ips"`
 }
 
-// ParseCIDR parses an IP or CIDR string (e.g., "192.168.1.0/24" or "8.8.8.8")
-// and returns the list of host IP strings and metadata.
+// ParseCIDR parses an IPv4 address or an IPv4 CIDR (e.g., "192.168.1.0/24" or "8.8.8.8")
+// and returns the list of host IP strings and metadata. It returns an error for an IPv6
+// address, because DINIS cannot probe it.
 func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return nil, fmt.Errorf("empty CIDR or IP input")
 	}
+	if IsIPv6(input) {
+		return nil, fmt.Errorf("DINIS monitors only IPv4 addresses, and %s is IPv6", input)
+	}
+
+	given := input
 
 	// If no slash, treat as /32 (single IP)
 	if !strings.Contains(input, "/") {
@@ -32,11 +38,7 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 		if ip == nil {
 			return nil, fmt.Errorf("invalid IP address: %s", input)
 		}
-		if ip.To4() != nil {
-			input += "/32"
-		} else {
-			input += "/128"
-		}
+		input += "/32"
 	}
 
 	ip, ipNet, err := net.ParseCIDR(input)
@@ -46,7 +48,7 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 
 	ones, bits := ipNet.Mask.Size()
 	if bits != 32 {
-		// For IPv6, support /128 single host or small ranges
+		// An IPv4 address in the IPv6 form (::ffff:192.0.2.1/128): one IPv4 host
 		if ones == 128 {
 			return &CIDRInfo{
 				CIDR:       input,
@@ -57,7 +59,7 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 				IPs:        []string{ip.String()},
 			}, nil
 		}
-		return nil, fmt.Errorf("IPv6 ranges larger than /128 are currently not expanded to avoid memory exhaustion")
+		return nil, fmt.Errorf("%s is an IPv4 address in the IPv6 form: use the IPv4 form, for example 192.0.2.0/24", given)
 	}
 
 	// IPv4 expansion
@@ -107,6 +109,16 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 		TotalHosts: len(ips),
 		IPs:        ips,
 	}, nil
+}
+
+// IsIPv6 reports whether target is an IPv6 address or an IPv6 CIDR. An IPv4 address in the
+// IPv6 form (::ffff:192.0.2.1) is not IPv6: DINIS can probe it.
+func IsIPv6(target string) bool {
+	ip, _, err := net.ParseCIDR(target)
+	if err != nil {
+		ip = net.ParseIP(target)
+	}
+	return ip != nil && ip.To4() == nil
 }
 
 func intToIP(n uint32) net.IP {

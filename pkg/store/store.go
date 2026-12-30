@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -662,6 +663,37 @@ func (s *Store) PruneDiscoveredHostsFunc(keep func(DiscoveredHost) bool) error {
 		return s.saveUnsafe()
 	}
 	return nil
+}
+
+// RemoveTargets removes the CIDRs and the enrolled hosts for which remove returns true, and
+// saves once. It returns the removed CIDRs and hosts, sorted. The start uses it for targets
+// that DINIS cannot monitor. If the save fails, they stay removed in memory (see
+// AddOrUpdateDiscoveredHostsBatch).
+func (s *Store) RemoveTargets(remove func(target string) bool) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var removed []string
+	cidrs := make([]CIDRConfig, 0, len(s.data.CIDRs))
+	for _, c := range s.data.CIDRs {
+		if remove(c.CIDR) {
+			removed = append(removed, c.CIDR)
+		} else {
+			cidrs = append(cidrs, c)
+		}
+	}
+	for ip := range s.data.DiscoveredHosts {
+		if remove(ip) {
+			removed = append(removed, ip)
+			delete(s.data.DiscoveredHosts, ip)
+		}
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	s.data.CIDRs = cidrs
+	sort.Strings(removed)
+	return removed, s.saveUnsafe()
 }
 
 // GetHostMeta returns metadata for an IP.
