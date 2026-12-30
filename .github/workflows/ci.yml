@@ -338,6 +338,15 @@ jobs:
           curl -f -s --cacert $CA -o /dev/null https://localhost:8888/ || exit 1
           curl -f -s http://localhost:8181/health || exit 1
 
+      - name: Health Check of InfluxDB with a Proxy
+        # Docker can set http_proxy in each container. The health check must not use it: with
+        # an unhealthy InfluxDB, the stack does not start. This step runs the command of
+        # docker-compose.yml with a proxy that does not answer.
+        run: |
+          CHECK=$(docker compose config --format json | jq -er '.services.influxdb3.healthcheck.test[1]')
+          echo "The health check: $CHECK"
+          docker compose exec -T -e http_proxy=http://127.0.0.1:9 influxdb3 sh -c "$CHECK"
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

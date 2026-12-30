@@ -21,13 +21,14 @@ EXPOSE 8080
 # The health check asks 127.0.0.1 first. DINIS answers there if it listens on all interfaces
 # (the default) or on localhost, in each form of these values. If that request fails, the
 # check asks the address of DINIS_HOST. An IPv6 address in a URL needs brackets. DINIS accepts
-# a port with a plus sign, and wget does not.
+# a port with a plus sign, and wget does not. -Y off: wget must not use the proxy of the
+# variable http_proxy, which Docker can set in each container.
 # The check cannot see the flags -host and -port: use the variables in a container.
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
   CMD port="${DINIS_PORT:-8080}"; port="${port#+}"; host="$DINIS_HOST"; \
-    wget -q -O - "http://127.0.0.1:$port/health" && exit 0; \
+    wget -Y off -q -O - "http://127.0.0.1:$port/health" && exit 0; \
     [ -n "$host" ] || exit 1; \
     case "$host" in "["*) ;; *:*) host="[$host]" ;; esac; \
-    wget -q -O - "http://$host:$port/health" || exit 1
+    wget -Y off -q -O - "http://$host:$port/health" || exit 1
 
 ENTRYPOINT ["dinis"]

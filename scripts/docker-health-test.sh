@@ -73,8 +73,11 @@ expect healthy "an address that is not loopback" --hostname dinis-test -e DINIS_
     expect healthy "the long text for all IPv6 interfaces, a system without IPv6" $NO_IPV6 -e DINIS_HOST=0:0:0:0:0:0:0:0 "$IMAGE"
     expect healthy "empty brackets" $NO_IPV6 -e DINIS_HOST='[]' "$IMAGE"
 }
-# The health check cannot see a flag. This case also shows that the check can fail.
+# Docker can set http_proxy in each container. The check must not send its request to the proxy.
+expect healthy "a proxy that does not answer" -e http_proxy=http://127.0.0.1:9 "$IMAGE"
+# The health check cannot see a flag. These cases also show that the check can fail.
 expect unhealthy "another port only as a flag" "$IMAGE" -port 9090
+expect unhealthy "another port only as a flag, with an address" -e DINIS_HOST=127.0.0.1 "$IMAGE" -port 9090
 
 # The port of DINIS in the Compose stack, with another port in the environment
 PORT=$(DINIS_PORT=9090 docker compose config --format json | jq -r '.services.dinis.environment.DINIS_PORT // "8080"')

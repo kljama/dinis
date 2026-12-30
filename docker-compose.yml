@@ -22,7 +22,8 @@ services:
       - ./docker/influxdb3/start.sh:/start.sh:ro
       - influxdb3-data:/var/lib/influxdb3/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -f -s http://127.0.0.1:8181/health || exit 1"]
+      # --noproxy: not through the proxy of http_proxy, which Docker can set in each container
+      test: ["CMD-SHELL", "curl --noproxy '*' -f -s http://127.0.0.1:8181/health || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -35,9 +36,9 @@ services:
     container_name: dinis
     cap_add:
       - NET_RAW
-    # Optional on Linux: use host networking for direct layer-2 ICMP monitoring
-    # and to preserve real client source IPs for DINIS_ALLOWED_CLIENT_IPS:
-    # network_mode: host
+    # Do not use "network_mode: host" here. Nginx (dinis:8080) and INFLUXDB3_URL use names of
+    # the network of this stack: the dashboard then gives 502, and InfluxDB gets no probe
+    # results. It also does not change the address of the client, which comes from Nginx.
     environment:
       - DINIS_DATA=${DINIS_DATA:-/data/dinis.json}
       # Not from .env: Nginx sends the requests to dinis:8080. The ports for the browser are
