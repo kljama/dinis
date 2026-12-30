@@ -14,14 +14,18 @@ const repeatedErrorInterval = time.Minute
 // DINIS counts the errors of the next minute, and then it writes one line with their number
 // and the last one. After a minute with no error, the next error is a first one again. So
 // the log has all errors in its numbers, and a maximum of one line each minute after the
-// first line.
+// first line. It does not have the text of the errors between the first one and the last one.
+//
+// When DINIS stops, it calls flush. After that, each error gets its line at once: the
+// process can end before the end of a minute.
 //
 // The zero value is ready for use.
 type repeatedError struct {
-	mu    sync.Mutex
-	timer *time.Timer // runs for a minute after each line; nil: the next error is a first one
-	count int         // the errors since the last line
-	last  string
+	mu      sync.Mutex
+	timer   *time.Timer // runs for a minute after each line; nil: the next error is a first one
+	count   int         // the errors since the last line
+	last    string
+	stopped bool // flush ran
 }
 
 // log writes text to the log, or it counts it for the line at the end of the minute.
@@ -34,12 +38,15 @@ func (e *repeatedError) log(text string) {
 		return
 	}
 	log.Printf("[DINIS] %s", text)
-	e.timer = time.AfterFunc(repeatedErrorInterval, e.minuteEnds)
+	if !e.stopped {
+		e.timer = time.AfterFunc(repeatedErrorInterval, e.minuteEnds)
+	}
 }
 
 func (e *repeatedError) minuteEnds() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// If flush ran while this call waited for the lock, count is 0
 	if e.count == 0 {
 		e.timer = nil
 		return
@@ -53,6 +60,7 @@ func (e *repeatedError) minuteEnds() {
 func (e *repeatedError) flush() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.stopped = true
 	if e.timer != nil {
 		e.timer.Stop()
 		e.timer = nil

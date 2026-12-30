@@ -18,7 +18,7 @@ import (
 // other part of a save error can have the path of the data file.
 func TestSaveErrorAnswer(t *testing.T) {
 	const start = "DINIS cannot save the change"
-	const end = ", and it did not make the change. The log of DINIS has the full error."
+	const end = ", and it did not make the change. Refer to the log of DINIS."
 	const dir = "/secret/dir"
 	const tmp = dir + "/dinis.json.tmp"
 
@@ -58,7 +58,7 @@ func TestSaveErrorAnswerForAFullDisk(t *testing.T) {
 		t.Skipf("this system has another text for ENOSPC: %q", syscall.ENOSPC.Error())
 	}
 	err := fmt.Errorf("failed to write tmp file: %w", &fs.PathError{Op: "write", Path: "/data/dinis.json.tmp", Err: syscall.ENOSPC})
-	want := "DINIS cannot save the change (no space left on device), and it did not make the change. The log of DINIS has the full error."
+	want := "DINIS cannot save the change (no space left on device), and it did not make the change. Refer to the log of DINIS."
 	if got := saveErrorAnswer(err); got != want {
 		t.Errorf("saveErrorAnswer gives %q, expected %q", got, want)
 	}

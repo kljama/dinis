@@ -67,6 +67,48 @@ func TestRepeatedErrorWritesOneLineEachMinute(t *testing.T) {
 		e.flush()
 		time.Sleep(5 * time.Minute)
 		expect("after flush")
+
+		// DINIS stops, and the process can end before the end of a minute: each error that
+		// comes after flush gets its line at once
+		e.log("error 104")
+		e.log("error 105")
+		e.log("error 106")
+		expect("three errors after flush", "error 104", "error 105", "error 106")
+	})
+}
+
+// Handlers of requests run at the same time. The race detector of CI looks at this test.
+func TestRepeatedErrorFromManyGoroutines(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logged := captureLog(t)
+		seen := 0
+		var e repeatedError
+		for range 50 {
+			go func() {
+				for range 10 {
+					e.log("the error")
+					time.Sleep(20 * time.Second)
+				}
+			}()
+		}
+		time.Sleep(90 * time.Second)
+		e.flush()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+
+		total := 0
+		for _, line := range newLines(logged, &seen) {
+			n := 1
+			if line != "the error" {
+				if _, err := fmt.Sscanf(line, "%d more error(s)", &n); err != nil {
+					t.Fatalf("the line %q has no number: %v", line, err)
+				}
+			}
+			total += n
+		}
+		if total != 500 {
+			t.Errorf("the lines give %d errors, expected 500", total)
+		}
 	})
 }
 

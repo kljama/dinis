@@ -2169,14 +2169,14 @@ func queryLimit(w http.ResponseWriter, r *http.Request, fallback int) (int, bool
 // The text of a save error has the path of the data file, and a client of the API does not
 // get it. The answer has only the error of the operating system (for example "no space left
 // on device"): that is a fixed text of the system, and it tells the operator what to
-// correct. The log has the full error.
+// correct. writeSaveError writes the full error to the log.
 func saveErrorAnswer(err error) string {
 	cause := ""
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
 		cause = " (" + errno.Error() + ")"
 	}
-	return "DINIS cannot save the change" + cause + ", and it did not make the change. The log of DINIS has the full error."
+	return "DINIS cannot save the change" + cause + ", and it did not make the change. Refer to the log of DINIS."
 }
 
 // maxLoggedPathLen is the maximum length of the path of a request in a line of the log, in
@@ -2203,7 +2203,8 @@ func loggedPath(r *http.Request) string {
 // answer does not have the full error. The store makes a change of an operator only if it
 // can save the change (changeUnsafe in pkg/store), so the two texts say that DINIS did not
 // make the change. A client can send many such requests: the log gets a line for the first
-// one, and then a maximum of one line each minute (repeatedError).
+// one, and then a maximum of one line each minute, with the number of the requests and the
+// last one (repeatedError). The log does not have the requests between these two.
 func (s *Server) writeSaveError(w http.ResponseWriter, r *http.Request, err error) {
 	s.coord.requestSaveErrors.log(fmt.Sprintf("Cannot save the change of the request %s %s: %v. DINIS did not make the change.", r.Method, loggedPath(r), err))
 	writeError(w, http.StatusInternalServerError, saveErrorAnswer(err))

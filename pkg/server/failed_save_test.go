@@ -250,7 +250,7 @@ func TestRequestThatCannotBeSavedChangesNothing(t *testing.T) {
 // these requests.
 func TestRequestThatCannotBeSavedGetsNoPathAndWritesTheLog(t *testing.T) {
 	seed := seedDataFile(t)
-	wantAnswer := "DINIS cannot save the change (" + syscall.EISDIR.Error() + "), and it did not make the change. The log of DINIS has the full error."
+	wantAnswer := "DINIS cannot save the change (" + syscall.EISDIR.Error() + "), and it did not make the change. Refer to the log of DINIS."
 
 	for _, tc := range requestsThatSave {
 		t.Run(tc.name, func(t *testing.T) {
