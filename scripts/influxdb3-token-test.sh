@@ -146,20 +146,30 @@ expect "the first node again: a client without a token gets no admin token" 409 
 expect "no warning" 0 "$(warnings)"
 
 echo "== some time without a token, then the token again"
-# Without authentication, each client can make or change tokens
+# InfluxDB without authentication refuses each request to make or change a token
 start 1 ""
+expect "without authentication: a client cannot make _admin" 405 "$(ask)"
+expect "without authentication: a client cannot regenerate _admin" 405 "$(status none POST /api/v3/configure/token/admin/regenerate)"
+expect "without authentication: a client cannot make a named admin token" 405 \
+    "$(status none POST /api/v3/configure/token/named_admin '{"token_name":"unknown"}')"
+expect "without authentication: a client cannot delete a token" 405 "$(status none DELETE '/api/v3/configure/token?token_name=_admin')"
 start 1 "$TOKEN"
 expect "the token works" 200 "$(list "$TOKEN")"
 expect "a client without a token gets no admin token" 409 "$(ask)"
-expect "the log has a warning" 1 "$(warnings)"
+expect "no warning" 0 "$(warnings)"
 
 echo "== a stop during the first start"
 run 5 "$TOKEN"
-sleep 1
+# Wait for the InfluxDB of the first start. [2]: the pattern must not find this command.
+for _ in $(seq 1 100); do
+    if docker exec "$NAME" sh -c 'grep -q "127.0.0.1:818[2]" /proc/[0-9]*/cmdline' 2> /dev/null; then break; fi
+    sleep 0.1
+done
 BEGIN=$(date +%s)
 docker stop -t 30 "$NAME" > /dev/null
 TIME=$(($(date +%s) - BEGIN))
 expect "the script stops on the signal of Docker" yes "$([ "$TIME" -lt 25 ] && echo yes || echo "$TIME s")"
+expect "the script had the signal in the first start" 143 "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
 start 5 "$TOKEN"
 expect "the token works" 200 "$(list "$TOKEN")"
 expect "a client without a token gets no admin token" 409 "$(ask)"

@@ -27,8 +27,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-      # At the first start with a token, InfluxDB starts two times (start.sh)
-      start_period: 60s
+      # At the first start with a token, InfluxDB starts two times, and the first one has a
+      # limit of two minutes (start.sh)
+      start_period: 180s
     restart: unless-stopped
     # Time for InfluxDB to write its data after SIGTERM
     stop_grace_period: 30s
