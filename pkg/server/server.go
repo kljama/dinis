@@ -2102,10 +2102,12 @@ func (s *Server) getAssetETag(path string) string {
 	return etag
 }
 
-// dashboardPolicy is the Content-Security-Policy of the built-in dashboard. The browser runs
-// only the script files of DINIS, and it loads files and sends requests only to DINIS. A script
-// that gets into the page through a fault cannot run. (The API token is in the storage of the
-// browser, where each script of the page can read it.)
+// dashboardPolicy is the Content-Security-Policy of the built-in dashboard. The page loads files
+// and opens connections only to its own origin, and the browser runs only script files of that
+// origin. A script in the HTML code cannot run: such a script can get into the page through a
+// fault, and the API token is in the storage of the browser, where each script of the page can
+// read it. Behind a proxy, the origin is the address of the proxy, so a script file that the
+// proxy itself serves there can run.
 //
 // 'unsafe-inline' is only for styles: the HTML code of the dashboard has style attributes. The
 // scripts read all forms, so the browser itself sends none (form-action).

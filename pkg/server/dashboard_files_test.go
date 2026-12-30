@@ -3,6 +3,7 @@ package server
 import (
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +30,39 @@ func dashboardFiles(t *testing.T) map[string]string {
 	return files
 }
 
+// forbiddenInDashboard are the texts that a file of the dashboard must not have.
+var forbiddenInDashboard = []struct {
+	what    string
+	pattern *regexp.Regexp
+}{
+	{"a URL of another site", regexp.MustCompile(`(?i)https?://|wss?://|(?:(?:src|href|url|fetch)\s*[=(]|@import)\s*["'\x60]?//`)},
+	{"an attribute with a script", regexp.MustCompile(`(?i)<[a-z][^<>]*\son[a-z]+\s*=`)},
+	{"a javascript: URL", regexp.MustCompile(`(?i)javascript:`)},
+	{"code that makes a script of text", regexp.MustCompile(`\beval\s*\(|\bFunction\s*\(`)},
+}
+
+var (
+	scriptTag    = regexp.MustCompile(`(?i)<script\b[^>]*>`)
+	srcAttribute = regexp.MustCompile(`(?i)\ssrc\s*=`)
+)
+
+// dashboardFaults returns the texts in a file of the dashboard that load a file of another site
+// or that the Content-Security-Policy stops.
+func dashboardFaults(content string) []string {
+	var faults []string
+	for _, tag := range scriptTag.FindAllString(content, -1) {
+		if !srcAttribute.MatchString(tag) {
+			faults = append(faults, "a script element without src: "+tag)
+		}
+	}
+	for _, f := range forbiddenInDashboard {
+		if found := f.pattern.FindString(content); found != "" {
+			faults = append(faults, f.what+": "+found)
+		}
+	}
+	return faults
+}
+
 // The dashboard loads all its files from DINIS. Before, it loaded its fonts from Google: each
 // browser that opened it sent its IP address to Google, and a system with no connection to the
 // internet had other fonts.
@@ -38,29 +72,54 @@ func dashboardFiles(t *testing.T) map[string]string {
 // onclick, and a javascript: URL. The test reads the text of the files, so it finds only what
 // is written there in the usual form.
 func TestDashboardLoadsOnlyItsOwnFiles(t *testing.T) {
-	forbidden := map[string]*regexp.Regexp{
-		"a URL of another site":            regexp.MustCompile(`(?i)https?://|(?:src|href|url)\s*[=(]\s*["']?//`),
-		"a script element without src":     regexp.MustCompile(`(?i)<script(?:>|\s+(?:[^s>]|s[^r])[^>]*>)`),
-		"an attribute with a script":       regexp.MustCompile(`(?i)<[a-z][^<>]*\son[a-z]+\s*=\s*["']`),
-		"a javascript: URL":                regexp.MustCompile(`(?i)javascript:`),
-		"code that makes a script of text": regexp.MustCompile(`\beval\(|new Function\(`),
-	}
 	checked := 0
 	for name, content := range dashboardFiles(t) {
 		switch filepath.Ext(name) {
 		case ".html", ".css", ".js":
-		default:
-			continue
-		}
-		checked++
-		for what, pattern := range forbidden {
-			if found := pattern.FindString(content); found != "" {
-				t.Errorf("%s has %s: %.120q", name, what, found)
+			checked++
+			for _, fault := range dashboardFaults(content) {
+				t.Errorf("%s has %.160q", name, fault)
 			}
 		}
 	}
 	if checked < 4 {
 		t.Errorf("expected to check index.html, app.js, style.css and fonts/fonts.css, checked %d files", checked)
+	}
+}
+
+func TestDashboardFaults(t *testing.T) {
+	for _, bad := range []string{
+		`<link href="https://fonts.example/css" rel="stylesheet">`,
+		`<script src="//cdn.example/x.js"></script>`,
+		`@import "//cdn.example/x.css";`,
+		`background: url(//cdn.example/x.png)`,
+		"fetch(`//api.example/x`)",
+		`new WebSocket('wss://live.example')`,
+		`<script>run()</script>`,
+		`<script >run()</script>`,
+		`<script type="module">run()</script>`,
+		`<button class="a" onclick="run()">`,
+		`<button onclick=run()>`,
+		`<a href="javascript:run()">`,
+		`eval(text)`,
+		`new Function ('run()')`,
+	} {
+		if len(dashboardFaults(bad)) == 0 {
+			t.Errorf("found no fault in %q", bad)
+		}
+	}
+	for _, good := range []string{
+		`<script src="app.js"></script>`,
+		`<script defer  src="app.js"></script>`,
+		`<script type="module" src="app.js"></script>`,
+		`<button class="button on" data-action="run">`,
+		`const url = '/api/hosts'; // the path of the hosts`,
+		`src: url("inter-latin.woff2") format("woff2");`,
+		`const f = function (a) { return a; };`,
+	} {
+		if faults := dashboardFaults(good); len(faults) != 0 {
+			t.Errorf("found %q in %q", faults, good)
+		}
 	}
 }
 
@@ -108,13 +167,35 @@ func TestDashboardFonts(t *testing.T) {
 func TestDashboardContentSecurityPolicy(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
-	for _, path := range []string{"/", "/app.js", "/style.css", "/not-there"} {
-		policy := serve(srv, http.MethodGet, path, "").Header().Get("Content-Security-Policy")
+	etag := serve(srv, http.MethodGet, "/app.js", "").Header().Get("ETag")
+	for _, tc := range []struct {
+		path, ifNoneMatch string
+		want              int
+	}{
+		{"/", "", http.StatusOK},
+		{"/app.js", "", http.StatusOK},
+		{"/app.js", etag, http.StatusNotModified},
+		{"/fonts/fonts.css", "", http.StatusOK},
+		{"/not-there", "", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		if tc.ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", tc.ifNoneMatch)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("GET %s: expected %d, got %d", tc.path, tc.want, rec.Code)
+		}
+		policy := rec.Header().Get("Content-Security-Policy")
 		for _, part := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"} {
 			if !strings.Contains("; "+policy+";", "; "+part+";") {
-				t.Errorf("GET %s: expected a Content-Security-Policy with %q, got %q", path, part, policy)
+				t.Errorf("GET %s (%d): expected a Content-Security-Policy with %q, got %q", tc.path, tc.want, part, policy)
 			}
 		}
+	}
+	if policy, ok := serve(srv, http.MethodGet, "/api/summary", "").Header()["Content-Security-Policy"]; ok {
+		t.Errorf("expected no Content-Security-Policy for an answer of the API, got %q", policy)
 	}
 
 	dir := t.TempDir()

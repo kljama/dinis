@@ -797,9 +797,9 @@ The default settings are for a safe test network. Before you use DINIS on a diff
 
 ### Files and scripts of the dashboard
 
-The dashboard loads all its files from DINIS, also the fonts. It needs no connection to the internet, and it sends no request to another site.
+The built-in dashboard loads all its files from DINIS, also the fonts. It needs no connection to the internet.
 
-DINIS sends a `Content-Security-Policy` with the built-in dashboard: the browser runs only the script files of DINIS. If a proxy in front of DINIS adds its own script to the page, the browser does not run that script.
+DINIS sends a `Content-Security-Policy` with the built-in dashboard. The browser then does not run a script in the HTML code of the page, and it does not run a script file of another site. This policy gives no protection against a proxy in front of DINIS: the browser runs each script file that comes from the address of the dashboard, also if the proxy made it.
 
 ### Requests from other web pages
 
