@@ -112,7 +112,11 @@ no_limits -999999999999999
 
 want="no token file"
 got=$(ls "$TOKEN_FILE" 2>/dev/null) || got="no token file"
-[ "$got" = "$want" ] || fail "a start without a token"
+if [ "$got" = "$want" ]; then
+    echo "ok    a start without a token makes no token file"
+else
+    fail "a start without a token makes no token file"
+fi
 mkdir -p "$(dirname "$TOKEN_FILE")"
 # with_token <token> <token in the JSON file> <node>: a start with a token and a node name
 with_token() {
@@ -133,18 +137,29 @@ with_token() {
 with_token apiv3_test apiv3_test node-2
 with_token "apiv3_a\"b\\z" "apiv3_a\\\"b\\\\z" "node 2"
 
-# The script cannot write the token file: here, a directory has its name
+# no_token_file <description> [NAME=value ...]: the script cannot write the token file, so
+# it must not start InfluxDB. Its message is the last line: before it, a command that failed
+# can write its own message.
+no_token_file() {
+    desc=$1
+    shift
+    want="exit code 1: influxdb3: cannot write the token file $TOKEN_FILE."
+    code=0
+    out=$(env INFLUXDB3_TOKEN=apiv3_test "$@" /bin/sh /start.sh 2>&1) || code=$?
+    got="exit code $code: $(printf "%s\n" "$out" | tail -n 1)"
+    if [ "$got" = "$want" ]; then
+        echo "ok    $desc"
+    else
+        fail "$desc"
+    fi
+}
+mkdir /tmp/broken
+printf "#!/bin/sh\nexit 1\n" > /tmp/broken/sed
+chmod +x /tmp/broken/sed
+no_token_file "no start if sed fails" "PATH=/tmp/broken:$PATH"
 rm -f "$TOKEN_FILE"
 mkdir "$TOKEN_FILE"
-want="exit code 1: "
-code=0
-out=$(INFLUXDB3_TOKEN=apiv3_test /bin/sh /start.sh 2>/dev/null) || code=$?
-got="exit code $code: $out"
-if [ "$got" = "$want" ]; then
-    echo "ok    no start if the script cannot write the token file"
-else
-    fail "no start if the script cannot write the token file"
-fi
+no_token_file "no start if a directory has the name of the token file"
 
 if [ "$failed" -ne 0 ]; then
     echo "the start script of the influxdb3 service is not correct"

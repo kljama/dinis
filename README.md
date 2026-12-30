@@ -375,8 +375,8 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 | Parameter | Values |
 |---|---|
-| `page` | The page number. The first page is 1. A page after the last page contains no hosts. |
-| `limit` | The number of hosts on each page. The default is 50. The maximum is 500. |
+| `page` | The page number. The first page is 1. A page after the last page contains no hosts. For a value that is not a whole number of 1 or more, DINIS returns `400`. |
+| `limit` | The number of hosts on each page. The default is 50. The maximum is 500: a larger number gives 500. For a value that is not a whole number of 1 or more, DINIS returns `400`. This is the same for the `limit` of `/api/outliers` and `/api/alerts/history`. |
 | `status` | `all`, `up`, `down` (not acknowledged), `ack` (acknowledged `DOWN` hosts), `pending`, `excluded` |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss` |
@@ -406,7 +406,7 @@ The text fields have a maximum length:
 
 #### History windows
 
-The `window` parameter is a Go duration, for example `30m`, `1h`, `24h`, `168h`, `720h` (30 days), or `1440h` (60 days).
+The `window` parameter is a Go duration, for example `30m`, `1h`, `24h`, `168h`, `720h` (30 days), or `1440h` (60 days). A Go duration has no unit for days: for `7d`, and for each other value that is not a duration of more than 0, DINIS returns `400`. The default is `1h`.
 
 For a window of 2 hours or less, DINIS returns 1-minute rollups from memory. The timestamp of each point is the start of its minute.
 
@@ -632,7 +632,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 
 | Flag | Environment variable | Default | Description |
 |---|---|---|---|
-| `-port` | `DINIS_PORT` | `8080` | The HTTP port for the API and the dashboard. |
+| `-port` | `DINIS_PORT` | `8080` | The HTTP port for the API and the dashboard, 0 to 65535. With `0`, the system gives DINIS a free port, and the log shows it. For another number, DINIS does not start. |
 | `-host` | `DINIS_HOST` | `0.0.0.0` | The HTTP listen address. The default is all interfaces. With `0.0.0.0`, DINIS also accepts IPv6 connections if the system has IPv6. An IPv6 address can have brackets or not: `::1` and `[::1]` are the same. If DINIS cannot listen on this address and the port, it does not start. |
 | `-data` | `DINIS_DATA` | `data/dinis.json` | The path of the JSON data file. If the file does not exist, DINIS makes the file and adds the default targets. |
 | `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files in place of the built-in files. |

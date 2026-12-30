@@ -77,6 +77,15 @@ func isWholeNumber(s string) bool {
 	return true
 }
 
+// checkPort returns an error for a number that is not a port. The port 0 is permitted: the
+// system then gives DINIS a free port.
+func checkPort(port int) error {
+	if port < 0 || port > 65535 {
+		return fmt.Errorf("%d is not in the range 0 to 65535", port)
+	}
+	return nil
+}
+
 // envProblem is an environment variable whose value DINIS cannot read, with the name of the
 // flag that gets its default from the variable.
 type envProblem struct {
@@ -190,6 +199,9 @@ func main() {
 	}
 	if refused {
 		os.Exit(1)
+	}
+	if err := checkPort(*portFlag); err != nil {
+		log.Fatalf("[DINIS] Invalid port (-port, DINIS_PORT): %v", err)
 	}
 
 	// Check the access lists. DINIS does not start with a list that has an invalid
