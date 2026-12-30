@@ -18,7 +18,12 @@ COPY --from=builder /dinis /usr/local/bin/dinis
 
 EXPOSE 8080
 
+# The health check asks the address on which DINIS listens: DINIS_HOST and DINIS_PORT. An IPv6
+# address in a URL needs brackets. The check cannot see the flags -host and -port: use the
+# variables in a container.
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
-  CMD wget -q -O - http://127.0.0.1:8080/health || exit 1
+  CMD host="${DINIS_HOST:-127.0.0.1}"; \
+    case "$host" in "["*) ;; *:*) host="[$host]" ;; esac; \
+    wget -q -O - "http://$host:${DINIS_PORT:-8080}/health" || exit 1
 
 ENTRYPOINT ["dinis"]

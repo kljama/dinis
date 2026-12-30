@@ -650,11 +650,15 @@ DINIS also sends a keepalive comment each 15 seconds.
 
 The value of a flag on the command line is first: DINIS then does not use the environment variable of that flag. An empty environment variable is the same as no variable.
 
+In a container, set the port and the listen address with `DINIS_PORT` and `DINIS_HOST`, not with the flags. The health check of the Docker image reads these variables, and it cannot see the flags: with `-port 9090`, Docker shows the container as `unhealthy`. The same applies to the port `0`.
+
 `DINIS_PORT`, `DINIS_MAX_METRIC_HOSTS` and `INFLUXDB3_RETENTION_DAYS` must be whole numbers. DINIS reads digits, with a sign before them or not: `60` is a whole number for DINIS, and `60d`, `60.0` and `0x3C` are not. At the start, DINIS checks each of these three variables, unless the flag of the variable is on the command line. It checks `INFLUXDB3_RETENTION_DAYS` also if the InfluxDB export is off. If DINIS cannot read a value, or if the value is a whole number that is too large or too small for the computer (for example, `99999999999999999999`), DINIS does not start, and the log gives the variable and the value.
 
 DINIS also does not start if it cannot read the value of `-port`, `-max-metric-hosts` or `-influxdb-retention-days` as a whole number (for example, `-port 80a` or `-port 80.0`), or if the number is too large or too small for the computer. These three flags also read the whole number forms of the Go language: `0x1F90` is 8080, and `010` is the octal number 8, so `08` is not a number for these flags. In a variable, `010` is 10.
 
 ### Environment variables for Docker Compose
+
+In the Compose stack, DINIS always uses port 8080 in its container, and Nginx sends the requests to this port. The stack does not read `DINIS_PORT` from `.env`. To change the port for the browser, set `NGINX_HTTPS_PORT`.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -665,7 +669,6 @@ DINIS also does not start if it cannot read the value of `-port`, `-max-metric-h
 | `TLS_SELF_SIGNED_CN` | `localhost` | The common name of the self-signed certificate. |
 | `TLS_SELF_SIGNED_SAN` | `DNS:localhost,IP:127.0.0.1` | The names and IPs of the self-signed certificate. |
 | `INFLUXDB3_PORT` | `8181` | The host port for InfluxDB 3 Core (HTTP API and Flight SQL). Docker publishes this port directly. |
-| `DINIS_PORT` | `8080` | The DINIS port in the container. Do not change this value. The Nginx configuration and the health checks use port 8080. |
 | `DINIS_DATA` | `/data/dinis.json` | The path of the data file in the container, on the `dinis-data` volume. |
 | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `DINIS_ALLOWED_HOSTS` | `""` | The accepted `Host` header values. |

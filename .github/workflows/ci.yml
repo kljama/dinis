@@ -288,6 +288,10 @@ jobs:
       - name: Build Docker Image
         run: docker build -t dinis:ci .
 
+      - name: Test the Health Check of the Docker Image
+        # The health check must ask the address on which DINIS listens (DINIS_HOST, DINIS_PORT)
+        run: scripts/docker-health-test.sh dinis:ci
+
   e2e:
     name: E2E Integration Test
     runs-on: ubuntu-latest
