@@ -73,7 +73,10 @@ jobs:
       - name: Open the Pull Request
         run: |
           BRANCH="ci/go-$RELEASE"
-          COUNT=$(gh pr list --head "$BRANCH" --base "$BASE" --state all --json number --jq length)
+          # Only pull requests from a branch of this repository: a person without write access
+          # can open one with the same branch name from a fork
+          COUNT=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" -f base="$BASE" --jq length)
           if [ "$COUNT" != 0 ]; then
             echo "There is already a pull request for Go $RELEASE"
             exit 0

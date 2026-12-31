@@ -41,10 +41,12 @@ check() {
     echo "Go $OLD has a known vulnerability, and there is no newer release of Go ${OLD%.*}." >&2
     return 1
   fi
-  if ! scan "$new"; then
+  code=0
+  scan "$new" || code=$?
+  if [ "$code" = 3 ]; then
     echo "Go $new does not correct each known vulnerability of Go $OLD." >&2
-    return 1
   fi
+  if [ "$code" != 0 ]; then return 1; fi
   echo "$new"
 }
 
