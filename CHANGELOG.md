@@ -10,6 +10,11 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 - Docker Compose: `DINIS_SUBNET` sets the network of the containers. Before, the stack did not start if another Docker network used `172.30.0.0/24`. Refer to [Network of the containers](README.md#network-of-the-containers).
 
+### Security
+
+- **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** a client could send a false address and pass the filter if the proxy adds a second `X-Forwarded-For` line and does not replace the line of the client (for example HAProxy with `option forwardfor`), or if it adds the address with a port. DINIS now uses the address from the proxy. The Nginx of the Compose stack replaces the header and does not have this problem.
+- README: a proxy must also replace the `X-Forwarded-Host` header of the client. Refer to [Security](README.md#security).
+
 ## 1.2.0
 
 ### Before you update
