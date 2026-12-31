@@ -301,7 +301,8 @@
     });
 
     // Periodic auto-sync (every 3 seconds) of the active view only, paused while the tab is hidden.
-    // The summary and the events of alerts come over SSE. While SSE is down, both are polled.
+    // The summary and the events of alerts come over SSE. While SSE is down, the summary and the
+    // alert list are polled.
     // Data that did not load is requested again until it loads.
     setInterval(() => {
       if (document.hidden) return;
@@ -731,6 +732,7 @@
       state.sseConnected = true;
       el.liveStatusBadge.classList.remove('disconnected');
       el.liveStatusText.textContent = 'LIVE PROBING';
+      scheduleRefresh('alerts'); // an alert can have changed before the stream was open
     };
 
     sse.onerror = () => {
@@ -2308,19 +2310,23 @@
     renderAlertsDrawer(); // also for the history tab: the user can change the tab
   }
 
+  // What the list shows now, without the durations. Empty: the list has no alerts.
+  let alertsInList = '';
+
   function closeAlertsDrawer() {
     el.alertsDrawer.style.display = 'none';
     el.activeAlertsList.innerHTML = '';
+    alertsInList = '';
   }
 
   function renderAlertsDrawer() {
     el.drawerAlertCount.textContent = state.activeAlerts.length;
     el.alertsSummaryCount.textContent = `${state.activeAlerts.length} active alert${state.activeAlerts.length === 1 ? '' : 's'}`;
 
-    el.activeAlertsList.innerHTML = '';
     const missing = missingDataText('alerts');
     if (missing) el.alertsSummaryCount.textContent = missing;
     if (state.activeAlerts.length === 0) {
+      alertsInList = '';
       if (missing) el.drawerAlertCount.textContent = '--';
       el.activeAlertsList.innerHTML = `
         <div class="empty-state" style="padding: 2rem 0;">
@@ -2330,9 +2336,27 @@
       return;
     }
 
-    if (el.alertsDrawer.style.display === 'none') return; // openAlertsDrawer shows the list
+    if (el.alertsDrawer.style.display === 'none') { // openAlertsDrawer shows the list
+      el.activeAlertsList.innerHTML = '';
+      alertsInList = '';
+      return;
+    }
 
-    state.activeAlerts.slice(0, alertsShown).forEach(alt => {
+    // The same alerts keep their elements: a click or the keyboard focus is not lost. The day is
+    // for the dates (formatTime).
+    const shown = state.activeAlerts.slice(0, alertsShown);
+    const list = JSON.stringify([new Date().toDateString(), state.activeAlerts.length, shown.map(alt => ({ ...alt, durationSec: 0 }))]);
+    if (list === alertsInList) {
+      el.activeAlertsList.querySelectorAll('.alert-duration').forEach((span, i) => {
+        span.dataset.sec = Number(shown[i].durationSec) || 0;
+      });
+      updateAlertDurations();
+      return;
+    }
+    alertsInList = list;
+    el.activeAlertsList.innerHTML = '';
+
+    shown.forEach(alt => {
       const item = document.createElement('div');
       item.className = `alert-item ${alt.acknowledged ? 'acknowledged' : 'firing'}`;
 
@@ -2398,7 +2422,8 @@
   function updateAlertDurations() {
     if (document.hidden || el.alertsDrawer.style.display === 'none') return;
     el.activeAlertsList.querySelectorAll('.alert-duration').forEach(span => {
-      span.textContent = alertDuration(span.dataset.sec);
+      const text = alertDuration(span.dataset.sec);
+      if (span.textContent !== text) span.textContent = text;
     });
   }
 
