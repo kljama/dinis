@@ -133,7 +133,7 @@ After a restart, each active alert keeps its ID, its start time, and its acknowl
 
 ## Prerequisites
 
-- **Go 1.27.5 or a later version.** A build of DINIS from the source code needs this version or a later one. It is the `go` line of `go.mod`. CI runs `govulncheck` with this version for each pull request and one time each week, and the run fails if this version has a known vulnerability in code that DINIS calls. If the Go on your system is older (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`. The `go` line sets only the oldest version that is permitted. It is best to build with the newest patch release (the third number: Go 1.27.5 is newer than Go 1.27.4) of a Go that is not older than this version. Install that release yourself: a download by the `go` command gets exactly the version of the `go` line, also when a newer patch release exists. `go.mod` also permits the first release of a later Go (for example, Go 1.28.0), which can have a vulnerability that a later patch release corrects.
+- **Go 1.27.5 or a later version.** A build of DINIS from the source code needs this version or a later one. It is the `go` line of `go.mod`. CI runs `govulncheck` with this version for each change and one time each week, and the run fails if this version has a known vulnerability in code that DINIS calls. If the Go on your system is older (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`. The `go` line sets only the oldest version that is permitted. It is best to build with the newest patch release (the third number: Go 1.27.5 is newer than Go 1.27.4) of a Go that is not older than this version. Install that release yourself: this automatic download gets exactly the version of the `go` line, also when a newer patch release exists. `go.mod` also permits the first release of a later Go (for example, Go 1.28.0), which can have a vulnerability that a later patch release corrects.
 - **Permission for ICMP sockets on Linux.** If possible, DINIS uses an unprivileged ping socket. If this is not possible, DINIS uses a raw socket. Use one of these options:
   - Option 1, unprivileged ICMP:
     ```bash
@@ -968,9 +968,9 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
 ├── data/                 # Default directory for the data file and the alert state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
-├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container
+├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release.
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
-├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test
+├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test. go-line.yml opens a pull request if the oldest permitted Go release has a vulnerability.
 └── pkg/
     ├── alerts/           # Alert life cycle: start, acknowledgement, resolution, history, export for restarts
     ├── influxdb/         # InfluxDB 3 exporter for line protocol, with batches. SQL queries for the long history windows.

@@ -1,0 +1,108 @@
+name: Go Line
+
+# Opens a pull request that raises the go line of go.mod, if the release of that line has a
+# known vulnerability in code that DINIS calls. Without the raise, the job "Go Lint & Tests"
+# of ci.yml fails for each pull request. Dependabot does not change the go line.
+#
+# A person merges the pull request. GitHub holds its checks until a person with write access
+# selects "Approve workflows to run". A run of ci.yml that this workflow starts does not help:
+# the branch protection does not count the checks of a workflow_dispatch run. If the pull
+# request was closed, this workflow does not open it again for the same release.
+#
+# This needs the setting "Allow GitHub Actions to create and approve pull requests" of the
+# repository (Settings, Actions, General). GitHub stops the schedule after 60 days with no
+# activity in the repository.
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  # The pull request goes to the branch of the run, so a test can use a branch of its own
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: go-line-${{ github.ref }}
+
+jobs:
+  # This job runs code of other people (Go and the tools), so it can only read
+  check:
+    name: Check the Go Line
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check for Known Vulnerabilities
+        id: check
+        run: |
+          RELEASE=$(scripts/go-line.sh check)
+          echo "The go line needs: ${RELEASE:-no change}"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
+  # This job can write, so it only changes the two files and starts no Go
+  pull-request:
+    name: Open the Pull Request
+    needs: check
+    if: needs.check.outputs.release != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ needs.check.outputs.release }}
+      BASE: ${{ github.ref_name }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Open the Pull Request
+        run: |
+          # The name has the base branch, so a run for another branch does not change this one
+          BRANCH="ci/go-$RELEASE-$BASE"
+          # Only pull requests from a branch of this repository: a person without write access
+          # can open one with the same branch name from a fork
+          STATE=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" -f base="$BASE" --jq '.[0].state // ""')
+          if [ "$STATE" = open ]; then
+            echo "There is already a pull request for Go $RELEASE"
+            exit 0
+          elif [ -n "$STATE" ]; then
+            echo "::warning file=go.mod::The go line has a known vulnerability, and the pull request for Go $RELEASE was closed. This workflow does not open it again."
+            exit 0
+          fi
+
+          scripts/go-line.sh set "$RELEASE"
+          git diff
+          TITLE="fix: raise the oldest Go release to $RELEASE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -m "$TITLE" -- go.mod README.md
+          # A branch without a pull request is the rest of a run that failed
+          git push --force origin "$BRANCH"
+
+          {
+            echo "The release in the go line of \`go.mod\` has a known vulnerability in code that DINIS calls. Go $RELEASE corrects it. The log has the details: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "**Before the merge:** GitHub holds the checks of a pull request that a workflow made. Look at the changes (only \`go.mod\` and \`README.md\`), then select \"Approve workflows to run\"."
+            echo
+            echo "The checks need this release in the runner and in the Go image of Docker Hub. If a check fails because the release is not there, run it again some hours later."
+            echo
+            echo "The workflow \"Go Line\" made this pull request."
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --base "$BASE" --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
