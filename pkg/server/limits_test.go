@@ -222,28 +222,84 @@ func TestClientThatDoesNotReadIsDisconnected(t *testing.T) {
 
 // A client that sends requests and never reads the small answers loses its connection.
 func TestSmallAnswersHaveATimeLimit(t *testing.T) {
-	srv, _, cleanup := setupTestServer(t)
-	defer cleanup()
-	srv.slowClientTimeout = 200 * time.Millisecond
-	ts := httptest.NewUnstartedServer(srv)
-	ts.Config.ConnContext = LimitSendBuffer
-	ts.Start()
-	defer ts.Close()
-	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
+	for _, path := range []string{"/health", "/api/summary", "/api/stream"} {
+		t.Run(path, func(t *testing.T) {
+			srv, coord, cleanup := setupTestServer(t)
+			defer cleanup()
+			coord.maxSSEClients = 0 // each request for a stream gets the answer 503
+			srv.slowClientTimeout = 200 * time.Millisecond
+			ts := httptest.NewUnstartedServer(srv)
+			ts.Config.ConnContext = LimitSendBuffer
+			ts.Start()
+			defer ts.Close()
+			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.(*net.TCPConn).SetReadBuffer(4096)
+			requests := []byte(strings.Repeat("GET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n", 100))
+			for {
+				// The write stops when all buffers are full, and fails when DINIS closes the connection
+				_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				if _, err := conn.Write(requests); errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatal("DINIS waits for a client that does not read")
+				} else if err != nil {
+					return
+				}
+			}
+		})
 	}
-	defer conn.Close()
-	_ = conn.(*net.TCPConn).SetReadBuffer(4096)
-	requests := []byte(strings.Repeat("GET /health HTTP/1.1\r\nHost: x\r\n\r\n", 100))
-	for {
-		// The write stops when all buffers are full, and fails when DINIS closes the connection
-		_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		if _, err := conn.Write(requests); errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatal("DINIS waits for a client that does not read")
-		} else if err != nil {
-			return
-		}
+}
+
+// A client that announces a body and does not send it loses its connection, for each method:
+// net/http reads the body before the answer, also if the handler does not use it.
+func TestBodyThatDoesNotComeHasATimeLimit(t *testing.T) {
+	for _, tc := range []struct{ request, setup string }{
+		{"GET /health", ""},
+		{"GET /api/summary", ""},
+		{"GET /api/summary", "token"},
+		{"GET /api/hosts", ""}, // has a place
+		{"POST /api/hosts/import", ""},
+		{"POST /api/cidrs", ""},
+		{"DELETE /api/cidrs", ""},
+		{"DELETE /api/exclusions", ""},
+		{"GET /api/stream", "no streams"},
+	} {
+		t.Run(strings.TrimSpace(tc.request+" "+tc.setup), func(t *testing.T) {
+			srv, coord, cleanup := setupTestServer(t)
+			defer cleanup()
+			srv.bodyTimeout = 200 * time.Millisecond
+			switch tc.setup {
+			case "token":
+				srv.SetAPIToken("secret")
+			case "no streams":
+				coord.maxSSEClients = 0
+			}
+			hosts := make(map[string]*pinger.HostState)
+			for i := range 100 { // an answer that net/http starts to send in the handler
+				ip := fmt.Sprint("10.1.0.", i)
+				hosts[ip] = &pinger.HostState{IP: ip}
+			}
+			coord.pinger.SetHosts(hosts)
+			ts := httptest.NewServer(srv)
+			defer ts.Close()
+			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n", tc.request)
+			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			if _, err := io.Copy(io.Discard, conn); errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatal("DINIS waits for the body")
+			}
+			srv.largeRequests.mu.Lock()
+			defer srv.largeRequests.mu.Unlock()
+			if srv.largeRequests.running != 0 {
+				t.Error("the request has its place after the end of the connection")
+			}
+		})
 	}
 }
 
@@ -262,6 +318,46 @@ func (l *oneConn) Accept() (net.Conn, error) {
 func (l *oneConn) Close() error   { close(l.conn); return nil } // net/http calls it one time
 func (l *oneConn) Addr() net.Addr { return l.addr }
 
+// serveOnPipe serves one connection that has no buffer: each write of DINIS waits for the
+// reader. The channel is closed when DINIS closes the connection.
+func serveOnPipe(t *testing.T, srv *Server) (net.Conn, <-chan bool) {
+	t.Helper()
+	client, conn := net.Pipe()
+	l := &oneConn{conn: make(chan net.Conn, 1), addr: conn.LocalAddr()}
+	l.conn <- conn
+	closed := make(chan bool)
+	hs := &http.Server{Handler: srv, ConnState: func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			close(closed)
+		}
+	}}
+	go func() { _ = hs.Serve(l) }()
+	t.Cleanup(func() { _ = client.Close(); _ = hs.Close() })
+	return client, closed
+}
+
+func waitForClose(t *testing.T, closed <-chan bool) {
+	t.Helper()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("DINIS waits for a client that does not read")
+	}
+}
+
+// A client that does not read the end of its event stream loses its connection.
+func TestEndOfAStreamHasATimeLimit(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.slowClientTimeout = 200 * time.Millisecond
+	client, closed := serveOnPipe(t, srv)
+	fmt.Fprint(client, "GET /api/stream HTTP/1.1\r\nHost: x\r\n\r\n")
+	for lines := bufio.NewScanner(client); lines.Scan() && !strings.HasPrefix(lines.Text(), "data: "); {
+	}
+	coord.CloseStreams()
+	waitForClose(t, closed)
+}
+
 // With "Expect: 100-continue", net/http writes to the client when the handler reads the body.
 // A client that does not read this line loses its connection and its place.
 func TestUploadThatDoesNotReadContinueEnds(t *testing.T) {
@@ -271,25 +367,9 @@ func TestUploadThatDoesNotReadContinueEnds(t *testing.T) {
 			defer cleanup()
 			srv.slowClientTimeout = 200 * time.Millisecond
 			srv.bodyTimeout = 300 * time.Millisecond
-			client, conn := net.Pipe() // has no buffer: each write waits for the reader
-			defer client.Close()
-			l := &oneConn{conn: make(chan net.Conn, 1), addr: conn.LocalAddr()}
-			l.conn <- conn
-			closed := make(chan bool)
-			hs := &http.Server{Handler: srv, ConnState: func(_ net.Conn, state http.ConnState) {
-				if state == http.StateClosed {
-					close(closed)
-				}
-			}}
-			go func() { _ = hs.Serve(l) }()
-			defer hs.Close()
-
+			client, closed := serveOnPipe(t, srv)
 			fmt.Fprintf(client, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n", path)
-			select {
-			case <-closed:
-			case <-time.After(10 * time.Second):
-				t.Fatal("DINIS waits for a client that does not read")
-			}
+			waitForClose(t, closed)
 			srv.largeRequests.mu.Lock()
 			defer srv.largeRequests.mu.Unlock()
 			if srv.largeRequests.running != 0 {
@@ -304,8 +384,8 @@ func TestUploadThatDoesNotReadContinueEnds(t *testing.T) {
 func TestLimitsEndWithTheRequest(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()
-	srv.slowClientTimeout = 100 * time.Millisecond
-	srv.bodyTimeout = 200 * time.Millisecond
+	srv.slowClientTimeout = 500 * time.Millisecond
+	srv.bodyTimeout = time.Second
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
@@ -335,7 +415,7 @@ func TestLimitsEndWithTheRequest(t *testing.T) {
 			status = http.StatusNotFound
 		}
 		get(path, status)
-		time.Sleep(3 * srv.slowClientTimeout)
+		time.Sleep(srv.slowClientTimeout * 3 / 2)
 	}
 
 	for range maxLargeRequestsPerClient {
@@ -419,6 +499,41 @@ func TestAlertListIsNewWhenTheEventIsSent(t *testing.T) {
 	before := coord.snapGen.Load()
 	go coord.handleEngineStateChange(&pinger.HostState{IP: ip}, pinger.StatusUp, pinger.StatusDown)
 	waitUntil(t, "the snapshots are invalid before the event is sent", func() bool { return coord.snapGen.Load() > before })
+}
+
+// The time limits of a request do not end an open event stream.
+func TestEventStreamHasNoTimeLimit(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.slowClientTimeout = 200 * time.Millisecond
+	srv.bodyTimeout = 200 * time.Millisecond
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	defer coord.CloseStreams()
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	// With a body, so that the read limit starts too
+	fmt.Fprint(conn, "GET /api/stream HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
+	lines := bufio.NewScanner(conn)
+	next := func(want string) {
+		t.Helper()
+		for lines.Scan() {
+			if strings.Contains(lines.Text(), want) {
+				return
+			}
+		}
+		t.Fatalf("the stream ended before %q: %v", want, lines.Err())
+	}
+	next("event: summary_update")
+	for i := range 3 {
+		time.Sleep(2 * srv.slowClientTimeout)
+		coord.broadcastEvent(fmt.Sprint("test_", i), i)
+		next(fmt.Sprint("event: test_", i))
+	}
 }
 
 func TestEventStreamsOfOneClientHaveALimit(t *testing.T) {

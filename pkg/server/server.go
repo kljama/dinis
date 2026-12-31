@@ -1923,10 +1923,8 @@ const maxImportBodyBytes = 16 << 20
 const maxPaginationLimit = 500
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// For a write that does not go through answerWriter: net/http sends "100 Continue" when a
-	// handler reads the body, and it sends a small answer after the handler. After the request,
-	// it removes the deadline.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
+	s.limitTime(w, r)
+	defer s.limitTime(w, r)
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -2010,20 +2008,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			limit = maxImportBodyBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		if hasRequestBody(r.Method) {
-			rc := http.NewResponseController(w)
-			_ = rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
-		}
 	}
 
 	s.serveWithTimeout(w, r)
-}
-
-// requestBodyTimeout is the time that a client has to send the body of a request.
-const requestBodyTimeout = 15 * time.Second
-
-func hasRequestBody(method string) bool {
-	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch
 }
 
 func (s *Server) routes() {
@@ -2350,8 +2337,6 @@ func writeDecodeError(w http.ResponseWriter, err error) {
 // SSE Handler
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(time.Time{})  // Clear read deadline for indefinite SSE streaming
-	_ = rc.SetWriteDeadline(time.Time{}) // Disable HTTP write deadline for this long-lived SSE streaming connection
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -2408,6 +2393,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_, _ = fmt.Fprintf(w, "event: summary_update\ndata: %s\n\n", string(sumBytes))
 	flusher.Flush()
+	// The stream is open and has no end: remove the limits of ServeHTTP
+	_ = rc.SetReadDeadline(time.Time{})
 	_ = rc.SetWriteDeadline(time.Time{})
 
 	ctx := r.Context()

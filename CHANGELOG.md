@@ -13,7 +13,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ### Security
 
-- One client cannot stop the probes or use all memory with many requests for the list of hosts. Before, this was possible in a large network (measured with 16,000 hosts). One client also cannot use all event streams.
+- One client cannot stop the probes or use all memory with many requests for the list of hosts. Before, this was possible in a large network (measured with 16,000 hosts). One client also cannot use all event streams, and it cannot keep a connection without an end if it does not read the answer or does not send the body of its request.
 
 ## 1.1.0
 

@@ -23,6 +23,9 @@ const (
 	// A client must read each part of an answer in this time, or DINIS closes the connection
 	slowClientTimeout = 15 * time.Second
 	answerPartBytes   = 64 << 10
+
+	// A client must send the body of a request in this time
+	requestBodyTimeout = 15 * time.Second
 )
 
 var (
@@ -165,13 +168,24 @@ func (s *Server) largeRequest(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		defer s.largeRequests.release(client)
-		if hasRequestBody(r.Method) {
-			// The time for the body, and for "100 Continue" before it, starts after the wait
-			rc := http.NewResponseController(w)
-			_ = rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
-			_ = rc.SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
-		}
+		s.limitTime(w, r) // the time starts after the wait
 		next(w, r)
+	}
+}
+
+// limitTime starts the time that a client has to read what DINIS writes and to send the body of
+// its request. ServeHTTP calls it for each request, before and after the handler:
+//   - net/http itself also reads and writes. In the handler, it sends "100 Continue" and it
+//     reads the rest of a body before it sends an answer. After the handler, it sends the last
+//     part of the answer and reads the rest of the body.
+//   - A request with each method can have a body, also if the handler does not use it.
+//
+// net/http removes the limits after the request. handleSSE removes them for an open stream.
+func (s *Server) limitTime(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
+	if r.ContentLength != 0 { // -1: the length is not known
+		_ = rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	}
 }
 
