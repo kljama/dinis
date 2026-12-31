@@ -4,7 +4,19 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.3.0
+
+### Before you update
+
+- **If you use your own reverse proxy:** DINIS now reads all `X-Forwarded-For` lines, and it stops at an item that is not an address. If you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all users in these two cases. Without it, all users can become one client for the [limits](README.md#limits-for-one-client).
+  - Two or more proxies are in a row: add the address of each proxy to `DINIS_TRUSTED_PROXIES`, not only the last one. For a proxy in front of the Nginx of the Compose stack, refer to the comment in [default.conf](docker/nginx/conf.d/default.conf).
+  - The proxy sends a different text in place of the address (for example `unknown`): change the proxy, so that it sends the address of the client. Refer to [Security](README.md#security).
+- **If you changed `docker-compose.yml`:** this version also changes the file, and `git pull` stops. Do these steps before the update:
+  1. Copy your file, for example to `my-docker-compose.yml`.
+  2. Run `git checkout docker-compose.yml`. This removes your changes.
+  3. If you changed a port or the network, set the variable in `.env`: `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`, `NGINX_EXPLORER_PORT`, `INFLUXDB3_PORT`, or the new `DINIS_SUBNET`. A value of `DINIS_TRUSTED_PROXIES` in `.env` must contain the network. Refer to [Network of the containers](README.md#network-of-the-containers).
+  4. Put your other changes, for example a different directory for `/data`, in `docker-compose.override.yml`. Docker Compose reads this file too, and an update does not change it. Do not put ports in this file: Docker Compose adds them to the ports of `docker-compose.yml`.
+- Your `.env` stays valid. With the Nginx of the Compose stack and no changed files, no other step is necessary.
 
 ### Added
 
