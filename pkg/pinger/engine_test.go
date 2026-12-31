@@ -943,24 +943,18 @@ func TestStatsCountProbesAndScheduleLag(t *testing.T) {
 		t.Fatalf("unexpected stats after the first probe: %+v", s)
 	}
 
-	// A probe that is overdue by one minute shows as schedule lag
-	e.mu.Lock()
-	ent := &schedEntry{ip: "10.0.0.99", due: e.mono() - time.Minute, index: -1}
-	e.schedPushUnsafe(ent)
-	e.mu.Unlock()
-	lag := e.Stats().HealthyLag
-	e.mu.Lock()
-	if ent.index >= 0 {
-		heap.Remove(&e.healthyQ, ent.index)
-	}
-	e.mu.Unlock()
-	if lag < 59*time.Second {
-		t.Fatalf("expected about 60 s of schedule lag, got %v", lag)
-	}
-
 	e.Stop()
 	if s := e.Stats(); s.Running || s.BusyWorkers != 0 {
 		t.Fatalf("expected a stopped engine without busy workers, got %+v", s)
+	}
+
+	// A probe that is overdue by one minute shows as schedule lag. The engine is stopped: a
+	// dispatcher that runs can take the probe out of the queue before Stats reads it.
+	e.mu.Lock()
+	e.schedPushUnsafe(&schedEntry{ip: "10.0.0.99", due: e.mono() - time.Minute, index: -1})
+	e.mu.Unlock()
+	if lag := e.Stats().HealthyLag; lag < 59*time.Second {
+		t.Fatalf("expected about 60 s of schedule lag, got %v", lag)
 	}
 }
 
