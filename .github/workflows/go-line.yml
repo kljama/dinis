@@ -14,6 +14,8 @@ on:
   schedule:
     - cron: '37 4 * * *'
   # The pull request goes to the branch of the run, so a test can use a branch of its own
+  push:
+    branches: [ test/go-line-1 ]
   workflow_dispatch:
 
 permissions: {}
