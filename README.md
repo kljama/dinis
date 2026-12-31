@@ -931,6 +931,8 @@ If `INFLUXDB3_TOKEN` is empty, InfluxDB has no authentication: each client can r
 
 The built-in dashboard loads all its files from DINIS, also the fonts. It needs no connection to the internet.
 
+After an update of DINIS, load the page again in each browser where the dashboard is open. A page that stays open continues to run the program of the old version.
+
 DINIS sends a `Content-Security-Policy` with the built-in dashboard. The browser then does not run a script in the HTML code of the page, and it does not run a script file of another site. This policy gives no protection against a proxy in front of DINIS: the browser runs each script file that comes from the address of the dashboard, also if the proxy made it.
 
 ### Requests from other web pages
