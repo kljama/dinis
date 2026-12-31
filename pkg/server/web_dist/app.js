@@ -1174,7 +1174,8 @@
   // VIEW 1: Subnet Heatmap Matrix (/24 256-Grid)
   // -------------------------------------------------------------
 
-  // With more DOWN hosts than this, their cells in the heatmap are red and do not pulse
+  // With more red cells in the heatmap than this, they do not pulse. Acknowledged hosts do not
+  // count: their cells are amber and never pulse.
   const MAX_PULSING_CELLS = 100;
 
   function renderSubnetMatrix() {

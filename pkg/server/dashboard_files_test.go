@@ -223,10 +223,10 @@ func TestDashboardContentSecurityPolicy(t *testing.T) {
 	}
 }
 
-// A browser can move an element or change its opacity without a new paint of the page. Another
-// property in an animation, for example box-shadow, makes it paint the page for each frame.
+// A browser can move an element or change its opacity without a new paint of the page. Most other
+// properties in an animation, for example box-shadow, make it paint the page for each frame.
 func TestDashboardAnimationsNeedNoPaint(t *testing.T) {
-	css := dashboardFiles(t)["style.css"]
+	css := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(dashboardFiles(t)["style.css"], "")
 	keyframes := regexp.MustCompile(`(?s)@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}`).FindAllStringSubmatch(css, -1)
 	if len(keyframes) == 0 || len(keyframes) != strings.Count(css, "@keyframes") {
 		t.Fatalf("expected to read all %d animations, got %d", strings.Count(css, "@keyframes"), len(keyframes))
