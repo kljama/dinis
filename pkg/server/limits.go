@@ -145,7 +145,8 @@ func (l *requestLimit) forgetUnsafe(client string) {
 }
 
 // clientKey is the name of a client for the limits: its IPv4 address, or the /64 network of its
-// IPv6 address, because one system usually has all addresses of such a network.
+// IPv6 address, because one system usually has all addresses of such a network. All clients whose
+// address DINIS does not know are one client.
 func (s *Server) clientKey(r *http.Request) string {
 	ip := s.getClientIP(r)
 	if ip != nil && ip.To4() == nil {

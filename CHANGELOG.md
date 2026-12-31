@@ -12,7 +12,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ### Security
 
-- **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** a client could send a false address and pass the filter if the proxy adds a second `X-Forwarded-For` line and does not replace the line of the client (for example HAProxy with `option forwardfor`), or if it adds the address with a port. DINIS now uses the address from the proxy. The Nginx of the Compose stack replaces the header and does not have this problem.
+- **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** a client could send a false address and pass the filter if the proxy adds a second `X-Forwarded-For` line and does not replace the line of the client (for example HAProxy with `option forwardfor`), or if it adds the address with a port. DINIS now uses the address from the proxy. If the proxy sends a word such as `unknown` in place of the address, the filter now refuses the request. The Nginx of the Compose stack replaces the header and does not have this problem.
 - README: a proxy must also replace the `X-Forwarded-Host` header of the client. Refer to [Security](README.md#security).
 
 ## 1.2.0

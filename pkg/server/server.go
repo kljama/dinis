@@ -1663,6 +1663,10 @@ func (s *Server) isTrustedProxy(remoteIP net.IP) bool {
 // The client can send these headers too, and a proxy can add its value to the line of the client
 // or add a line. So only the items at the end are from the trusted proxies: DINIS reads all lines
 // from the end, and it stops at the first item that is not the address of a trusted proxy.
+//
+// The result is nil if this item is not an address (for example "unknown"). DINIS then does not
+// know the client: the items before can be false, and the filter permits the address of a proxy
+// on the same system (loopback).
 func (s *Server) getClientIP(r *http.Request) net.IP {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -1682,13 +1686,8 @@ func (s *Server) getClientIP(r *http.Request) net.IP {
 			continue
 		}
 		found = true
-		ip := parseForwardedIP(item)
-		if ip == nil {
-			// The proxy does not know the address. The items before this one can be false.
-			return client
-		}
-		client = ip
-		if !s.isTrustedProxy(client) {
+		client = parseForwardedIP(item)
+		if client == nil || !s.isTrustedProxy(client) {
 			return client
 		}
 	}
@@ -1697,15 +1696,15 @@ func (s *Server) getClientIP(r *http.Request) net.IP {
 	}
 
 	if lines := r.Header.Values("X-Real-IP"); len(lines) > 0 {
-		if ip := parseForwardedIP(strings.TrimSpace(lines[len(lines)-1])); ip != nil {
-			return ip
+		if item := strings.TrimSpace(lines[len(lines)-1]); item != "" {
+			return parseForwardedIP(item)
 		}
 	}
 	return client
 }
 
-// parseForwardedIP reads an address from a header of a proxy. Some proxies add the port, and an
-// IPv6 address can be in brackets.
+// parseForwardedIP reads an address from a header of a proxy, or returns nil. Some proxies add
+// the port, and an IPv6 address can be in brackets.
 func parseForwardedIP(v string) net.IP {
 	if h, _, err := net.SplitHostPort(v); err == nil {
 		v = h

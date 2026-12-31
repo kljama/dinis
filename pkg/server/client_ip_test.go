@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -32,14 +33,16 @@ func TestClientAddressBehindAProxy(t *testing.T) {
 		{"IPv6 in brackets", []string{forged + ", [2001:db8::9]"}, nil, "2001:db8::9"},
 		{"empty items", []string{forged + ", " + user + ", ,", ""}, nil, user},
 		{"only empty items", []string{" , "}, []string{user}, user},
-		// The proxy does not know the address: DINIS must not use the items before it
-		{"unknown", []string{forged + ", unknown"}, nil, "10.0.0.1"},
-		{"unknown before a second proxy", []string{forged + ", unknown, 10.0.0.2"}, nil, "10.0.0.2"},
-		{"unknown, and X-Real-IP", []string{"unknown"}, []string{forged}, "10.0.0.1"},
+		// The proxy does not know the address: the items before it can be false, and the address
+		// of the proxy is not the client
+		{"unknown", []string{forged + ", unknown"}, nil, "<nil>"},
+		{"unknown before a second proxy", []string{forged + ", unknown, 10.0.0.2"}, nil, "<nil>"},
+		{"unknown, and X-Real-IP", []string{"unknown"}, []string{forged}, "<nil>"},
 		{"only trusted addresses", []string{"10.0.0.2, 10.0.0.1"}, nil, "10.0.0.2"},
 		{"X-Real-IP", nil, []string{user}, user},
 		{"the proxy adds a line with X-Real-IP", nil, []string{forged, user}, user},
-		{"X-Real-IP is not an address", nil, []string{"unknown"}, "10.0.0.1"},
+		{"X-Real-IP is not an address", nil, []string{"unknown"}, "<nil>"},
+		{"X-Real-IP is empty", nil, []string{""}, "10.0.0.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/api/summary", nil)
@@ -55,5 +58,40 @@ func TestClientAddressBehindAProxy(t *testing.T) {
 				t.Errorf("not a trusted proxy: client %s", got)
 			}
 		})
+	}
+}
+
+// The filter always permits loopback. A proxy on the same system has such an address: the filter
+// must not use it for a user whose address the proxy does not know.
+func TestFilterBehindAProxyOnTheSameSystem(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	if err := srv.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.SetAllowedClientIPs([]string{"192.168.1.0/24"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		header, value string
+		want          int
+	}{
+		{"X-Forwarded-For", "192.168.1.50", http.StatusOK},
+		{"X-Forwarded-For", "203.0.113.9", http.StatusForbidden},
+		{"X-Forwarded-For", "203.0.113.9, unix:", http.StatusForbidden}, // Nginx behind a unix socket
+		{"X-Forwarded-For", "203.0.113.9, unknown, 127.0.0.1", http.StatusForbidden},
+		{"X-Forwarded-For", "192.168.1.50, unknown", http.StatusForbidden},
+		{"X-Forwarded-For", "unknown", http.StatusForbidden},
+		{"X-Real-IP", "unknown", http.StatusForbidden},
+		{"X-Other", "a program on this system", http.StatusOK},
+	} {
+		req := httptest.NewRequest("GET", "/api/summary", nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Header.Set(tc.header, tc.value)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: %s: status %d, expected %d", tc.header, tc.value, rec.Code, tc.want)
+		}
 	}
 }
