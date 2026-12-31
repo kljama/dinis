@@ -25,7 +25,8 @@ on:
     - cron: '17 5 * * 1'
   # A person with write access to the repository can start a run for a branch: the button
   # "Run workflow", or the API. Such a run makes checks with the names of the three jobs
-  # for the head commit of the branch.
+  # for the head commit of the branch. The branch protection does not count them for a pull
+  # request.
   workflow_dispatch:
 
 # The jobs only read the repository
@@ -121,7 +122,8 @@ jobs:
       # later). This step runs govulncheck with the release of the go line. If the runner
       # has a newer release, the go command downloads the older one for this step.
       # If the step fails for a vulnerability, raise the go line of go.mod to a release that
-      # has the correction (or change DINIS so that it does not call that code). CI and the
+      # has the correction (or change DINIS so that it does not call that code). The workflow
+      # go-line.yml opens a pull request for this one time each day. CI and the
       # Go image of the Dockerfile must have that release or a newer one: if they do not
       # have it, wait for them. If the runner cannot download the release or cannot read
       # the vulnerability database, run the job again. If the download fails each time with
