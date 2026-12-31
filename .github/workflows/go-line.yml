@@ -72,13 +72,17 @@ jobs:
 
       - name: Open the Pull Request
         run: |
-          BRANCH="ci/go-$RELEASE"
+          # The name has the base branch, so a run for another branch does not change this one
+          BRANCH="ci/go-$RELEASE-$BASE"
           # Only pull requests from a branch of this repository: a person without write access
           # can open one with the same branch name from a fork
-          COUNT=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
-            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" -f base="$BASE" --jq length)
-          if [ "$COUNT" != 0 ]; then
+          STATE=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" -f base="$BASE" --jq '.[0].state // ""')
+          if [ "$STATE" = open ]; then
             echo "There is already a pull request for Go $RELEASE"
+            exit 0
+          elif [ -n "$STATE" ]; then
+            echo "::warning file=go.mod::The go line has a known vulnerability, and the pull request for Go $RELEASE was closed. This workflow does not open it again."
             exit 0
           fi
 

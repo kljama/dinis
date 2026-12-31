@@ -19,6 +19,12 @@ if [[ ! "$OLD" =~ $RELEASE ]]; then
   exit 1
 fi
 
+# True if $1 is a full release of Go and newer than the go line
+newer() {
+  [[ "$1" =~ $RELEASE ]] && [ "$1" != "$OLD" ] &&
+    [ "$(printf '%s\n' "$OLD" "$1" | sort -V | tail -n 1)" = "$1" ]
+}
+
 # 0: no known vulnerability, 3: DINIS calls code with one. Each other code is an error, for
 # example if the database does not answer.
 scan() {
@@ -37,8 +43,8 @@ check() {
   # The newest release of the same Go line. The list has only the lines that Go supports.
   new=$(curl -fsS --retry 3 --max-time 60 'https://go.dev/dl/?mode=json' |
     jq -r --arg line "go${OLD%.*}." '[.[] | select(.stable) | .version | select(startswith($line))][0] // "" | ltrimstr("go")')
-  if [[ ! "$new" =~ $RELEASE ]] || [ "$new" = "$OLD" ]; then
-    echo "Go $OLD has a known vulnerability, and there is no newer release of Go ${OLD%.*}." >&2
+  if ! newer "$new"; then
+    echo "Go $OLD has a known vulnerability, and go.dev has no newer release of Go ${OLD%.*} in its list." >&2
     return 1
   fi
   code=0
@@ -52,8 +58,8 @@ check() {
 
 set_release() {
   local new=$1 old_text="**Go $OLD or a later version.**" readme
-  if [[ ! "$new" =~ $RELEASE ]]; then
-    echo "\"$new\" is not a full release of Go" >&2
+  if ! newer "$new"; then
+    echo "\"$new\" is not a full release of Go that is newer than $OLD" >&2
     return 1
   fi
   readme=$(cat README.md)

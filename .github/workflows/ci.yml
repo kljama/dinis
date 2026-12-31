@@ -124,11 +124,11 @@ jobs:
       # If the step fails for a vulnerability, raise the go line of go.mod to a release that
       # has the correction (or change DINIS so that it does not call that code). The workflow
       # go-line.yml looks for this one time each day, and opens a pull request if there was
-      # none for the release. CI and the
-      # Go image of the Dockerfile must have that release or a newer one: if they do not
-      # have it, wait for them. If the runner cannot download the release or cannot read
-      # the vulnerability database, run the job again. If the download fails each time with
-      # "toolchain not available", the go line names a release that does not exist.
+      # none for the release. CI and the Go image of the Dockerfile must have that release or
+      # a newer one: if they do not have it, wait for them. If the runner cannot download the
+      # release or cannot read the vulnerability database, run the job again. If the download
+      # fails each time with "toolchain not available", the go line names a release that does
+      # not exist.
       # The limit of this step: it does not look at the releases above the go line. A go
       # line of Go 1.27 also permits each release of a newer Go line (1.28.0, 1.28.1, ...),
       # and an early one of them can have a vulnerability that a later one corrects.
