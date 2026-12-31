@@ -39,8 +39,10 @@ func TestClientAddressBehindAProxy(t *testing.T) {
 		{"unknown before a second proxy", []string{forged + ", unknown, 10.0.0.2"}, nil, "<nil>"},
 		{"unknown, and X-Real-IP", []string{"unknown"}, []string{forged}, "<nil>"},
 		{"only trusted addresses", []string{"10.0.0.2, 10.0.0.1"}, nil, "10.0.0.2"},
+		{"only trusted addresses, and X-Real-IP", []string{"10.0.0.2"}, []string{forged}, "10.0.0.2"},
 		{"X-Real-IP", nil, []string{user}, user},
 		{"the proxy adds a line with X-Real-IP", nil, []string{forged, user}, user},
+		{"two proxies, each adds a line with X-Real-IP", nil, []string{user, "10.0.0.2"}, user},
 		{"X-Real-IP is not an address", nil, []string{"unknown"}, "<nil>"},
 		{"X-Real-IP is empty", nil, []string{""}, "10.0.0.1"},
 	} {
@@ -73,25 +75,46 @@ func TestFilterBehindAProxyOnTheSameSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		header, value string
-		want          int
+		header string
+		lines  []string
+		want   int
 	}{
-		{"X-Forwarded-For", "192.168.1.50", http.StatusOK},
-		{"X-Forwarded-For", "203.0.113.9", http.StatusForbidden},
-		{"X-Forwarded-For", "203.0.113.9, unix:", http.StatusForbidden}, // Nginx behind a unix socket
-		{"X-Forwarded-For", "203.0.113.9, unknown, 127.0.0.1", http.StatusForbidden},
-		{"X-Forwarded-For", "192.168.1.50, unknown", http.StatusForbidden},
-		{"X-Forwarded-For", "unknown", http.StatusForbidden},
-		{"X-Real-IP", "unknown", http.StatusForbidden},
-		{"X-Other", "a program on this system", http.StatusOK},
+		{"X-Forwarded-For", []string{"192.168.1.50"}, http.StatusOK},
+		{"X-Forwarded-For", []string{"203.0.113.9"}, http.StatusForbidden},
+		{"X-Forwarded-For", []string{"203.0.113.9", "127.0.0.1"}, http.StatusForbidden},
+		{"X-Forwarded-For", []string{"203.0.113.9, unix:"}, http.StatusForbidden}, // Nginx behind a unix socket
+		{"X-Forwarded-For", []string{"203.0.113.9, unknown, 127.0.0.1"}, http.StatusForbidden},
+		{"X-Forwarded-For", []string{"192.168.1.50, unknown"}, http.StatusForbidden},
+		{"X-Forwarded-For", []string{"unknown"}, http.StatusForbidden},
+		{"X-Real-Ip", []string{"192.168.1.50"}, http.StatusOK},
+		{"X-Real-Ip", []string{"203.0.113.9", "127.0.0.1"}, http.StatusForbidden},
+		{"X-Real-Ip", []string{"unknown"}, http.StatusForbidden},
+		{"X-Other", []string{"a program on this system"}, http.StatusOK},
 	} {
 		req := httptest.NewRequest("GET", "/api/summary", nil)
 		req.RemoteAddr = "127.0.0.1:40000"
-		req.Header.Set(tc.header, tc.value)
+		req.Header[tc.header] = tc.lines
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		if rec.Code != tc.want {
-			t.Errorf("%s: %s: status %d, expected %d", tc.header, tc.value, rec.Code, tc.want)
+			t.Errorf("%s: %q: status %d, expected %d", tc.header, tc.lines, rec.Code, tc.want)
+		}
+	}
+}
+
+// With a preset, the address of a user in a private network is also the one of a trusted proxy.
+func TestPrivateClientWithAPreset(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	if err := srv.SetTrustedProxies([]string{"docker"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		req := httptest.NewRequest("GET", "/api/summary", nil)
+		req.RemoteAddr = "172.30.0.5:40000"
+		req.Header.Set(header, "192.168.1.50")
+		if got := srv.getClientIP(req).String(); got != "192.168.1.50" {
+			t.Errorf("%s: client %s", header, got)
 		}
 	}
 }

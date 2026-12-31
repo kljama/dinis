@@ -1678,26 +1678,23 @@ func (s *Server) getClientIP(r *http.Request) net.IP {
 		return client
 	}
 
-	found := false
-	items := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	for _, item := range slices.Backward(items) {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
+	// X-Real-IP only if X-Forwarded-For has no item
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		found := false
+		items := strings.Split(strings.Join(r.Header.Values(header), ","), ",")
+		for _, item := range slices.Backward(items) {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			found = true
+			client = parseForwardedIP(item)
+			if client == nil || !s.isTrustedProxy(client) {
+				return client
+			}
 		}
-		found = true
-		client = parseForwardedIP(item)
-		if client == nil || !s.isTrustedProxy(client) {
-			return client
-		}
-	}
-	if found {
-		return client // all are trusted proxies: the first one
-	}
-
-	if lines := r.Header.Values("X-Real-IP"); len(lines) > 0 {
-		if item := strings.TrimSpace(lines[len(lines)-1]); item != "" {
-			return parseForwardedIP(item)
+		if found {
+			return client // all are trusted proxies: the first one
 		}
 	}
 	return client
