@@ -2203,6 +2203,7 @@
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           showToast(data.error || `Failed to remove exclusion rule ${rule} (HTTP ${res.status})`, 'error');
+          await fetchExclusions(); // if another person deleted the rule, its row must go
           return;
         }
         showToast(`Exclusion rule ${rule} removed`, 'success');
@@ -2245,8 +2246,9 @@
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}/enrollment`, { method: 'DELETE' });
-      if (res.ok) {
-        showToast(`Host ${ip} un-enrolled`, 'info');
+      if (res.ok || res.status === 404) { // 404: the host is already gone
+        if (res.ok) showToast(`Host ${ip} un-enrolled`, 'info');
+        else showToast(await errorText(res), 'error');
         if (state.selectedHostIP === ip) closeHostDetailModal();
         await Promise.all([
           fetchSubnetsMatrix(),

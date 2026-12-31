@@ -13,8 +13,8 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 ### Fixed
 
 - API: a request to delete a CIDR or a host that DINIS does not have got the answer that it was deleted. With a wrong address in the request, DINIS continued with the probes and nobody saw the error. The answer is now `404`, as for an exclusion rule.
-- API: a page of `/api/hosts` with no hosts had `"hosts": null`. It now has an empty array.
-- Dashboard: if another person had already deleted an exclusion rule, its row stayed in the list after the error message. The lists of the CIDRs and of the rules now load again also after an error.
+- API: if the `total` of `/api/hosts` with pages was 0, the answer had `"hosts": null`. It now has an empty array.
+- Dashboard: if another person had already deleted an exclusion rule, its row stayed in the list after the error message. The list of the rules and the list of the CIDRs now load again if DINIS refuses to delete an item.
 - Dashboard: with many `DOWN` hosts, the heatmap kept the browser busy during the full outage, because each red cell pulsed. With more than 100 `DOWN` hosts that nobody acknowledged, their cells are now red and do not pulse. The dot of the live status and the alert symbols also need much less processor time, also in normal operation.
 - Dashboard: if the alert window was open at midnight, the outages of the day before had no date until an alert changed. The duration of an outage could also go back by one or two seconds after an answer from DINIS.
 
