@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -553,6 +556,67 @@ func TestStatsCountTheDataOfAWriteInProgress(t *testing.T) {
 		w.Stop()
 		srv.Close()
 		close(started)
+	}
+}
+
+// refuseWrites answers each write with 401, without a network.
+type refuseWrites struct{}
+
+func (refuseWrites) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Request: r}, nil
+}
+
+// A line that Stats counts as dropped must not also count as waiting. This needs the correct
+// order in Stats and in the writer, so the test reads Stats all the time during many writes.
+func TestStatsDoNotCountADroppedLineAsWaiting(t *testing.T) {
+	log.SetOutput(io.Discard) // one line for each write
+	defer log.SetOutput(os.Stderr)
+	const readers = 4
+	for range 20000 {
+		w := NewWriter(Config{URL: "http://influxdb.invalid", Bucket: "dinis", FlushInterval: time.Hour})
+		w.client.Transport = refuseWrites{}
+		w.WriteProbe("10.0.0.1", "", "", 1, true, time.Now())
+
+		var started sync.WaitGroup
+		started.Add(readers)
+		written := make(chan struct{})
+		waiting := make(chan int, readers)
+		for range readers {
+			go func() {
+				started.Done()
+				for {
+					last := false
+					select {
+					case <-written:
+						last = true
+					default:
+					}
+					if s := w.Stats(); s.DroppedLines > 0 || last {
+						waiting <- s.BufferedBytes
+						return
+					}
+					runtime.Gosched() // for a computer with one processor
+				}
+			}()
+		}
+		started.Wait()
+		w.flushWithContext(context.Background(), 1)
+		close(written)
+		failed := false
+		for range readers {
+			if n := <-waiting; n != 0 {
+				t.Errorf("the line is dropped, but %d bytes wait", n)
+				failed = true
+			}
+		}
+		if n := w.Stats().DroppedLines; n != 1 {
+			t.Errorf("expected 1 dropped line, got %d", n)
+			failed = true
+		}
+		w.Stop()
+		if failed {
+			return
+		}
 	}
 }
 

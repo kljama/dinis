@@ -61,6 +61,20 @@ func TestClientAddressBehindAProxy(t *testing.T) {
 			}
 		})
 	}
+
+	// A proxy with an IPv6 address, as the sender of the request and in the header
+	for remote, want := range map[string]string{
+		"[fd00::1]:40000": user,
+		"10.0.0.1:40000":  user,
+		"[fd00::2]:40000": "fd00::2", // not a trusted proxy
+	} {
+		req := httptest.NewRequest("GET", "/api/summary", nil)
+		req.RemoteAddr = remote
+		req.Header["X-Forwarded-For"] = []string{forged + ", " + user + ", fd00::1"}
+		if got := srv.getClientIP(req).String(); got != want {
+			t.Errorf("IPv6 proxy, request from %s: client %s, expected %s", remote, got, want)
+		}
+	}
 }
 
 // The filter always permits loopback. A proxy on the same system has such an address: the filter

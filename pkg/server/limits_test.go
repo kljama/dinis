@@ -172,6 +172,23 @@ func TestClientKey(t *testing.T) {
 			t.Errorf("clientKey(%s) = %s, expected %s", addr, got, want)
 		}
 	}
+
+	// All clients that the proxy does not know are one client, and not the proxy
+	if err := srv.SetTrustedProxies([]string{"10.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	key := func(xff string) string {
+		return srv.clientKey(&http.Request{RemoteAddr: "10.0.0.1:1234", Header: http.Header{"X-Forwarded-For": {xff}}})
+	}
+	unknown := key("unknown")
+	if other := key("192.0.2.1, unix:"); other != unknown {
+		t.Errorf("two unknown clients: %s and %s, expected the same key", unknown, other)
+	}
+	for _, addr := range []string{"10.0.0.1", "192.0.2.1"} {
+		if unknown == key(addr) {
+			t.Errorf("an unknown client has the key of %s", addr)
+		}
+	}
 }
 
 // A client that does not read its answer does not keep its place and the memory of the answer.

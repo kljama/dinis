@@ -953,7 +953,7 @@ func TestStatsCountProbesAndScheduleLag(t *testing.T) {
 	e.mu.Lock()
 	e.schedPushUnsafe(&schedEntry{ip: "10.0.0.99", due: e.mono() - time.Minute, index: -1})
 	e.mu.Unlock()
-	if lag := e.Stats().HealthyLag; lag < 59*time.Second {
+	if lag := e.Stats().HealthyLag; lag < 59*time.Second || lag > 90*time.Second {
 		t.Fatalf("expected about 60 s of schedule lag, got %v", lag)
 	}
 }
