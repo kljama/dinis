@@ -6,7 +6,14 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+### Before you update
+
+- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. Refer to [Limits for one client](README.md#limits-for-one-client).
+- If DINIS is behind your own reverse proxy, make sure that the proxy is in `DINIS_TRUSTED_PROXIES`. If it is not, all users of the proxy are one client for these limits.
+
+### Security
+
+- One client cannot stop the probes or use all memory with many requests for the list of hosts. Before, this was possible in a large network (measured with 16,000 hosts). One client also cannot use all event streams, and it cannot keep a connection without an end if it does not read the answer or does not send the body of its request.
 
 ## 1.1.0
 

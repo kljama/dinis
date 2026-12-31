@@ -66,7 +66,8 @@ type Coordinator struct {
 	broadcastMu sync.Mutex
 	clientsMu   sync.RWMutex
 	sseClients  map[chan []byte]bool
-	streamsDone bool // CloseStreams ran: no new SSE streams
+	sseByClient map[string]int // open streams of each client (clientKey), guarded by clientsMu
+	streamsDone bool           // CloseStreams ran: no new SSE streams
 	stopChan    chan struct{}
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
@@ -122,6 +123,7 @@ type cachedSnapshot struct {
 
 type snapCall struct {
 	done chan struct{}
+	gen  uint64 // snapGen at the start
 	body []byte
 	err  error
 }
@@ -159,6 +161,7 @@ func NewCoordinator(st *store.Store) *Coordinator {
 		pinger:        p,
 		alerts:        altMgr,
 		sseClients:    make(map[chan []byte]bool),
+		sseByClient:   make(map[string]int),
 		stopChan:      make(chan struct{}),
 		maxSSEClients: defaultMaxSSEClients,
 		snapCache:     make(map[string]cachedSnapshot),
@@ -178,14 +181,18 @@ func NewCoordinator(st *store.Store) *Coordinator {
 	p.OnStateChange = c.handleEngineStateChange
 	p.OnHostUpdated = c.handleHostUpdated
 
-	// Wire alert manager callbacks via bounded FIFO dispatcher to decouple from engine lock
+	// Wire alert manager callbacks via bounded FIFO dispatcher to decouple from engine lock.
+	// The snapshots become invalid before the event, as in handleEngineStateChange.
 	altMgr.OnAlertTriggered = func(a *alerts.Alert) {
+		c.invalidateSnapshots()
 		c.enqueueAlertBroadcast("alert_fired", a)
 	}
 	altMgr.OnAlertAcknowledged = func(a *alerts.Alert) {
+		c.invalidateSnapshots()
 		c.enqueueAlertBroadcast("alert_acknowledged", a)
 	}
 	altMgr.OnAlertResolved = func(a *alerts.Alert) {
+		c.invalidateSnapshots()
 		c.enqueueAlertBroadcast("alert_resolved", a)
 	}
 
@@ -562,12 +569,13 @@ func (c *Coordinator) cachedSnapshotJSON(key string, build func() interface{}) (
 		c.snapMu.Unlock()
 		return entry.body, nil
 	}
-	if call, ok := c.snapFlight[key]; ok {
+	if call, ok := c.snapFlight[key]; ok && call.gen == gen {
 		c.snapMu.Unlock()
 		<-call.done
 		return call.body, call.err
 	}
-	call := &snapCall{done: make(chan struct{})}
+	// A computation that started before the last change is not for this caller
+	call := &snapCall{done: make(chan struct{}), gen: gen}
 	c.snapFlight[key] = call
 	c.snapMu.Unlock()
 
@@ -578,7 +586,9 @@ func (c *Coordinator) cachedSnapshotJSON(key string, build func() interface{}) (
 	call.body, call.err = body, err
 
 	c.snapMu.Lock()
-	delete(c.snapFlight, key)
+	if c.snapFlight[key] == call {
+		delete(c.snapFlight, key)
+	}
 	if err == nil && c.snapGen.Load() == gen {
 		if len(c.snapCache) >= maxSnapshotCacheEntries {
 			clear(c.snapCache)
@@ -1335,8 +1345,8 @@ func (c *Coordinator) hasActiveAlert(ip string) bool {
 }
 
 func (c *Coordinator) handleEngineStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
-	defer c.invalidateSnapshots()
-
+	// Before the event: a client requests the new state when it gets the event
+	c.invalidateSnapshots()
 	c.broadcastEvent("host_state_change", map[string]interface{}{
 		"host":      h,
 		"oldStatus": oldStatus,
@@ -1471,6 +1481,9 @@ type Server struct {
 	ticketMu          sync.Mutex
 	streamTickets     map[string]time.Time // single-use SSE ticket -> expiry
 	version           string               // reported by /metrics
+	largeRequests     *requestLimit
+	slowClientTimeout time.Duration
+	bodyTimeout       time.Duration
 }
 
 // SetVersion sets the version that /metrics reports.
@@ -1486,6 +1499,10 @@ func NewServer(coord *Coordinator, staticDir string) *Server {
 		staticPath:     staticDir,
 		manualPingLast: make(map[string]time.Time),
 		streamTickets:  make(map[string]time.Time),
+		largeRequests:  newRequestLimit(maxLargeRequests, maxLargeRequestsPerClient, maxLargeWaitingPerClient, largeRequestWait),
+
+		slowClientTimeout: slowClientTimeout,
+		bodyTimeout:       requestBodyTimeout,
 	}
 
 	if staticDir != "" {
@@ -1906,6 +1923,12 @@ const maxImportBodyBytes = 16 << 20
 const maxPaginationLimit = 500
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The time for the body starts here and not at the start of the connection: a browser can
+	// open a connection some seconds before it sends the request
+	s.limitTime(w, r)
+	// After the handler, net/http sends a small answer or the last part of a large one. It can also
+	// read the rest of the body: the read limit from above still applies to this.
+	defer s.limitWriteTime(w)
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -1989,13 +2012,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			limit = maxImportBodyBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-			rc := http.NewResponseController(w)
-			_ = rc.SetReadDeadline(time.Now().Add(15 * time.Second))
-		}
 	}
 
-	s.mux.ServeHTTP(w, r)
+	s.serveWithTimeout(w, r)
 }
 
 func (s *Server) routes() {
@@ -2011,7 +2030,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/summary", s.handleGetSummary)
 
 	// Hosts
-	s.mux.HandleFunc("/api/hosts", s.handleHosts)
+	s.mux.HandleFunc("/api/hosts", s.largeRequest(s.handleHosts))
 	s.mux.HandleFunc("/api/hosts/", s.handleHostDetailOrAction)
 
 	// Subnet Matrix & Heatmap
@@ -2036,10 +2055,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
 
 	// Transfer: hosts as CSV, configuration as JSON
-	s.mux.HandleFunc("/api/hosts/export", s.handleHostsExport)
-	s.mux.HandleFunc("/api/hosts/import", s.handleHostsImport)
-	s.mux.HandleFunc("/api/config", s.handleConfig)
-	s.mux.HandleFunc("/api/config/preview", s.handleConfigPreview)
+	s.mux.HandleFunc("/api/hosts/export", s.largeRequest(s.handleHostsExport))
+	s.mux.HandleFunc("/api/hosts/import", s.largeRequest(s.handleHostsImport))
+	s.mux.HandleFunc("/api/config", s.largeRequest(s.handleConfig))
+	s.mux.HandleFunc("/api/config/preview", s.largeRequest(s.handleConfigPreview))
 
 	// Prometheus metrics
 	s.mux.HandleFunc("/metrics", s.handleMetrics)
@@ -2322,8 +2341,6 @@ func writeDecodeError(w http.ResponseWriter, err error) {
 // SSE Handler
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(time.Time{})  // Clear read deadline for indefinite SSE streaming
-	_ = rc.SetWriteDeadline(time.Time{}) // Disable HTTP write deadline for this long-lived SSE streaming connection
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -2338,6 +2355,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 	clientChan := make(chan []byte, 100)
 
+	client := s.clientKey(r)
 	s.coord.clientsMu.Lock()
 	if s.coord.streamsDone {
 		s.coord.clientsMu.Unlock()
@@ -2349,7 +2367,13 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Too many SSE clients", http.StatusServiceUnavailable)
 		return
 	}
+	if s.coord.sseByClient[client] >= maxStreamsPerClient {
+		s.coord.clientsMu.Unlock()
+		http.Error(w, "Too many event streams of this client", http.StatusTooManyRequests)
+		return
+	}
 	s.coord.sseClients[clientChan] = true
+	s.coord.sseByClient[client]++
 	s.coord.clientsMu.Unlock()
 
 	defer func() {
@@ -2357,6 +2381,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.coord.sseClients[clientChan]; ok {
 			delete(s.coord.sseClients, clientChan)
 			close(clientChan)
+		}
+		if s.coord.sseByClient[client]--; s.coord.sseByClient[client] == 0 {
+			delete(s.coord.sseByClient, client)
 		}
 		s.coord.clientsMu.Unlock()
 	}()
@@ -2370,6 +2397,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_, _ = fmt.Fprintf(w, "event: summary_update\ndata: %s\n\n", string(sumBytes))
 	flusher.Flush()
+	// The stream is open and has no end: remove the write limit. Do not remove the read limit:
+	// net/http does this when the body is complete, and if not, it reads the body after the stream.
 	_ = rc.SetWriteDeadline(time.Time{})
 
 	ctx := r.Context()
@@ -3309,8 +3338,13 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	active := s.coord.alerts.GetActiveAlerts()
-	writeJSON(w, http.StatusOK, active)
+	// One body for all clients: with many hosts DOWN, the list is large
+	body, err := s.coord.cachedSnapshotJSON("alerts", func() interface{} { return s.coord.alerts.GetActiveAlerts() })
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSONBytes(w, http.StatusOK, body)
 }
 
 func (s *Server) handleAlertHistory(w http.ResponseWriter, r *http.Request) {
