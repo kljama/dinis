@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -1479,6 +1480,7 @@ type Server struct {
 	manualPingMu      sync.Mutex
 	manualPingLast    map[string]time.Time
 	builtInETags      map[string]string // path of a built-in file -> ETag; does not change
+	builtInPage       []byte            // index.html with the URLs of this version; does not change
 	ticketMu          sync.Mutex
 	streamTickets     map[string]time.Time // single-use SSE ticket -> expiry
 	version           string               // reported by /metrics
@@ -1513,6 +1515,9 @@ func NewServer(coord *Coordinator, staticDir string) *Server {
 		if err == nil {
 			s.distFS = http.FS(sub)
 			s.builtInETags, err = builtInETags(sub)
+		}
+		if err == nil {
+			s.builtInPage, err = builtInPage(sub, s.builtInETags)
 		}
 		if err != nil {
 			log.Printf("[DINIS] Cannot read the built-in dashboard: %v", err)
@@ -2117,8 +2122,8 @@ func (s *Server) allowManualPing(ip string) bool {
 	return true
 }
 
-// hasCacheTime tells if a browser can keep the file for one day. After that, or when the user
-// loads the page again, it asks DINIS with the ETag of the file.
+// hasCacheTime tells if a browser can keep a built-in file for one day. After that, it asks DINIS
+// with the ETag of the file.
 func hasCacheTime(path string) bool {
 	switch filepath.Ext(path) {
 	case ".js", ".css", ".svg", ".png", ".ico", ".woff2":
@@ -2144,6 +2149,28 @@ func builtInETags(files fs.FS) (map[string]string, error) {
 		return nil
 	})
 	return etags, err
+}
+
+// urlVersion returns the part of the ETag of a built-in file that is in its URL.
+func urlVersion(etag string) string {
+	return etag[len(`W/"`):][:16]
+}
+
+// builtInPage returns index.html with a part of the ETag in the URL of each built-in file that
+// it loads (app.js?v=...). A browser can keep these files for one day. With the same URL in each
+// version, it used the old app.js with the new page after an update.
+func builtInPage(files fs.FS, etags map[string]string) ([]byte, error) {
+	page, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	for path, etag := range etags {
+		name, version := path[1:], urlVersion(etag)
+		for _, attribute := range []string{"src", "href"} {
+			page = bytes.ReplaceAll(page, fmt.Appendf(nil, ` %s="%s"`, attribute, name), fmt.Appendf(nil, ` %s="%s?v=%s"`, attribute, name, version))
+		}
+	}
+	return page, nil
 }
 
 // assetETag returns the ETag of a file, or "" if there is no such file. It keeps nothing for a
@@ -2194,16 +2221,31 @@ func (s *Server) cacheControlMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 			w.Header().Set("Pragma", "no-cache")
 			w.Header().Set("Expires", "0")
+			if path == "/" && s.builtInPage != nil {
+				http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(s.builtInPage))
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		if hasCacheTime(path) {
-			// The file server compares the ETag with If-None-Match and sends the 304 answer
+		// The file server compares the ETag with If-None-Match and sends the 304 answer
+		if s.staticPath != "" {
+			// A file of the operator can change, and its URL does not: the browser must ask each time
+			if strings.HasSuffix(path, "/") {
+				path += "index.html"
+			}
 			if etag := s.assetETag(path); etag != "" {
-				w.Header().Set("Cache-Control", "public, max-age=86400, must-revalidate")
+				w.Header().Set("Cache-Control", "no-cache")
 				w.Header().Set("ETag", etag)
 			}
+		} else if etag := s.assetETag(path); etag != "" {
+			cache := "public, max-age=86400, must-revalidate"
+			if v := r.URL.Query().Get("v"); v != "" && v != urlVersion(etag) {
+				cache = "no-cache" // the page of a different version, for example during an update
+			}
+			w.Header().Set("Cache-Control", cache)
+			w.Header().Set("ETag", etag)
 		}
 
 		next.ServeHTTP(w, r)
