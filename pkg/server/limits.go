@@ -173,20 +173,32 @@ func (s *Server) largeRequest(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// limitTime starts the time that a client has to read what DINIS writes and to send the body of
-// its request. ServeHTTP calls it for each request, before and after the handler:
-//   - net/http itself also reads and writes. In the handler, it sends "100 Continue" and it
-//     reads the rest of a body before it sends an answer. After the handler, it sends the last
-//     part of the answer and reads the rest of the body.
-//   - A request with each method can have a body, also if the handler does not use it.
-//
-// net/http removes the limits after the request. handleSSE removes them for an open stream.
-func (s *Server) limitTime(w http.ResponseWriter, r *http.Request) {
-	rc := http.NewResponseController(w)
-	_ = rc.SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
-	if r.ContentLength != 0 { // -1: the length is not known
-		_ = rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
+// HTTPServer returns the HTTP server of DINIS. Its time limits apply to each request, also if
+// net/http answers it without a call of ServeHTTP (a bad request, an unknown Expect header).
+func (s *Server) HTTPServer() *http.Server {
+	return &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       s.bodyTimeout,
+		WriteTimeout:      s.slowClientTimeout,
+		IdleTimeout:       120 * time.Second,
+		ConnContext:       limitSendBuffer,
 	}
+}
+
+// limitTime starts the time again that a client has to read what DINIS writes and to send the
+// body of its request. net/http itself also reads and writes in a handler: it sends
+// "100 Continue", and it reads the rest of a body before it sends an answer. handleSSE removes
+// the limits for an open stream.
+func (s *Server) limitTime(w http.ResponseWriter, r *http.Request) {
+	s.limitWriteTime(w)
+	if r.ContentLength != 0 { // -1: the length is not known
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
+	}
+}
+
+func (s *Server) limitWriteTime(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
 }
 
 // answerWriter writes an answer in parts and gives the client a limited time for each part. A
@@ -228,8 +240,8 @@ func (s *Server) serveWithTimeout(w http.ResponseWriter, r *http.Request) {
 // for one third, and DINIS closes its connection although it reads.
 const connSendBuffer = 128 << 10
 
-// LimitSendBuffer is the ConnContext function of the HTTP server.
-func LimitSendBuffer(ctx context.Context, conn net.Conn) context.Context {
+// limitSendBuffer is the ConnContext function of the HTTP server.
+func limitSendBuffer(ctx context.Context, conn net.Conn) context.Context {
 	if c, ok := conn.(*net.TCPConn); ok {
 		_ = c.SetWriteBuffer(connSendBuffer)
 	}

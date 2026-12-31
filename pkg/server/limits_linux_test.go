@@ -41,7 +41,7 @@ func TestLimitSendBuffer(t *testing.T) {
 		return n
 	}
 	before := size()
-	LimitSendBuffer(context.Background(), conn)
+	limitSendBuffer(context.Background(), conn)
 	if got := size(); got == before || got > 2*connSendBuffer {
 		t.Errorf("send buffer: %d bytes, before %d, expected a maximum of %d", got, before, 2*connSendBuffer)
 	}

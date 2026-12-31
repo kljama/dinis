@@ -1923,8 +1923,11 @@ const maxImportBodyBytes = 16 << 20
 const maxPaginationLimit = 500
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The time for the body starts here and not at the start of the connection: a browser can
+	// open a connection some seconds before it sends the request
 	s.limitTime(w, r)
-	defer s.limitTime(w, r)
+	// After the handler, net/http sends a small answer or the last part of a large one
+	defer s.limitWriteTime(w)
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")

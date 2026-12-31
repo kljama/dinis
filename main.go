@@ -321,12 +321,7 @@ func main() {
 	}
 	defer coord.Stop()
 
-	httpServer := &http.Server{
-		Handler:           srvHandler,
-		ReadHeaderTimeout: 15 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		ConnContext:       server.LimitSendBuffer,
-	}
+	httpServer := srvHandler.HTTPServer()
 	// SSE streams never end by themselves; close them when the shutdown starts, so it does not
 	// wait for open dashboards
 	httpServer.RegisterOnShutdown(coord.CloseStreams)

@@ -76,6 +76,14 @@ func TestRequestLimit(t *testing.T) {
 	}
 }
 
+// startServer starts the HTTP server that main uses, with the time limits of srv.
+func startServer(srv *Server) *httptest.Server {
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Config = srv.HTTPServer()
+	ts.Start()
+	return ts
+}
+
 func waitingRequests(l *requestLimit) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -177,9 +185,7 @@ func TestClientThatDoesNotReadIsDisconnected(t *testing.T) {
 		hosts[ip] = &pinger.HostState{IP: ip, Notes: strings.Repeat("n", 1500)}
 	}
 	coord.pinger.SetHosts(hosts)
-	ts := httptest.NewUnstartedServer(srv)
-	ts.Config.ConnContext = LimitSendBuffer
-	ts.Start()
+	ts := startServer(srv)
 	defer ts.Close()
 
 	running := func() int {
@@ -228,9 +234,7 @@ func TestSmallAnswersHaveATimeLimit(t *testing.T) {
 			defer cleanup()
 			coord.maxSSEClients = 0 // each request for a stream gets the answer 503
 			srv.slowClientTimeout = 200 * time.Millisecond
-			ts := httptest.NewUnstartedServer(srv)
-			ts.Config.ConnContext = LimitSendBuffer
-			ts.Start()
+			ts := startServer(srv)
 			defer ts.Close()
 			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
 			if err != nil {
@@ -265,16 +269,20 @@ func TestBodyThatDoesNotComeHasATimeLimit(t *testing.T) {
 		{"DELETE /api/cidrs", ""},
 		{"DELETE /api/exclusions", ""},
 		{"GET /api/stream", "no streams"},
+		{"GET /health", "Expect: unknown"}, // net/http answers this without DINIS
 	} {
 		t.Run(strings.TrimSpace(tc.request+" "+tc.setup), func(t *testing.T) {
 			srv, coord, cleanup := setupTestServer(t)
 			defer cleanup()
 			srv.bodyTimeout = 200 * time.Millisecond
+			header := ""
 			switch tc.setup {
 			case "token":
 				srv.SetAPIToken("secret")
 			case "no streams":
 				coord.maxSSEClients = 0
+			case "Expect: unknown":
+				header = tc.setup + "\r\n"
 			}
 			hosts := make(map[string]*pinger.HostState)
 			for i := range 100 { // an answer that net/http starts to send in the handler
@@ -282,14 +290,14 @@ func TestBodyThatDoesNotComeHasATimeLimit(t *testing.T) {
 				hosts[ip] = &pinger.HostState{IP: ip}
 			}
 			coord.pinger.SetHosts(hosts)
-			ts := httptest.NewServer(srv)
+			ts := startServer(srv)
 			defer ts.Close()
 			conn, err := net.Dial("tcp", ts.Listener.Addr().String())
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n", tc.request)
+			fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 10\r\n\r\n", tc.request, header)
 			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 			if _, err := io.Copy(io.Discard, conn); errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Fatal("DINIS waits for the body")
@@ -326,11 +334,12 @@ func serveOnPipe(t *testing.T, srv *Server) (net.Conn, <-chan bool) {
 	l := &oneConn{conn: make(chan net.Conn, 1), addr: conn.LocalAddr()}
 	l.conn <- conn
 	closed := make(chan bool)
-	hs := &http.Server{Handler: srv, ConnState: func(_ net.Conn, state http.ConnState) {
+	hs := srv.HTTPServer()
+	hs.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
 			close(closed)
 		}
-	}}
+	}
 	go func() { _ = hs.Serve(l) }()
 	t.Cleanup(func() { _ = client.Close(); _ = hs.Close() })
 	return client, closed
@@ -342,6 +351,55 @@ func waitForClose(t *testing.T, closed <-chan bool) {
 	case <-closed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("DINIS waits for a client that does not read")
+	}
+}
+
+// A browser can open a connection some time before it sends the request. The time for the body
+// starts with the request.
+func TestTimeForTheBodyStartsWithTheRequest(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.bodyTimeout = time.Second
+	ts := startServer(srv)
+	defer ts.Close()
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	time.Sleep(srv.bodyTimeout * 3 / 2)
+	const body = `{"cidr": "192.0.2.0/30", "enabled": true}`
+	fmt.Fprintf(conn, "POST /api/cidrs HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n", len(body))
+	time.Sleep(100 * time.Millisecond) // the body comes after the header
+	fmt.Fprint(conn, body)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		answer, _ := io.ReadAll(res.Body)
+		t.Errorf("status %d: %s", res.StatusCode, answer)
+	}
+}
+
+// net/http answers some requests without DINIS. These answers have a time limit too.
+func TestAnswersOfNetHTTPHaveATimeLimit(t *testing.T) {
+	for name, request := range map[string]string{
+		"not HTTP":          "hello\r\n\r\n",
+		"no Host header":    "GET / HTTP/1.1\r\n\r\n",
+		"transfer encoding": "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: unknown\r\n\r\n",
+		"Expect header":     "GET / HTTP/1.1\r\nHost: x\r\nExpect: unknown\r\n\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _, cleanup := setupTestServer(t)
+			defer cleanup()
+			srv.slowClientTimeout = 200 * time.Millisecond
+			client, closed := serveOnPipe(t, srv)
+			fmt.Fprint(client, request)
+			waitForClose(t, closed)
+		})
 	}
 }
 
@@ -386,7 +444,7 @@ func TestLimitsEndWithTheRequest(t *testing.T) {
 	defer cleanup()
 	srv.slowClientTimeout = 500 * time.Millisecond
 	srv.bodyTimeout = time.Second
-	ts := httptest.NewServer(srv)
+	ts := startServer(srv)
 	defer ts.Close()
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
 	if err != nil {
@@ -507,7 +565,7 @@ func TestEventStreamHasNoTimeLimit(t *testing.T) {
 	defer cleanup()
 	srv.slowClientTimeout = 200 * time.Millisecond
 	srv.bodyTimeout = 200 * time.Millisecond
-	ts := httptest.NewServer(srv)
+	ts := startServer(srv)
 	defer ts.Close()
 	defer coord.CloseStreams()
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
@@ -516,7 +574,7 @@ func TestEventStreamHasNoTimeLimit(t *testing.T) {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
-	// With a body, so that the read limit starts too
+	// The body starts the read limit too. net/http removes it when it has read the body.
 	fmt.Fprint(conn, "GET /api/stream HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
 	lines := bufio.NewScanner(conn)
 	next := func(want string) {
