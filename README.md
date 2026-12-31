@@ -453,7 +453,7 @@ These limits keep the probes on time and the memory small if a client sends too 
 | `/api/hosts`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
 | Open event streams (`/api/stream`) | 64 | 256 |
 
-- More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard requests its page again each 3 seconds.
+- More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard shows a message that the page is not up to date, and it requests the data again each 3 seconds.
 - For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
 - If a client does not read its answer for 15 seconds, DINIS closes the connection. A slow client gets its full answer if it reads approximately 20 KB each second or more.
 - A client must send the body of a request in 15 seconds. After that, DINIS closes the connection.

@@ -538,6 +538,12 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
+.load-error-banner {
+  background: var(--color-ack-bg);
+  border-color: var(--color-ack);
+  box-shadow: none;
+}
+
 .alert-banner-content {
   display: flex;
   align-items: center;
