@@ -1088,6 +1088,7 @@
   function fetchAlerts() {
     return loadData('alerts', '/api/alerts', data => {
       state.activeAlerts = data || [];
+      updateAlertStarts();
       renderAlertsDrawer();
       renderKPIs();
     });
@@ -1531,7 +1532,7 @@
         <td class="font-mono">${jitterMs > 0 ? jitterMs.toFixed(2) + ' ms' : '--'}</td>
         <td class="text-xs text-muted">${sampleCount} probes</td>
         <td>
-          <button class="btn btn-sm btn-outline btn-outlier-inspect" data-ip="${ip}">Inspect Host</button>
+          <button class="btn btn-sm btn-outline btn-outlier-inspect" data-ip="${escapeHtml(ip)}">Inspect Host</button>
         </td>
       `;
 
@@ -1716,7 +1717,7 @@
       <td class="font-mono text-xs">Loss: ${h.packetLoss}% (${h.recvPackets}/${h.sentPackets})</td>
       <td class="text-xs text-muted">${lastSeenText}</td>
       <td>
-        <button class="btn btn-sm btn-outline btn-tbl-inspect" data-ip="${h.ip}">Inspect</button>
+        <button class="btn btn-sm btn-outline btn-tbl-inspect" data-ip="${escapeHtml(h.ip)}">Inspect</button>
       </td>
     `;
 
@@ -2319,6 +2320,7 @@
 
   // What the list shows now, without the durations. Empty: the list has no alerts.
   let alertsInList = '';
+  let alertsDay = ''; // the day for the dates in the two lists (formatTime)
 
   function closeAlertsDrawer() {
     el.alertsDrawer.style.display = 'none';
@@ -2349,18 +2351,13 @@
       return;
     }
 
-    // The same alerts keep their elements: a click or the keyboard focus is not lost. The day is
-    // for the dates (formatTime).
+    // The same alerts keep their elements: a click or the keyboard focus is not lost
     const shown = state.activeAlerts.slice(0, alertsShown);
     const list = JSON.stringify([new Date().toDateString(), state.activeAlerts.length, shown.map(alt => ({ ...alt, durationSec: 0 }))]);
     if (list === alertsInList) {
-      el.activeAlertsList.querySelectorAll('.alert-duration').forEach((span, i) => {
-        span.dataset.sec = Number(shown[i].durationSec) || 0;
-      });
       updateAlertDurations();
       return;
     }
-    alertsInList = list;
     el.activeAlertsList.innerHTML = '';
 
     shown.forEach(alt => {
@@ -2382,7 +2379,7 @@
         </div>
         <div class="alert-meta">
           <span>Target: <strong>${escapeHtml(alt.alias || alt.cidr || 'Single IP')}</strong></span>
-          <span>Outage Started: <strong>${formatTime(alt.startedAt)}</strong> (<span class="alert-duration" data-sec="${Number(alt.durationSec) || 0}">${alertDuration(alt.durationSec)}</span>)</span>
+          <span>Outage Started: <strong>${formatTime(alt.startedAt)}</strong> (<span class="alert-duration">${alertDuration(alt)}</span>)</span>
           <span>Reason: <span class="text-down">${escapeHtml(alt.lastError || 'ICMP Request timeout')}</span></span>
         </div>
         ${ackInfo}
@@ -2417,19 +2414,40 @@
       });
       el.activeAlertsList.appendChild(btnMore);
     }
+    alertsInList = list;
   }
 
-  // The duration of an alert now. The answer of DINIS has the duration at the time of the request.
-  // This does not use the start of the alert, because the clock of the browser can be different.
-  function alertDuration(sec) {
-    const age = Math.max(0, (Date.now() - dataKinds.alerts.loadedAt) / 1000);
-    return formatDuration((Number(sec) || 0) + age);
+  // The start of each alert on the clock performance.now(), from the duration in the answers of
+  // DINIS. This does not use startedAt, because the clock of the browser can be different.
+  let alertStarts = new Map(); // ID of the alert -> ms
+
+  // A duration in an answer is up to about 2 seconds too short: DINIS sends full seconds, and the
+  // answer can come from its cache. So the earliest start is the best one, and the duration does
+  // not go back after an answer. A larger difference is a change of the clock of DINIS.
+  function updateAlertStarts() {
+    const now = performance.now();
+    alertStarts = new Map(state.activeAlerts.map(alt => {
+      const start = now - (Number(alt.durationSec) || 0) * 1000;
+      const known = alertStarts.get(alt.id);
+      return [alt.id, known < start && start - known < 5000 ? known : start];
+    }));
+  }
+
+  function alertDuration(alt) {
+    return formatDuration((performance.now() - alertStarts.get(alt.id)) / 1000);
   }
 
   function updateAlertDurations() {
     if (document.hidden || el.alertsDrawer.style.display === 'none') return;
-    el.activeAlertsList.querySelectorAll('.alert-duration').forEach(span => {
-      const text = alertDuration(span.dataset.sec);
+    const day = new Date().toDateString();
+    if (day !== alertsDay) { // after midnight, the times of the day before need their date
+      alertsDay = day;
+      renderAlertsDrawer();
+      renderAlertHistory();
+    }
+    // The list shows the first alerts of state.activeAlerts, in the same order
+    el.activeAlertsList.querySelectorAll('.alert-duration').forEach((span, i) => {
+      const text = alertDuration(state.activeAlerts[i]);
       if (span.textContent !== text) span.textContent = text;
     });
   }
