@@ -258,7 +258,7 @@ jobs:
       - name: Test Nginx Proxy Headers and Access Log
         # nginx must send the host and the address of the client to DINIS in each location,
         # and it must replace the address headers that a client sends. Its access log must
-        # have no query string.
+        # have no query string, and its answers must not have its version.
         run: scripts/nginx-headers-test.sh
 
       - name: Test the Start Script of InfluxDB
