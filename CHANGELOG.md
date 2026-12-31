@@ -9,6 +9,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 ### Fixed
 
 - Dashboard: with many `DOWN` hosts, the heatmap kept the browser busy during the full outage, because each red cell pulsed. With more than 100 `DOWN` hosts that nobody acknowledged, their cells are now red and do not pulse. The dot of the live status and the alert symbols also need much less processor time, also in normal operation.
+- Dashboard: if the alert window was open at midnight, the outages of the day before had no date until an alert changed. The duration of an outage could also go back by one or two seconds after an answer from DINIS.
 
 ## 1.3.2
 
