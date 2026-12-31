@@ -247,12 +247,12 @@ A value with only a port, for example `8181`, usually opens the port on all addr
 
 #### Network of the containers
 
-The containers use the network `172.30.0.0/24`. Change it in these two cases:
+By default, the containers use the network `172.30.0.0/24`. Change it in these two cases:
 
 - `docker compose up` stops with the message `Pool overlaps with other one on this address space`: another Docker network on the server uses these addresses.
 - Your own network uses these addresses. DINIS then cannot connect to these hosts.
 
-Set `DINIS_SUBNET` in `.env` to a private network that nothing else uses, for example `DINIS_SUBNET=10.213.77.0/24`. If your `.env` has a value for `DINIS_TRUSTED_PROXIES`, remove the value or change it too: DINIS must trust the new network. Then make the containers again:
+Set `DINIS_SUBNET` in `.env` to a private network that nothing else uses, for example `DINIS_SUBNET=10.213.77.0/24`. If your `.env` has a value for `DINIS_TRUSTED_PROXIES`, remove the value or change it too: DINIS must trust the new network. With the old value, DINIS sees the address of Nginx for all users: they are one client for the [limits](#limits-for-one-client), and if you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all of them. Then make the containers again:
 
 ```bash
 docker compose up -d --force-recreate
@@ -457,7 +457,7 @@ These limits keep the probes on time and the memory small if a client sends too 
 - For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
 - If a client does not read its answer for 15 seconds, DINIS closes the connection. A slow client gets its full answer if it reads approximately 20 KB each second or more.
 - A client must send the body of a request in 15 seconds. After that, DINIS closes the connection.
-- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`, and make sure that the proxy sends the address of the user in the `X-Forwarded-For` header. Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx. Nginx must also see the address of the user: with some Docker installations (for example rootless Docker), it can see one address for all users. If a different proxy is in front of this Nginx, refer to the comment in `docker/nginx/conf.d/default.conf`.
+- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`, and make sure that the proxy sends the address of the user in the `X-Forwarded-For` or `X-Real-IP` header. Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx. Nginx must also see the address of the user: with some Docker installations (for example rootless Docker), it can see one address for all users. If a different proxy is in front of this Nginx, refer to the comment in `docker/nginx/conf.d/default.conf`.
 - Do not use the presets `docker` and `private` if other systems can connect to DINIS directly: such a system can send a different address with each request, and only the limits for all clients then apply to it.
 - These limits do not replace a firewall: many clients together can use all places.
 
