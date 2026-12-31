@@ -4,7 +4,15 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.3.1
+
+This version corrects faults of the dashboard.
+
+### Before you update
+
+- **If you use the dashboard with an API token:** examine your settings, also if you do not update. In the versions before, the settings form could show the default values, and **Save** then replaced your settings with them. If you see an interval of 60 seconds, a timeout of 1000 ms and a threshold of 2 failures, and you had other values, set your values again. Refer to the second item of "Fixed".
+- **After the update, load the page again** in each browser where the dashboard is open. A page that stays open continues to run the old program.
+- The update from 1.3.0 does not change `docker-compose.yml`, `.env.example` or the Nginx files. Your `.env` stays valid. For an update from an older version, also read "Before you update" of each version after it.
 
 ### Fixed
 
