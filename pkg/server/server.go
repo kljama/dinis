@@ -181,14 +181,18 @@ func NewCoordinator(st *store.Store) *Coordinator {
 	p.OnStateChange = c.handleEngineStateChange
 	p.OnHostUpdated = c.handleHostUpdated
 
-	// Wire alert manager callbacks via bounded FIFO dispatcher to decouple from engine lock
+	// Wire alert manager callbacks via bounded FIFO dispatcher to decouple from engine lock.
+	// The snapshots become invalid before the event, as in handleEngineStateChange.
 	altMgr.OnAlertTriggered = func(a *alerts.Alert) {
+		c.invalidateSnapshots()
 		c.enqueueAlertBroadcast("alert_fired", a)
 	}
 	altMgr.OnAlertAcknowledged = func(a *alerts.Alert) {
+		c.invalidateSnapshots()
 		c.enqueueAlertBroadcast("alert_acknowledged", a)
 	}
 	altMgr.OnAlertResolved = func(a *alerts.Alert) {
+		c.invalidateSnapshots()
 		c.enqueueAlertBroadcast("alert_resolved", a)
 	}
 
@@ -1341,8 +1345,8 @@ func (c *Coordinator) hasActiveAlert(ip string) bool {
 }
 
 func (c *Coordinator) handleEngineStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
-	defer c.invalidateSnapshots()
-
+	// Before the event: a client requests the new state when it gets the event
+	c.invalidateSnapshots()
 	c.broadcastEvent("host_state_change", map[string]interface{}{
 		"host":      h,
 		"oldStatus": oldStatus,
@@ -1917,8 +1921,11 @@ const maxImportBodyBytes = 16 << 20
 const maxPaginationLimit = 500
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// The limit of the request before on this connection is over
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
+	// net/http sends a small answer, or the last part of a large one, after the handler. After
+	// that, it removes the deadline.
+	defer func() {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
+	}()
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")

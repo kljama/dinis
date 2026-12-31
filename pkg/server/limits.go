@@ -203,8 +203,6 @@ func (s *Server) serveWithTimeout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rc := http.NewResponseController(w)
-	// net/http sends the last part of the answer after the handler
-	defer func() { _ = rc.SetWriteDeadline(time.Now().Add(s.slowClientTimeout)) }()
 	s.mux.ServeHTTP(&answerWriter{ResponseWriter: w, rc: rc, timeout: s.slowClientTimeout}, r)
 }
 

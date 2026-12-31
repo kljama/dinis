@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"dinis/pkg/alerts"
 	"dinis/pkg/pinger"
 )
 
@@ -218,6 +220,33 @@ func TestClientThatDoesNotReadIsDisconnected(t *testing.T) {
 	}
 }
 
+// A client that sends requests and never reads the small answers loses its connection.
+func TestSmallAnswersHaveATimeLimit(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.slowClientTimeout = 200 * time.Millisecond
+	ts := httptest.NewUnstartedServer(srv)
+	ts.Config.ConnContext = LimitSendBuffer
+	ts.Start()
+	defer ts.Close()
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.(*net.TCPConn).SetReadBuffer(4096)
+	requests := []byte(strings.Repeat("GET /health HTTP/1.1\r\nHost: x\r\n\r\n", 100))
+	for {
+		// The write stops when all buffers are full, and fails when DINIS closes the connection
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if _, err := conn.Write(requests); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("DINIS waits for a client that does not read")
+		} else if err != nil {
+			return
+		}
+	}
+}
+
 // The time limit of one answer does not stop a later answer on the same connection, and an
 // upload can wait for a place and then send its body.
 func TestLimitsEndWithTheRequest(t *testing.T) {
@@ -293,6 +322,48 @@ func TestSnapshotAfterAChangeIsNew(t *testing.T) {
 		t.Error("the request waits for the result from before the change")
 	}
 	close(finish)
+}
+
+// The dashboard requests the alerts when it gets an event. The cache must then not have the list
+// from before the event: the dashboard would show it until the next event.
+func TestAlertListIsNewWhenTheEventIsSent(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	list := func() string {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/api/alerts", nil))
+		return strings.TrimSpace(rec.Body.String())
+	}
+	// No event goes out while the test has this lock
+	coord.broadcastMu.Lock()
+	defer coord.broadcastMu.Unlock()
+
+	const ip = "192.0.2.5"
+	if got := list(); got != "[]" {
+		t.Fatalf("no alerts: %s", got)
+	}
+	coord.alerts.Trigger(ip, "", "192.0.2.0/24", "timeout")
+	if got := list(); !strings.Contains(got, ip) {
+		t.Errorf("after a new alert: %s", got)
+	}
+	if _, err := coord.alerts.Acknowledge(ip, "marko", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(); !strings.Contains(got, "marko") {
+		t.Errorf("after the acknowledgement: %s", got)
+	}
+	coord.alerts.Resolve(ip, alerts.ResolveRecovered)
+	if got := list(); got != "[]" {
+		t.Errorf("after the end of the alert: %s", got)
+	}
+
+	// The event waits for the lock only if there is a client
+	coord.clientsMu.Lock()
+	coord.sseClients[make(chan []byte, 10)] = true
+	coord.clientsMu.Unlock()
+	before := coord.snapGen.Load()
+	go coord.handleEngineStateChange(&pinger.HostState{IP: ip}, pinger.StatusUp, pinger.StatusDown)
+	waitUntil(t, "the snapshots are invalid before the event is sent", func() bool { return coord.snapGen.Load() > before })
 }
 
 func TestEventStreamsOfOneClientHaveALimit(t *testing.T) {
