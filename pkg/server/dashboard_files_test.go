@@ -222,3 +222,39 @@ func TestDashboardContentSecurityPolicy(t *testing.T) {
 		t.Errorf("expected no Content-Security-Policy for a directory of the operator, got %q", policy)
 	}
 }
+
+// A request of the dashboard can fail. The page must then not show an empty list as "all hosts
+// are online", and it must not say that it deleted an item. This test reads only the text of
+// app.js: it finds a new list or a new request without the check, not each fault.
+func TestDashboardChecksFailedRequests(t *testing.T) {
+	app := dashboardFiles(t)["app.js"]
+	lines := strings.Split(app, "\n")
+
+	ignored := regexp.MustCompile(`^\s*(await )?apiFetch\(`)
+	for i, line := range lines {
+		if ignored.MatchString(line) && !strings.Contains(line, ".then(") {
+			t.Errorf("app.js:%d: the request does not use its answer: %s", i+1, strings.TrimSpace(line))
+		}
+	}
+	for _, text := range []string{
+		"All monitored hosts are online and reachable.",
+		"Zero outliers or degraded hosts detected!",
+		"No past incident history recorded yet.",
+		"No CIDRs configured. Add a subnet above.",
+		"No subnets configured yet. Click",
+		"No IP exclusion rules defined.",
+	} {
+		found := false
+		for i, line := range lines {
+			if strings.Contains(line, text) {
+				found = true
+				if !strings.Contains(line, "missingDataText(") && !strings.Contains(line, "escapeHtml(missing)") {
+					t.Errorf("app.js:%d: %q also shows if the request failed", i+1, text)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("app.js does not have the text %q", text)
+		}
+	}
+}

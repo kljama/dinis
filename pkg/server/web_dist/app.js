@@ -66,6 +66,8 @@
     // Header & KPIs
     liveStatusBadge: document.getElementById('liveStatusBadge'),
     liveStatusText: document.getElementById('liveStatusText'),
+    loadErrorBanner: document.getElementById('loadErrorBanner'),
+    loadErrorDesc: document.getElementById('loadErrorDesc'),
     btnRunDiscovery: document.getElementById('btnRunDiscovery'),
     discRadarIcon: document.getElementById('discRadarIcon'),
     btnDiscoveryText: document.getElementById('btnDiscoveryText'),
@@ -124,6 +126,8 @@
     hostsTableWrapper: document.getElementById('hostsTableWrapper'),
     hostsTableBody: document.getElementById('hostsTableBody'),
     emptyState: document.getElementById('emptyState'),
+    emptyStateTitle: document.getElementById('emptyStateTitle'),
+    emptyStateDesc: document.getElementById('emptyStateDesc'),
 
     // Pagination
     paginationBar: document.getElementById('paginationBar'),
@@ -287,36 +291,22 @@
   async function init() {
     setupEventListeners();
     updateHistoryTabs();
-    try {
-      await Promise.all([
-        fetchSettings(),
-        fetchDiscoveryStatus(),
-        fetchCIDRs(),
-        fetchExclusions(),
-        fetchSummary(),
-        fetchSubnetsMatrix(),
-        fetchOutliers(),
-        fetchHosts(1),
-        fetchAlerts()
-      ]);
-    } catch (e) {
-      console.error('Initialization fetch error:', e);
-    }
+    await loadAll();
     connectSSE();
-    renderAll();
 
     // Refresh the visible view as soon as a backgrounded tab becomes visible again
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        scheduleRefresh('summary', currentViewKind(), 'alerts');
+        scheduleRefresh('summary', currentViewKind(), 'alerts', ...failedKinds());
       }
     });
 
     // Periodic auto-sync (every 3 seconds) of the active view only, paused while the tab is hidden.
     // The summary is pushed over SSE every second, so it is only polled while SSE is down.
+    // Data that did not load is requested again until it loads.
     setInterval(() => {
       if (document.hidden) return;
-      const kinds = [currentViewKind()];
+      const kinds = [currentViewKind(), ...failedKinds()];
       if (!state.sseConnected) kinds.push('summary');
       scheduleRefresh(...kinds);
       if (state.selectedHostIP && el.hostDetailModal && el.hostDetailModal.style.display !== 'none') {
@@ -327,8 +317,12 @@
             if (state.selectedHostIP !== requestedIP) return;
             state.selectedHostData = h;
             populateHostDetailModal(h);
+          } else if (state.selectedHostIP === requestedIP) {
+            showHostNotCurrent(await errorText(res));
           }
-        }).catch(() => {});
+        }).catch(() => {
+          if (state.selectedHostIP === requestedIP) showHostNotCurrent('no answer from DINIS');
+        });
       }
     }, 3000);
   }
@@ -344,7 +338,11 @@
     outliers: () => fetchOutliers(),
     hosts: () => fetchHosts(state.currentPage),
     alerts: () => fetchAlerts(),
-    alertHistory: () => fetchAlertHistory()
+    alertHistory: () => fetchAlertHistory(),
+    settings: () => fetchSettings(),
+    discovery: () => fetchDiscoveryStatus(),
+    cidrs: () => fetchCIDRs(),
+    exclusions: () => fetchExclusions()
   };
   const pendingRefresh = new Set();
   const inFlightRefresh = new Set();
@@ -652,8 +650,7 @@
         closeAuthModal();
         showToast('API token cleared', 'info');
         connectSSE();
-        fetchSummary();
-        fetchHosts(1);
+        loadAll();
       });
     }
     if (el.formAuth) {
@@ -664,8 +661,7 @@
         closeAuthModal();
         showToast('API token saved', 'success');
         connectSSE();
-        fetchSummary();
-        fetchHosts(1);
+        loadAll();
       });
     }
   }
@@ -747,6 +743,7 @@
     sse.addEventListener('summary_update', (e) => {
       try {
         state.summary = JSON.parse(e.data);
+        markLoaded('summary');
         renderKPIs();
       } catch (err) {
         console.error('Failed to parse summary_update:', err);
@@ -869,166 +866,218 @@
     }
 
     const res = await fetch(url, options);
-    if (res.status === 401) {
+    // While the dialog is open, do not replace the text that the user enters
+    if (res.status === 401 && (!el.modalAuth || el.modalAuth.style.display !== 'flex')) {
       openAuthModal();
       showToast('Authentication required (401 Unauthorized)', 'error');
     }
     return res;
   }
 
-  // REST API Calls
-  async function fetchSummary() {
+  // -------------------------------------------------------------
+  // DATA OF THE PAGE
+  // -------------------------------------------------------------
+
+  // Each kind of data that the page loads. "render" shows it again when a request fails: a list
+  // without data must not say that all hosts are online.
+  function newDataKind(label, render) {
+    return { label, render, request: 0, loadedAt: 0, error: '' };
+  }
+
+  const dataKinds = {
+    summary: newDataKind('summary', () => renderKPIs()),
+    matrix: newDataKind('subnet heatmap', () => renderSubnetMatrix()),
+    outliers: newDataKind('outliers', () => renderOutliers()),
+    hosts: newDataKind('hosts', () => renderHosts()),
+    alerts: newDataKind('alerts', () => renderAlertsDrawer()),
+    alertHistory: newDataKind('alert history', () => renderAlertHistory()),
+    settings: newDataKind('settings', () => {}),
+    discovery: newDataKind('discovery', () => {}),
+    cidrs: newDataKind('subnets', () => { renderCIDRTable(); renderSettingsSubnetsList(); renderKPIs(); }),
+    exclusions: newDataKind('exclusions', () => { renderExclusionTable(); renderKPIs(); })
+  };
+
+  // Loads one kind of data and gives it to "apply". If this fails, the page keeps the old data
+  // and shows the error, and the periodic refresh tries again. An answer that comes after a newer
+  // request of the same kind started is ignored: it can have an older search or page.
+  async function loadData(kind, url, apply) {
+    const load = dataKinds[kind];
+    const request = ++load.request;
+    let data = null;
+    let error = '';
     try {
-      const res = await apiFetch('/api/summary');
-      if (res.ok) {
-        state.summary = await res.json();
-        renderKPIs();
+      const res = await apiFetch(url);
+      if (!res.ok) {
+        error = await errorText(res);
+      } else {
+        data = await res.json().catch(() => { error = 'the answer is not valid'; });
       }
     } catch (e) {
-      console.error('Failed to fetch summary:', e);
+      error = 'no answer from DINIS';
+    }
+    if (request !== load.request) return;
+
+    if (!error) {
+      markLoaded(kind);
+      try {
+        apply(data);
+      } catch (e) {
+        console.error(`Failed to show ${load.label}:`, e);
+        error = 'the page cannot show the answer';
+      }
+    }
+    if (error) {
+      load.error = error;
+      renderLoadErrors();
+      load.render();
     }
   }
 
-  async function fetchSettings() {
-    try {
-      const res = await apiFetch('/api/settings');
-      if (res.ok) {
-        state.settings = await res.json();
-      }
-    } catch (e) {
-      console.error('Failed to fetch settings:', e);
-    }
+  function markLoaded(kind) {
+    const load = dataKinds[kind];
+    const hadError = load.error !== '';
+    load.error = '';
+    load.loadedAt = Date.now();
+    if (hadError) renderLoadErrors();
   }
 
-  async function fetchDiscoveryStatus() {
-    try {
-      const res = await apiFetch('/api/discovery/status');
-      if (res.ok) {
-        state.discoveryStatus = await res.json();
-        updateDiscoveryUI();
-      }
-    } catch (e) {
-      console.error('Failed to fetch discovery status:', e);
-    }
+  function failedKinds() {
+    return Object.keys(dataKinds).filter(kind => dataKinds[kind].error);
   }
 
-  async function fetchCIDRs() {
-    try {
-      const res = await apiFetch('/api/cidrs');
-      if (res.ok) {
-        state.cidrs = await res.json();
-        renderCIDRTable();
-        renderSettingsSubnetsList();
-      }
-    } catch (e) {
-      console.error('Failed to fetch CIDRs:', e);
-    }
+  // An empty list has a meaning (for example "no alerts") only if the last request worked. If
+  // not, this gives the text to show in its place.
+  function missingDataText(kind) {
+    const load = dataKinds[kind];
+    if (load.error) return `Not available: ${load.error}`;
+    return load.loadedAt ? '' : 'Loading...';
   }
 
-  async function fetchExclusions() {
-    try {
-      const res = await apiFetch('/api/exclusions');
-      if (res.ok) {
-        state.exclusions = await res.json();
-        renderExclusionTable();
-      }
-    } catch (e) {
-      console.error('Failed to fetch exclusions:', e);
-    }
+  function renderLoadErrors() {
+    const failed = failedKinds().map(kind => dataKinds[kind]);
+    el.loadErrorBanner.style.display = failed.length > 0 ? 'flex' : 'none';
+    if (failed.length === 0) return;
+
+    const labels = new Map(); // error -> labels
+    failed.forEach(load => labels.set(load.error, [...(labels.get(load.error) || []), load.label]));
+    const reasons = Array.from(labels, ([error, list]) => `${list.join(', ')} (${error})`).join('; ');
+
+    const oldest = Math.min(...failed.map(load => load.loadedAt));
+    const age = oldest ? `The oldest data is from ${new Date(oldest).toLocaleTimeString()}.` : 'Some data was never loaded.';
+    el.loadErrorDesc.textContent = `Not loaded: ${reasons}. ${age} The page tries again automatically.`;
   }
 
-  // Fetch Subnet Matrix Heatmap
-  async function fetchSubnetsMatrix() {
-    try {
-      const res = await apiFetch('/api/subnets/matrix');
-      if (res.ok) {
-        state.subnetsMatrix = await res.json();
-        renderSubnetMatrix();
-      }
-    } catch (e) {
-      console.error('Failed to fetch subnets matrix:', e);
-    }
+  // Loads all data of the page: at the start, and after a change of the API token
+  async function loadAll() {
+    await Promise.all([
+      fetchSettings(),
+      fetchDiscoveryStatus(),
+      fetchCIDRs(),
+      fetchExclusions(),
+      fetchSummary(),
+      fetchSubnetsMatrix(),
+      fetchOutliers(),
+      fetchHosts(1),
+      fetchAlerts()
+    ]);
+    renderAll(); // some parts show two kinds of data
   }
 
-  // Fetch Outliers
-  async function fetchOutliers() {
-    try {
-      const res = await apiFetch('/api/outliers?limit=50');
-      if (res.ok) {
-        state.outliers = await res.json();
-        renderOutliers();
-      }
-    } catch (e) {
-      console.error('Failed to fetch outliers:', e);
-    }
+  function fetchSummary() {
+    return loadData('summary', '/api/summary', data => {
+      state.summary = data;
+      renderKPIs();
+    });
+  }
+
+  function fetchSettings() {
+    return loadData('settings', '/api/settings', data => {
+      state.settings = data;
+      renderCIDRTable(); // it shows the default interval
+      renderSettingsSubnetsList();
+    });
+  }
+
+  function fetchDiscoveryStatus() {
+    return loadData('discovery', '/api/discovery/status', data => {
+      state.discoveryStatus = data;
+      updateDiscoveryUI();
+    });
+  }
+
+  function fetchCIDRs() {
+    return loadData('cidrs', '/api/cidrs', data => {
+      state.cidrs = data || [];
+      renderCIDRTable();
+      renderSettingsSubnetsList();
+    });
+  }
+
+  function fetchExclusions() {
+    return loadData('exclusions', '/api/exclusions', data => {
+      state.exclusions = data || [];
+      renderExclusionTable();
+    });
+  }
+
+  function fetchSubnetsMatrix() {
+    return loadData('matrix', '/api/subnets/matrix', data => {
+      state.subnetsMatrix = data || [];
+      renderSubnetMatrix();
+    });
+  }
+
+  function fetchOutliers() {
+    return loadData('outliers', '/api/outliers?limit=50', data => {
+      state.outliers = data || [];
+      renderOutliers();
+    });
   }
 
   // Fetch Paginated Hosts (Explorer)
+  let requestedHostsQuery = '';
+  let loadedHostsQuery = '';
+
   async function fetchHosts(page = 1) {
-    try {
-      const params = new URLSearchParams({
-        page: page,
-        limit: state.pageSize,
-        status: state.filter,
-        search: state.search,
-        sort: state.sort,
-        lightweight: 'true'
-      });
+    // The periodic refresh requests this page too, also if this request fails
+    state.currentPage = page;
+    const query = new URLSearchParams({
+      page: page,
+      limit: state.pageSize,
+      status: state.filter,
+      search: state.search,
+      sort: state.sort,
+      lightweight: 'true'
+    }).toString();
+    requestedHostsQuery = query;
 
-      const res = await apiFetch(`/api/hosts?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.hosts !== undefined) {
-          state.currentPage = data.page;
-          state.totalPages = data.totalPages || 1;
-          state.totalHostsCount = data.total || 0;
-
-          state.hosts.clear();
-          for (const h of data.hosts) {
-            state.hosts.set(h.ip, h);
-          }
-        } else if (Array.isArray(data)) {
-          // Fallback if legacy array
-          state.hosts.clear();
-          for (const h of data) {
-            state.hosts.set(h.ip, h);
-          }
-          state.totalHostsCount = data.length;
-          state.totalPages = 1;
-          state.currentPage = 1;
-        }
-
-        renderHosts();
-        updatePaginationUI();
+    await loadData('hosts', `/api/hosts?${query}`, data => {
+      loadedHostsQuery = query;
+      state.currentPage = data.page || page;
+      state.totalPages = data.totalPages || 1;
+      state.totalHostsCount = data.total || 0;
+      state.hosts.clear();
+      for (const h of data.hosts || []) {
+        state.hosts.set(h.ip, h);
       }
-    } catch (e) {
-      console.error('Failed to fetch hosts:', e);
-    }
+      renderHosts();
+      updatePaginationUI();
+    });
   }
 
-  async function fetchAlerts() {
-    try {
-      const res = await apiFetch('/api/alerts');
-      if (res.ok) {
-        state.activeAlerts = await res.json();
-        renderAlertsDrawer();
-        renderKPIs();
-      }
-    } catch (e) {
-      console.error('Failed to fetch active alerts:', e);
-    }
+  function fetchAlerts() {
+    return loadData('alerts', '/api/alerts', data => {
+      state.activeAlerts = data || [];
+      renderAlertsDrawer();
+      renderKPIs();
+    });
   }
 
-  async function fetchAlertHistory() {
-    try {
-      const res = await apiFetch('/api/alerts/history');
-      if (res.ok) {
-        state.alertHistory = await res.json();
-        renderAlertHistory();
-      }
-    } catch (e) {
-      console.error('Failed to fetch alert history:', e);
-    }
+  function fetchAlertHistory() {
+    return loadData('alertHistory', '/api/alerts/history', data => {
+      state.alertHistory = data || [];
+      renderAlertHistory();
+    });
   }
 
   // -------------------------------------------------------------
@@ -1049,7 +1098,7 @@
     if (!s) return;
 
     el.kpiTotal.textContent = s.totalTargets.toLocaleString();
-    el.kpiCidrCount.textContent = `${state.cidrs.length} Subnets (${s.subnetCapacity.toLocaleString()} Capacity)`;
+    el.kpiCidrCount.textContent = `${dataKinds.cidrs.loadedAt ? state.cidrs.length : '--'} Subnets (${s.subnetCapacity.toLocaleString()} Capacity)`;
 
     el.kpiUp.textContent = s.upCount.toLocaleString();
     const activeTotal = s.upCount + s.downCount;
@@ -1069,7 +1118,7 @@
     }
 
     el.kpiExcluded.textContent = s.excludedCount.toLocaleString();
-    el.kpiExclRuleCount.textContent = `${state.exclusions.length} Rules Applied`;
+    el.kpiExclRuleCount.textContent = `${dataKinds.exclusions.loadedAt ? state.exclusions.length : '--'} Rules Applied`;
 
     // Filter Chip Badge Counts
     if (el.countAll) el.countAll.textContent = (s.totalTargets || 0).toLocaleString();
@@ -1119,6 +1168,8 @@
     el.matrixSubnetCount.textContent = `${blocks.length} Subnet${blocks.length === 1 ? '' : 's'} Monitored`;
 
     if (blocks.length === 0) {
+      const missing = missingDataText('matrix');
+      if (missing) el.matrixSubnetCount.textContent = '-- Subnets Monitored';
       hoveredMatrixEl = null;
       hideMatrixTooltip();
       el.matrixGridContainer.innerHTML = `
@@ -1128,8 +1179,8 @@
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
             </svg>
           </div>
-          <h3>No subnets configured yet</h3>
-          <p>Add a CIDR block to begin high-density subnet matrix monitoring.</p>
+          <h3>${missing ? escapeHtml(missing) : 'No subnets configured yet'}</h3>
+          <p>${missing ? '' : 'Add a CIDR block to begin high-density subnet matrix monitoring.'}</p>
         </div>
       `;
       return;
@@ -1416,7 +1467,7 @@
       el.outliersTableBody.innerHTML = `
         <tr>
           <td colspan="9" style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
-            🎉 Zero outliers or degraded hosts detected! All systems operate at peak reachability and latency.
+            ${escapeHtml(missingDataText('outliers')) || '🎉 Zero outliers or degraded hosts detected! All systems operate at peak reachability and latency.'}
           </td>
         </tr>
       `;
@@ -1472,9 +1523,16 @@
   // -------------------------------------------------------------
 
   function renderHosts() {
-    const list = Array.from(state.hosts.values());
+    let list = Array.from(state.hosts.values());
+    if (dataKinds.hosts.error && requestedHostsQuery !== loadedHostsQuery) {
+      list = []; // these hosts are for an older filter, search or page
+      el.paginationBar.style.display = 'none';
+    }
 
     if (list.length === 0) {
+      const missing = missingDataText('hosts');
+      el.emptyStateTitle.textContent = missing || 'No hosts match your criteria';
+      el.emptyStateDesc.style.display = missing ? 'none' : '';
       el.emptyState.style.display = 'flex';
       el.hostsGrid.style.display = 'none';
       el.hostsTableWrapper.style.display = 'none';
@@ -1920,6 +1978,7 @@
       state.historyPoints = [];
       showWindowStats({ p95: null, jitter: null }, state.chartWindow);
     }
+    if (state.selectedHostIP !== ip) state.selectedHostData = null;
     state.selectedHostIP = ip;
     if (el.detailHostIP) el.detailHostIP.textContent = ip;
     if (el.detailHostAlias) el.detailHostAlias.textContent = 'Loading host details...';
@@ -1927,15 +1986,22 @@
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}`);
-      if (res.ok && state.selectedHostIP === ip) {
-        const host = await res.json();
-        if (state.selectedHostIP !== ip) return;
-        state.selectedHostData = host;
-        populateHostDetailModal(host);
-      }
+      if (!res.ok) throw new Error(await errorText(res));
+      const host = await res.json();
+      if (state.selectedHostIP !== ip) return;
+      state.selectedHostData = host;
+      populateHostDetailModal(host);
     } catch (e) {
-      console.error('Failed to load host detail:', e);
+      if (state.selectedHostIP !== ip) return;
+      showToast(`Failed to load host ${ip}: ${e.message}`, 'error');
+      // Without data, the dialog still has the values and the alias of the host before
+      if (state.selectedHostData) showHostNotCurrent(e.message);
+      else closeHostDetailModal();
     }
+  }
+
+  function showHostNotCurrent(error) {
+    el.detailHostAlias.textContent = `Not up to date: ${error}`;
   }
 
   function closeHostDetailModal() {
@@ -2064,6 +2130,8 @@
           showToast(`Probe failed: ${result.Error || 'Request timeout'}`, 'error');
         }
         await openHostDetailModal(state.selectedHostIP);
+      } else {
+        showToast(`Ping error: ${await errorText(res)}`, 'error');
       }
     } catch (e) {
       showToast(`Ping error: ${e.message}`, 'error');
@@ -2208,10 +2276,13 @@
     el.alertsSummaryCount.textContent = `${state.activeAlerts.length} active alert${state.activeAlerts.length === 1 ? '' : 's'}`;
 
     el.activeAlertsList.innerHTML = '';
+    const missing = missingDataText('alerts');
+    if (missing) el.alertsSummaryCount.textContent = missing;
     if (state.activeAlerts.length === 0) {
+      if (missing) el.drawerAlertCount.textContent = '--';
       el.activeAlertsList.innerHTML = `
         <div class="empty-state" style="padding: 2rem 0;">
-          <p>🎉 All monitored hosts are online and reachable.</p>
+          <p>${escapeHtml(missing) || '🎉 All monitored hosts are online and reachable.'}</p>
         </div>
       `;
       return;
@@ -2259,7 +2330,7 @@
     if (!state.alertHistory || state.alertHistory.length === 0) {
       el.alertHistoryList.innerHTML = `
         <div class="empty-state" style="padding: 2rem 0;">
-          <p>No past incident history recorded yet.</p>
+          <p>${escapeHtml(missingDataText('alertHistory')) || 'No past incident history recorded yet.'}</p>
         </div>
       `;
       return;
@@ -2398,7 +2469,7 @@
     if (state.cidrs.length === 0) {
       el.cidrTableBody.innerHTML = `
         <tr>
-          <td colspan="6" style="text-align: center; color: var(--text-muted);">No CIDRs configured. Add a subnet above.</td>
+          <td colspan="6" style="text-align: center; color: var(--text-muted);">${escapeHtml(missingDataText('cidrs')) || 'No CIDRs configured. Add a subnet above.'}</td>
         </tr>
       `;
       return;
@@ -2443,7 +2514,11 @@
 
       tr.querySelector('.btn-del-cidr').addEventListener('click', async () => {
         if (confirm(`Remove CIDR ${c.cidr}? Hosts monitored through this entry will no longer be monitored (promoted hosts are kept).`)) {
-          await apiFetch(`/api/cidrs?cidr=${encodeURIComponent(c.cidr)}`, { method: 'DELETE' });
+          const error = await deleteFromAPI(`/api/cidrs?cidr=${encodeURIComponent(c.cidr)}`);
+          if (error) {
+            showToast(`Failed to remove CIDR ${c.cidr}: ${error}`, 'error');
+            return;
+          }
           showToast(`Removed CIDR ${c.cidr}`, 'info');
           await Promise.all([
             fetchCIDRs(),
@@ -2568,7 +2643,7 @@
     if (!state.cidrs || state.cidrs.length === 0) {
       el.settingsSubnetsList.innerHTML = `
         <div style="color: var(--text-muted); font-size: 0.75rem; text-align: center; padding: 0.5rem;">
-          No subnets configured yet. Click 'Manage Subnets' to add.
+          ${escapeHtml(missingDataText('cidrs')) || "No subnets configured yet. Click 'Manage Subnets' to add."}
         </div>
       `;
       return;
@@ -2672,7 +2747,7 @@
     if (state.exclusions.length === 0) {
       el.exclusionTableBody.innerHTML = `
         <tr>
-          <td colspan="4" style="text-align: center; color: var(--text-muted);">No IP exclusion rules defined.</td>
+          <td colspan="4" style="text-align: center; color: var(--text-muted);">${escapeHtml(missingDataText('exclusions')) || 'No IP exclusion rules defined.'}</td>
         </tr>
       `;
       return;
@@ -2690,7 +2765,11 @@
       `;
 
       tr.querySelector('.btn-del-excl').addEventListener('click', async () => {
-        await apiFetch(`/api/exclusions?rule=${encodeURIComponent(ex.rule)}`, { method: 'DELETE' });
+        const error = await deleteFromAPI(`/api/exclusions?rule=${encodeURIComponent(ex.rule)}`);
+        if (error) {
+          showToast(`Failed to remove exclusion ${ex.rule}: ${error}`, 'error');
+          return;
+        }
         showToast(`Removed exclusion ${ex.rule}`, 'info');
         await Promise.all([
           fetchExclusions(),
@@ -2748,7 +2827,14 @@
   // SETTINGS MODAL
   // -------------------------------------------------------------
 
-  function openSettingsModal() {
+  async function openSettingsModal() {
+    // The form sends all settings, so it must start with the settings that DINIS uses now
+    await fetchSettings();
+    const load = dataKinds.settings;
+    if (load.error || !load.loadedAt) {
+      showToast(`Failed to load the settings: ${load.error || 'try again'}`, 'error');
+      return;
+    }
     const s = state.settings;
     const discMin = s.discoveryIntervalMin !== undefined ? s.discoveryIntervalMin : 240;
     const discVal = String(discMin);
@@ -2803,6 +2889,8 @@
         renderCIDRTable();
         renderSubnetMatrix();
         fetchSummary();
+      } else {
+        showToast(`Failed to save settings: ${await errorText(res)}`, 'error');
       }
     } catch (err) {
       showToast(`Failed to save settings: ${err.message}`, 'error');
@@ -2841,6 +2929,16 @@
       if (body && body.error) return body.error;
     } catch (_) { /* no JSON body */ }
     return `HTTP ${res.status}`;
+  }
+
+  // Returns the error, or an empty text if DINIS deleted the item
+  async function deleteFromAPI(url) {
+    try {
+      const res = await apiFetch(url, { method: 'DELETE' });
+      return res.ok ? '' : await errorText(res);
+    } catch (e) {
+      return e.message;
+    }
   }
 
   // Reads the selected file and clears the input, so the same file can be selected again

@@ -89,8 +89,8 @@
           </div>
           <div class="metric-details">
             <span class="metric-label">Active Monitored</span>
-            <span class="metric-value" id="kpiTotal">0</span>
-            <span class="metric-sub" id="kpiCidrCount">0 Subnets (0 Capacity)</span>
+            <span class="metric-value" id="kpiTotal">--</span>
+            <span class="metric-sub" id="kpiCidrCount">-- Subnets</span>
           </div>
         </div>
 
@@ -102,8 +102,8 @@
           </div>
           <div class="metric-details">
             <span class="metric-label">Online (UP)</span>
-            <span class="metric-value text-up" id="kpiUp">0</span>
-            <span class="metric-sub" id="kpiHealthRate">100% Reachability</span>
+            <span class="metric-value text-up" id="kpiUp">--</span>
+            <span class="metric-sub" id="kpiHealthRate">--% Reachability</span>
           </div>
         </div>
 
@@ -115,8 +115,8 @@
           </div>
           <div class="metric-details">
             <span class="metric-label">Unreachable (DOWN)</span>
-            <span class="metric-value text-down" id="kpiDown">0</span>
-            <span class="metric-sub" id="kpiUnackCount">0 Unacknowledged</span>
+            <span class="metric-value text-down" id="kpiDown">--</span>
+            <span class="metric-sub" id="kpiUnackCount">-- Unacknowledged</span>
           </div>
         </div>
 
@@ -128,7 +128,7 @@
           </div>
           <div class="metric-details">
             <span class="metric-label">Active Alerts</span>
-            <span class="metric-value text-alert" id="kpiAlerts">0</span>
+            <span class="metric-value text-alert" id="kpiAlerts">--</span>
             <button id="btnQuickAckAll" class="metric-action-btn" style="display:none;">Acknowledge All</button>
           </div>
         </div>
@@ -141,7 +141,7 @@
           </div>
           <div class="metric-details flex-1">
             <span class="metric-label">Avg RTT Latency</span>
-            <span class="metric-value font-mono" id="kpiAvgLatency">0.00 ms</span>
+            <span class="metric-value font-mono" id="kpiAvgLatency">--</span>
             <div class="pacing-chips-row" id="kpiPacingContainer" title="ICMP echo requests are uniformly paced across the interval">
               <span class="pacing-chip" id="kpiPacingRate">Paced across interval</span>
             </div>
@@ -156,11 +156,19 @@
           </div>
           <div class="metric-details">
             <span class="metric-label">Excluded Hosts</span>
-            <span class="metric-value text-muted" id="kpiExcluded">0</span>
-            <span class="metric-sub" id="kpiExclRuleCount">0 Rules Applied</span>
+            <span class="metric-value text-muted" id="kpiExcluded">--</span>
+            <span class="metric-sub" id="kpiExclRuleCount">-- Rules Applied</span>
           </div>
         </div>
       </section>
+
+      <!-- Shown while a request for the data of the page fails -->
+      <div id="loadErrorBanner" class="alert-banner load-error-banner" role="status" style="display: none;">
+        <div>
+          <strong>This page is not up to date.</strong>
+          <span id="loadErrorDesc"></span>
+        </div>
+      </div>
 
       <!-- Active Alerts Notification Banner (shown if unacknowledged alerts exist) -->
       <div id="unackAlertBanner" class="alert-banner" style="display: none;">
@@ -350,7 +358,7 @@
                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
             </div>
-            <h3>No hosts match your criteria</h3>
+            <h3 id="emptyStateTitle">No hosts match your criteria</h3>
             <p id="emptyStateDesc">Try adjusting your search or active filter chips.</p>
           </div>
 
