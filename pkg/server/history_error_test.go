@@ -3,10 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +41,12 @@ func TestHistoryErrorAnswerHasNoInternalData(t *testing.T) {
 			"No history: the request to InfluxDB failed (connection refused)", strings.TrimPrefix(closed.URL, "http://")},
 		{"user name in the URL", strings.Replace(closed.URL, "http://", "http://dbuser:dbpass@", 1),
 			"No history: the request to InfluxDB failed (connection refused)", "connection refused"},
-		{"password with a # in the URL", closed.URL + "#dbpass@influxdb3:8181",
-			"No history: the request to InfluxDB failed (connection refused)", "connection refused"},
+		{"password with a #", "http://dbuser:20261231#dbpass@influxdb3:8181",
+			"No history: the URL of InfluxDB in the configuration of DINIS is not valid", "the URL of InfluxDB is not valid"},
+		{"password with a /", "http://dbuser:20261231/dbpass@influxdb3:8181",
+			"No history: the URL of InfluxDB in the configuration of DINIS is not valid", "the URL of InfluxDB is not valid"},
+		{"password with a ?", "http://dbuser:20261231?dbpass@influxdb3:8181",
+			"No history: the URL of InfluxDB in the configuration of DINIS is not valid", "the URL of InfluxDB is not valid"},
 		{"invalid URL with a password", "http://dbuser:dbpass@127.0.0.1:81 81",
 			"No history: the URL of InfluxDB in the configuration of DINIS is not valid", "the URL of InfluxDB is not valid"},
 		{"URL with no scheme", "dbuser:dbpass@influxdb3:8181",
@@ -95,8 +99,11 @@ func TestHistoryErrorAnswerHasNoInternalData(t *testing.T) {
 					t.Errorf("the log line has %d bytes", len(line))
 				}
 			}
-			if strings.Contains(logged.String(), "dbpass") {
-				t.Errorf("the log has the password of the URL: %s", logged.String())
+			// The user name and the parts of the password of the URLs
+			for _, secret := range []string{"dbuser", "dbpass", "20261231"} {
+				if strings.Contains(logged.String(), secret) {
+					t.Errorf("the log has %q of the URL: %s", secret, logged.String())
+				}
 			}
 		})
 	}
@@ -127,8 +134,8 @@ func notHTTP(t *testing.T) string {
 // The error of a host name that DNS does not know has the name and the address of the DNS
 // server. The test makes the error itself: it does not depend on the DNS of the computer.
 func TestHistoryErrorAnswerForAnUnknownHost(t *testing.T) {
-	err := &url.Error{Op: "Post", URL: "http://influxdb3.internal:8181", Err: &net.OpError{Op: "dial", Net: "tcp",
-		Err: &net.DNSError{Err: "no such host", Name: "influxdb3.internal", Server: "192.0.2.53:53", IsNotFound: true}}}
+	err := fmt.Errorf("%w: %w", influxdb.ErrRequestFailed, &net.OpError{Op: "dial", Net: "tcp",
+		Err: &net.DNSError{Err: "no such host", Name: "influxdb3.internal", Server: "192.0.2.53:53", IsNotFound: true}})
 	if got, want := historyErrorAnswer(err), "No history: DINIS cannot find the address of the InfluxDB host"; got != want {
 		t.Errorf("expected %q, got %q", want, got)
 	}

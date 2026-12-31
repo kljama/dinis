@@ -31,12 +31,13 @@ func NewQuerier(cfg Config) *Querier {
 	}
 }
 
-// ErrInvalidURL is the error of a query when DINIS cannot use the URL of InfluxDB. It does
-// not have the URL, because the URL can have a password.
+// ErrInvalidURL is the error of a query when DINIS cannot use the URL of InfluxDB (refer to
+// ValidURL). It does not have the URL, because the URL can have a password.
 var ErrInvalidURL = errors.New("the URL of InfluxDB is not valid")
 
-// ErrRequestFailed is the error of a query that got no answer. The error that it wraps has
-// the cause, and it does not have the URL.
+// ErrRequestFailed is the error of a query when net/http gives no answer that DINIS can use:
+// there is no connection, or the other server does not answer with correct HTTP. The error
+// that it wraps has the cause, and it does not have the URL of the configuration.
 var ErrRequestFailed = errors.New("the request failed")
 
 // StatusError is an answer of InfluxDB with a status that is not 200. Text is the start of
@@ -62,9 +63,12 @@ func (e *StatusError) FileLimit() bool {
 // Query runs sql and returns the rows. Numbers are json.Number. A query on a table or database
 // that does not exist yet (no data written) returns no rows and no error.
 func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, error) {
+	if !ValidURL(q.url) {
+		return nil, ErrInvalidURL
+	}
 	body, _ := json.Marshal(map[string]string{"db": q.db, "q": sql, "format": "json"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, q.url+"/api/v3/query_sql", bytes.NewReader(body))
-	if err != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.Host == "" {
+	if err != nil {
 		return nil, ErrInvalidURL
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -73,8 +77,7 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 	}
 	resp, err := q.client.Do(req)
 	if err != nil {
-		// The text of a url.Error has the URL. net/http hides a password only where a URL has
-		// its password: in a URL with a mistake, the password can be in a different part.
+		// The text of a url.Error has the URL with its user name
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
