@@ -4,7 +4,17 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.3.2
+
+This version corrects the lists of hosts and alerts in the API, and the alert window of the dashboard.
+
+### Before you update
+
+- **If a script reads `/api/hosts` in pages without `sort`:** its results can be incomplete, also if you do not update. Run it again after the update, or add `sort=ip-asc` now.
+- **After the update, load the page again** in each browser where the dashboard is open. A page that stays open continues to run the old program.
+- If you use the metric `dinis_influxdb_buffer_bytes` for an alert: it now also counts the data of a write in progress, so its values can be higher.
+- If you use `-static` with a copy of the built-in dashboard, copy the new files. DINIS does not change your copy.
+- The update from 1.3.1 does not change `docker-compose.yml`, `.env.example` or the Nginx files. Your `.env` stays valid. For an update from an older version, also read "Before you update" of each version after it.
 
 ### Fixed
 
@@ -21,8 +31,8 @@ This version corrects faults of the dashboard.
 
 ### Before you update
 
-- **If you use the dashboard with an API token:** examine your settings, also if you do not update. In the versions before, the settings form could show the default values, and **Save** then replaced your settings with them. This could also occur without a token, if the first request for the settings failed. If your settings have these values, and you had other values, set your values again:
-  - Subnet Discovery Interval: 240 minutes. If automatic discovery was off, it is now on.
+- **If you use the dashboard with an API token:** examine your settings, also if you do not update. In the versions before, the settings form could show the default values, and **Save** then replaced your settings with them. This could also occur without a token, if the first request for the settings failed. If one or more of your settings have these values, and you had other values, set your values again:
+  - Subnet Discovery Interval: 4 hours (240 minutes). If automatic discovery was off, it is now on.
   - Default Subnet Ping Interval: 60 seconds. ICMP Timeout: 1000 ms.
   - Consecutive Failures for Outage Alert: 2. Consecutive Replies for Recovery: 2.
   - Confirmation Probe Delay: 10 seconds. Probe Interval for Long-Down Hosts: 0.
