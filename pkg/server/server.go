@@ -2697,70 +2697,69 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		filtered = append(filtered, h)
 	}
 
-	// Sort. Each IP is parsed once, not in every comparison.
-	if sortField != "" {
-		type sortItem struct {
-			h  *pinger.HostState
-			ip uint32
-			w  int
+	// Sort, also without a "sort" parameter: the hosts come from a map, and without an order
+	// each page is a part of a different list. Each IP is parsed once, not in every comparison.
+	type sortItem struct {
+		h  *pinger.HostState
+		ip uint32
+		w  int
+	}
+	items := make([]sortItem, len(filtered))
+	for i, h := range filtered {
+		items[i] = sortItem{h: h, ip: ipToUint32(h.IP), w: getStatusWeight(h)}
+	}
+	cmpIP := func(a, b sortItem) bool {
+		if a.ip != b.ip {
+			return a.ip < b.ip
 		}
-		items := make([]sortItem, len(filtered))
-		for i, h := range filtered {
-			items[i] = sortItem{h: h, ip: ipToUint32(h.IP), w: getStatusWeight(h)}
-		}
-		cmpIP := func(a, b sortItem) bool {
+		return a.h.IP < b.h.IP
+	}
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		switch sortField {
+		case "ip-asc":
+			return cmpIP(a, b)
+		case "ip-desc":
 			if a.ip != b.ip {
-				return a.ip < b.ip
+				return a.ip > b.ip
 			}
-			return a.h.IP < b.h.IP
-		}
-		sort.Slice(items, func(i, j int) bool {
-			a, b := items[i], items[j]
-			switch sortField {
-			case "ip-asc":
-				return cmpIP(a, b)
-			case "ip-desc":
-				if a.ip != b.ip {
-					return a.ip > b.ip
-				}
-				return a.h.IP > b.h.IP
-			case "status":
-				if a.w != b.w {
-					return a.w < b.w
-				}
-				return cmpIP(a, b)
-			case "latency-desc":
-				hasA := a.h.Status == pinger.StatusUp && a.h.LatencyMs > 0
-				hasB := b.h.Status == pinger.StatusUp && b.h.LatencyMs > 0
-				if hasA != hasB {
-					return hasA
-				}
-				if hasA && a.h.LatencyMs != b.h.LatencyMs {
-					return a.h.LatencyMs > b.h.LatencyMs
-				}
-				return cmpIP(a, b)
-			case "latency-asc":
-				hasA := a.h.Status == pinger.StatusUp && a.h.LatencyMs > 0
-				hasB := b.h.Status == pinger.StatusUp && b.h.LatencyMs > 0
-				if hasA != hasB {
-					return hasA
-				}
-				if hasA && a.h.LatencyMs != b.h.LatencyMs {
-					return a.h.LatencyMs < b.h.LatencyMs
-				}
-				return cmpIP(a, b)
-			case "loss":
-				if a.h.PacketLoss != b.h.PacketLoss {
-					return a.h.PacketLoss > b.h.PacketLoss
-				}
-				return cmpIP(a, b)
-			default:
-				return cmpIP(a, b)
+			return a.h.IP > b.h.IP
+		case "status":
+			if a.w != b.w {
+				return a.w < b.w
 			}
-		})
-		for i := range items {
-			filtered[i] = items[i].h
+			return cmpIP(a, b)
+		case "latency-desc":
+			hasA := a.h.Status == pinger.StatusUp && a.h.LatencyMs > 0
+			hasB := b.h.Status == pinger.StatusUp && b.h.LatencyMs > 0
+			if hasA != hasB {
+				return hasA
+			}
+			if hasA && a.h.LatencyMs != b.h.LatencyMs {
+				return a.h.LatencyMs > b.h.LatencyMs
+			}
+			return cmpIP(a, b)
+		case "latency-asc":
+			hasA := a.h.Status == pinger.StatusUp && a.h.LatencyMs > 0
+			hasB := b.h.Status == pinger.StatusUp && b.h.LatencyMs > 0
+			if hasA != hasB {
+				return hasA
+			}
+			if hasA && a.h.LatencyMs != b.h.LatencyMs {
+				return a.h.LatencyMs < b.h.LatencyMs
+			}
+			return cmpIP(a, b)
+		case "loss":
+			if a.h.PacketLoss != b.h.PacketLoss {
+				return a.h.PacketLoss > b.h.PacketLoss
+			}
+			return cmpIP(a, b)
+		default:
+			return cmpIP(a, b)
 		}
+	})
+	for i := range items {
+		filtered[i] = items[i].h
 	}
 
 	total := len(filtered)
