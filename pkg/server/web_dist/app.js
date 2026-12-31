@@ -1174,16 +1174,22 @@
   // VIEW 1: Subnet Heatmap Matrix (/24 256-Grid)
   // -------------------------------------------------------------
 
+  // With more DOWN hosts than this, their cells in the heatmap are red and do not pulse
+  const MAX_PULSING_CELLS = 100;
+
   function renderSubnetMatrix() {
     const blocks = state.subnetsMatrix || [];
 
+    let down = 0;
     matrixCellsByIP.clear();
     blocks.forEach(block => {
       (block.cells ?? block.Cells ?? []).forEach(cell => {
         const ip = cell.ip ?? cell.IP;
         if (ip) matrixCellsByIP.set(ip, cell);
+        if (getCellClass(cell) === 'cell-down') down++;
       });
     });
+    el.matrixGridContainer.classList.toggle('many-down', down > MAX_PULSING_CELLS);
 
     el.matrixSubnetCount.textContent = `${blocks.length} Subnet${blocks.length === 1 ? '' : 's'} Monitored`;
 

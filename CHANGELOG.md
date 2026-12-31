@@ -6,7 +6,9 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+### Fixed
+
+- Dashboard: with many `DOWN` hosts, the heatmap kept the browser busy during the full outage, because each red cell pulsed. With more than 100 `DOWN` hosts, the cells are now red and do not pulse. The dot of the live status and the alert symbols also need much less processor time, also in normal operation.
 
 ## 1.3.2
 
