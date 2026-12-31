@@ -529,7 +529,11 @@ func TestStatsCountTheDataOfAWriteInProgress(t *testing.T) {
 			w.flushWithContext(context.Background(), 1)
 			close(done)
 		}()
-		<-started
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("status %d: the write did not start", tc.status)
+		}
 		if got := w.Stats().BufferedBytes; got != before || got == 0 {
 			t.Errorf("status %d, during the write: expected %d bytes, got %d", tc.status, before, got)
 		}

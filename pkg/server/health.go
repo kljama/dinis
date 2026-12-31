@@ -110,7 +110,7 @@ func (c *Coordinator) Health() HealthReport {
 		}
 		if ws.BufferedBytes > 0 && time.Since(since) > healthInfluxStale {
 			ih.Status = healthDegraded
-			ih.Message = fmt.Sprintf("no successful write for %.0f s; %d bytes wait in the buffer", time.Since(since).Seconds(), ws.BufferedBytes)
+			ih.Message = fmt.Sprintf("no successful write for %.0f s; %d bytes are not stored yet", time.Since(since).Seconds(), ws.BufferedBytes)
 		} else if ws.ConsecutiveFailures > 0 && time.Since(since) > healthInfluxStale {
 			ih.Status = healthDegraded
 			ih.Message = fmt.Sprintf("last %d InfluxDB writes failed (no successful write for %.0f s)", ws.ConsecutiveFailures, time.Since(since).Seconds())

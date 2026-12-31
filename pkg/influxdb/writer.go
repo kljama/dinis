@@ -457,8 +457,8 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 			lines := bytes.Count(payload, []byte{'\n'})
 			refused, reason := refusedLines(answer, lines)
 			log.Printf("[INFLUXDB] Write returned status %d: InfluxDB refused %d of %d lines: %q", resp.StatusCode, refused, lines, reason)
-			w.droppedLines.Add(uint64(refused))
 			w.writeDone()
+			w.droppedLines.Add(uint64(refused))
 			w.recordFailure()
 		}
 		return false
