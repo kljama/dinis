@@ -9,6 +9,17 @@ import (
 	"dinis/pkg/pinger"
 )
 
+// README: without a value for a parameter other than "lightweight", the answer is an array.
+func TestHostsArrayOrPages(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	for query, first := range map[string]string{"": "[", "?lightweight=true": "[", "?limit=&search=": "[", "?limit=5": "{", "?sort=ip-asc": "{", "?lightweight=true&page=1": "{"} {
+		if rec := serve(srv, http.MethodGet, "/api/hosts"+query, ""); rec.Code != http.StatusOK || rec.Body.String()[:1] != first {
+			t.Errorf("GET /api/hosts%s: expected 200 and %s, got %d and %.40s", query, first, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // The hosts come from a map. Without an order, each page was a part of a different list: a
 // client that read all pages did not get all hosts, and got others two times.
 func TestHostsPagesWithoutSortHaveEachHostOnce(t *testing.T) {

@@ -2341,7 +2341,7 @@
 
       const ackInfo = alt.acknowledged
         ? `<div class="ack-box">Acknowledged by <strong>${escapeHtml(alt.acknowledgedBy || 'Operator')}</strong>: ${escapeHtml(alt.ackNote || 'No notes provided')}</div>`
-        : `<button class="btn btn-sm btn-warning btn-ack-single" data-ip="${alt.ip}">Acknowledge Outage</button>`;
+        : `<button class="btn btn-sm btn-warning btn-ack-single" data-ip="${escapeHtml(alt.ip)}">Acknowledge Outage</button>`;
 
       item.innerHTML = `
         <div class="alert-item-header">
