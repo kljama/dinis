@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1656,47 +1657,58 @@ func (s *Server) isTrustedProxy(remoteIP net.IP) bool {
 	return false
 }
 
-// getClientIP extracts the effective client IP, checking X-Forwarded-For or X-Real-IP
-// only if the direct socket connection originates from a configured trusted proxy.
+// getClientIP returns the address of the client. It uses X-Forwarded-For or X-Real-IP only if the
+// request comes from a trusted proxy.
+//
+// The client can send these headers too, and a proxy can add its value to the line of the client
+// or add a line. So only the items at the end are from the trusted proxies: DINIS reads all lines
+// from the end, and it stops at the first item that is not the address of a trusted proxy.
+//
+// The result is nil if this item is not an address (for example "unknown"). DINIS then does not
+// know the client: the items before can be false, and the filter permits the address of a proxy
+// on the same system (loopback).
 func (s *Server) getClientIP(r *http.Request) net.IP {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		host = h
 	}
 
-	remoteIP := net.ParseIP(host)
-	if remoteIP == nil {
-		return nil
+	client := net.ParseIP(host)
+	if client == nil || !s.isTrustedProxy(client) {
+		return client
 	}
 
-	if s.isTrustedProxy(remoteIP) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			// Walk backwards from right to left to find the first untrusted client IP
-			for i := len(parts) - 1; i >= 0; i-- {
-				p := strings.TrimSpace(parts[i])
-				if parsed := net.ParseIP(p); parsed != nil {
-					if !s.isTrustedProxy(parsed) {
-						return parsed
-					}
-				}
+	// X-Real-IP only if X-Forwarded-For has no item
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		found := false
+		items := strings.Split(strings.Join(r.Header.Values(header), ","), ",")
+		for _, item := range slices.Backward(items) {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
 			}
-			// If all IPs in chain are trusted proxies, use the leftmost
-			if len(parts) > 0 {
-				if first := net.ParseIP(strings.TrimSpace(parts[0])); first != nil {
-					return first
-				}
+			found = true
+			client = parseForwardedIP(item)
+			if client == nil || !s.isTrustedProxy(client) {
+				return client
 			}
 		}
-
-		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			if parsed := net.ParseIP(strings.TrimSpace(xri)); parsed != nil {
-				return parsed
-			}
+		if found {
+			return client // all are trusted proxies: the first one
 		}
 	}
+	return client
+}
 
-	return remoteIP
+// parseForwardedIP reads an address from a header of a proxy, or returns nil. Some proxies add
+// the port, and an IPv6 address can be in brackets.
+func parseForwardedIP(v string) net.IP {
+	if h, _, err := net.SplitHostPort(v); err == nil {
+		v = h
+	} else if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+		v = v[1 : len(v)-1]
+	}
+	return net.ParseIP(v)
 }
 
 func (s *Server) isAllowedClientIP(r *http.Request) bool {
