@@ -301,12 +301,13 @@
     });
 
     // Periodic auto-sync (every 3 seconds) of the active view only, paused while the tab is hidden.
-    // The summary is pushed over SSE every second, so it is only polled while SSE is down.
+    // The summary and the events of alerts come over SSE. While SSE is down, the summary and the
+    // alert list are polled.
     // Data that did not load is requested again until it loads.
     setInterval(() => {
       if (document.hidden) return;
       const kinds = [currentViewKind(), ...failedKinds()];
-      if (!state.sseConnected) kinds.push('summary');
+      if (!state.sseConnected) kinds.push('summary', 'alerts');
       scheduleRefresh(...kinds);
       if (state.selectedHostIP && el.hostDetailModal && el.hostDetailModal.style.display !== 'none') {
         const requestedIP = state.selectedHostIP;
@@ -324,6 +325,7 @@
         });
       }
     }, 3000);
+    setInterval(updateAlertDurations, 1000);
 
     // After the start of the refresh: one slow answer must not stop the refresh of the other data
     connectSSE();
@@ -730,6 +732,7 @@
       state.sseConnected = true;
       el.liveStatusBadge.classList.remove('disconnected');
       el.liveStatusText.textContent = 'LIVE PROBING';
+      scheduleRefresh('alerts'); // an alert can have changed before the stream was open
     };
 
     sse.onerror = () => {
@@ -2307,19 +2310,23 @@
     renderAlertsDrawer(); // also for the history tab: the user can change the tab
   }
 
+  // What the list shows now, without the durations. Empty: the list has no alerts.
+  let alertsInList = '';
+
   function closeAlertsDrawer() {
     el.alertsDrawer.style.display = 'none';
     el.activeAlertsList.innerHTML = '';
+    alertsInList = '';
   }
 
   function renderAlertsDrawer() {
     el.drawerAlertCount.textContent = state.activeAlerts.length;
     el.alertsSummaryCount.textContent = `${state.activeAlerts.length} active alert${state.activeAlerts.length === 1 ? '' : 's'}`;
 
-    el.activeAlertsList.innerHTML = '';
     const missing = missingDataText('alerts');
     if (missing) el.alertsSummaryCount.textContent = missing;
     if (state.activeAlerts.length === 0) {
+      alertsInList = '';
       if (missing) el.drawerAlertCount.textContent = '--';
       el.activeAlertsList.innerHTML = `
         <div class="empty-state" style="padding: 2rem 0;">
@@ -2329,9 +2336,27 @@
       return;
     }
 
-    if (el.alertsDrawer.style.display === 'none') return; // openAlertsDrawer shows the list
+    if (el.alertsDrawer.style.display === 'none') { // openAlertsDrawer shows the list
+      el.activeAlertsList.innerHTML = '';
+      alertsInList = '';
+      return;
+    }
 
-    state.activeAlerts.slice(0, alertsShown).forEach(alt => {
+    // The same alerts keep their elements: a click or the keyboard focus is not lost. The day is
+    // for the dates (formatTime).
+    const shown = state.activeAlerts.slice(0, alertsShown);
+    const list = JSON.stringify([new Date().toDateString(), state.activeAlerts.length, shown.map(alt => ({ ...alt, durationSec: 0 }))]);
+    if (list === alertsInList) {
+      el.activeAlertsList.querySelectorAll('.alert-duration').forEach((span, i) => {
+        span.dataset.sec = Number(shown[i].durationSec) || 0;
+      });
+      updateAlertDurations();
+      return;
+    }
+    alertsInList = list;
+    el.activeAlertsList.innerHTML = '';
+
+    shown.forEach(alt => {
       const item = document.createElement('div');
       item.className = `alert-item ${alt.acknowledged ? 'acknowledged' : 'firing'}`;
 
@@ -2350,7 +2375,7 @@
         </div>
         <div class="alert-meta">
           <span>Target: <strong>${escapeHtml(alt.alias || alt.cidr || 'Single IP')}</strong></span>
-          <span>Outage Started: <strong>${new Date(alt.startedAt).toLocaleTimeString()}</strong> (${formatDuration(alt.durationSec)})</span>
+          <span>Outage Started: <strong>${formatTime(alt.startedAt)}</strong> (<span class="alert-duration" data-sec="${Number(alt.durationSec) || 0}">${alertDuration(alt.durationSec)}</span>)</span>
           <span>Reason: <span class="text-down">${escapeHtml(alt.lastError || 'ICMP Request timeout')}</span></span>
         </div>
         ${ackInfo}
@@ -2387,6 +2412,21 @@
     }
   }
 
+  // The duration of an alert now. The answer of DINIS has the duration at the time of the request.
+  // This does not use the start of the alert, because the clock of the browser can be different.
+  function alertDuration(sec) {
+    const age = Math.max(0, (Date.now() - dataKinds.alerts.loadedAt) / 1000);
+    return formatDuration((Number(sec) || 0) + age);
+  }
+
+  function updateAlertDurations() {
+    if (document.hidden || el.alertsDrawer.style.display === 'none') return;
+    el.activeAlertsList.querySelectorAll('.alert-duration').forEach(span => {
+      const text = alertDuration(span.dataset.sec);
+      if (span.textContent !== text) span.textContent = text;
+    });
+  }
+
   function renderAlertHistory() {
     el.alertHistoryList.innerHTML = '';
     if (!state.alertHistory || state.alertHistory.length === 0) {
@@ -2418,7 +2458,7 @@
         <div class="alert-meta">
           <span>Target: <strong>${escapeHtml(alt.alias || alt.cidr || 'Single IP')}</strong></span>
           <span>Outage Duration: <strong>${formatDuration(alt.durationSec)}</strong></span>
-          <span>Resolved At: <strong>${alt.resolvedAt ? new Date(alt.resolvedAt).toLocaleTimeString() : 'Recently'}</strong></span>
+          <span>Resolved At: <strong>${alt.resolvedAt ? formatTime(alt.resolvedAt) : 'Recently'}</strong></span>
           <span>Reason: <span class="text-down">${escapeHtml(alt.lastError || 'ICMP Request timeout')}</span></span>
         </div>
       `;
@@ -3231,6 +3271,12 @@
     if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
     if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
     return `${Math.floor(sec / 86400)}d ago`;
+  }
+
+  // The time, with the date if it is not today
+  function formatTime(value) {
+    const date = new Date(value);
+    return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString() : date.toLocaleString();
   }
 
   function formatDuration(sec) {
