@@ -560,7 +560,7 @@ scrape_configs:
 | `dinis_history_samples_dropped_total` | The probe results without a history, because the limit was reached. |
 | `dinis_discovery_running`, `dinis_discovery_last_run_timestamp_seconds` | `1` while a discovery sweep runs, and the end of the last sweep. |
 | `dinis_sse_clients` | The open dashboard event streams. |
-| `dinis_influxdb_buffer_bytes` | The probe data that waits for the next InfluxDB write. |
+| `dinis_influxdb_buffer_bytes` | The probe data that InfluxDB has not stored yet. |
 | `dinis_influxdb_write_errors_total` | The InfluxDB writes and database setups that failed after all retries. |
 | `dinis_influxdb_lines_dropped_total` | The probe results that DINIS did not write to InfluxDB (buffer full, or refused by InfluxDB). |
 | `dinis_influxdb_database_ready` | `1` when the database has its retention period. |

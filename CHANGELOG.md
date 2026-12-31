@@ -6,7 +6,9 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+### Fixed
+
+- `/health` and the metric `dinis_influxdb_buffer_bytes` did not count the data of a write to InfluxDB that is in progress, although this data was not stored yet.
 
 ## 1.3.1
 

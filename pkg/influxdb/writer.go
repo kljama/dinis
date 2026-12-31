@@ -51,6 +51,7 @@ type Writer struct {
 
 	mu               sync.Mutex
 	buf              bytes.Buffer
+	inFlight         int // bytes of the write in progress: not in buf, and not stored yet
 	count            int
 	droppedSinceWarn uint64
 	lastDropWarn     time.Time
@@ -65,7 +66,7 @@ type Writer struct {
 
 // Stats is a snapshot of the writer for health checks and metrics.
 type Stats struct {
-	BufferedBytes       int       // data waiting for the next write
+	BufferedBytes       int       // data that is not stored yet, also the data of a write in progress
 	LastSuccess         time.Time // zero before the first successful write
 	LastError           time.Time // zero if no write/setup has failed
 	ConsecutiveFailures uint64    // failed writes/setups since the last success
@@ -77,11 +78,7 @@ type Stats struct {
 
 // Stats returns a snapshot of the writer.
 func (w *Writer) Stats() Stats {
-	w.mu.Lock()
-	buffered := w.buf.Len()
-	w.mu.Unlock()
 	s := Stats{
-		BufferedBytes:       buffered,
 		Started:             w.started,
 		ConsecutiveFailures: w.consecutiveFailures.Load(),
 		WriteErrors:         w.writeErrors.Load(),
@@ -94,6 +91,10 @@ func (w *Writer) Stats() Stats {
 	if ns := w.lastError.Load(); ns != 0 {
 		s.LastError = time.Unix(0, ns)
 	}
+	// Read the size last: a result that is in the counters above is then also in the size
+	w.mu.Lock()
+	s.BufferedBytes = w.buf.Len() + w.inFlight
+	w.mu.Unlock()
 	return s
 }
 
@@ -281,6 +282,7 @@ func (w *Writer) flushLoop() {
 func (w *Writer) retainFailedPayload(payload []byte) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.inFlight = 0
 
 	if excess := w.buf.Len() + len(payload) - maxBufferSize; excess > 0 {
 		dropped := len(payload)
@@ -357,6 +359,14 @@ func (w *Writer) recordFailure() {
 	w.lastError.Store(time.Now().UnixNano())
 }
 
+// writeDone tells that the data of the write in progress is stored or dropped. Call it before
+// the result goes into the counters (see Stats).
+func (w *Writer) writeDone() {
+	w.mu.Lock()
+	w.inFlight = 0
+	w.mu.Unlock()
+}
+
 func (w *Writer) flush() {
 	w.flushWithContext(context.Background(), 3)
 }
@@ -373,6 +383,7 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 	payload := make([]byte, w.buf.Len())
 	copy(payload, w.buf.Bytes())
 	w.buf.Reset()
+	w.inFlight = len(payload)
 	w.count = 0
 	w.mu.Unlock()
 
@@ -426,6 +437,7 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 		_ = resp.Body.Close()
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			w.writeDone()
 			w.lastSuccess.Store(time.Now().UnixNano())
 			w.consecutiveFailures.Store(0)
 			return true
@@ -437,15 +449,17 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 			continue
 		}
 
-		w.recordFailure()
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			w.recordFailure()
 			log.Printf("[INFLUXDB] Write returned status %d: %q", resp.StatusCode, shortText(string(answer)))
 			w.retainFailedPayload(payload)
 		} else {
 			lines := bytes.Count(payload, []byte{'\n'})
 			refused, reason := refusedLines(answer, lines)
 			log.Printf("[INFLUXDB] Write returned status %d: InfluxDB refused %d of %d lines: %q", resp.StatusCode, refused, lines, reason)
+			w.writeDone()
 			w.droppedLines.Add(uint64(refused))
+			w.recordFailure()
 		}
 		return false
 	}
