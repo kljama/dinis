@@ -4,11 +4,11 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.2.0
 
 ### Before you update
 
-- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. Refer to [Limits for one client](README.md#limits-for-one-client).
+- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. DINIS also closes the connection if a program does not read its answer for 15 seconds, or reads less than approximately 20 KB each second. Refer to [Limits for one client](README.md#limits-for-one-client).
 - If DINIS is behind your own reverse proxy, make sure that the proxy is in `DINIS_TRUSTED_PROXIES`. If it is not, all users of the proxy are one client for these limits.
 
 ### Security
