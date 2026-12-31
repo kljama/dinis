@@ -15,7 +15,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 - Dashboard: if you opened the dialog of a host and saved before its data was loaded, the host got the alias and the notes of the host that you opened before. The form is now empty and disabled until the data is loaded.
 - Dashboard: if the page of the host list that you see no longer exists, the dashboard shows the last page.
 - Dashboard: if you excluded a host and closed its dialog before the answer, the message said "Excluded null".
-- **Dashboard after an update:** the browser used the old program of the dashboard for up to one day after an update of DINIS. The address of the program now changes with its content. With `-static`, the browser now asks for the files each time that you load the page.
+- **Dashboard after an update:** the browser used the old program of the dashboard for up to one day after an update of DINIS. The address of the program now changes with its content. With `-static`, the browser now asks for each file each time that you load the page. After this update, a browser can still use its old copy of these files for up to one day: clear the cache of the browser if this is a problem.
 
 ## 1.3.0
 

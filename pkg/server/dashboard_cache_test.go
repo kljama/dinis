@@ -75,26 +75,59 @@ func TestURLChangesWithTheFile(t *testing.T) {
 }
 
 // DINIS does not change the page of the operator (-static), so its files have no such URL. The
-// browser must ask for them each time.
+// browser must ask for them each time, for each type of file.
 func TestStaticDirectoryHasNoCacheTime(t *testing.T) {
 	_, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 	dir := t.TempDir()
 	const page = `<script src="app.js"></script>`
-	for name, content := range map[string]string{"index.html": page, "app.js": "run()"} {
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"index.html": page, "app.js": "run()", "main.mjs": "run()", "logo.jpg": "x", "help.html": "x", "sub/index.html": "x"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	srv := NewServer(coord, dir)
-	if rec := serve(srv, http.MethodGet, "/", ""); rec.Body.String() != page {
-		t.Errorf("GET /: expected the page of the operator, got %q", rec.Body.String())
+	if rec := serve(srv, http.MethodGet, "/", ""); rec.Body.String() != page || !strings.Contains(rec.Header().Get("Cache-Control"), "no-cache") {
+		t.Errorf("GET /: expected the page of the operator with no-cache, got %q and %v", rec.Body.String(), rec.Header())
 	}
-	rec := serve(srv, http.MethodGet, "/app.js", "")
-	if got := rec.Header().Get("Cache-Control"); got != "no-cache" || rec.Header().Get("ETag") == "" {
-		t.Errorf("GET /app.js: expected no-cache and an ETag, got %q and %q", got, rec.Header().Get("ETag"))
+	for _, path := range []string{"/app.js", "/app.js?v=1", "/main.mjs", "/logo.jpg", "/help.html", "/sub/"} {
+		rec := serve(srv, http.MethodGet, path, "")
+		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != "no-cache" || rec.Header().Get("ETag") == "" {
+			t.Errorf("GET %s: expected 200, no-cache and an ETag, got %d, %q and %q", path, rec.Code, got, rec.Header().Get("ETag"))
+		}
+		if again := getWithETag(srv, path, rec.Header().Get("ETag")); again.Code != http.StatusNotModified {
+			t.Errorf("GET %s with its ETag: expected 304, got %d", path, again.Code)
+		}
 	}
-	if again := getWithETag(srv, "/app.js", rec.Header().Get("ETag")); again.Code != http.StatusNotModified {
-		t.Errorf("GET /app.js with its ETag: expected 304, got %d", again.Code)
+	if got := serve(srv, http.MethodGet, "/not-there.mjs", ""); got.Code != http.StatusNotFound || got.Header().Get("Cache-Control") != "" {
+		t.Errorf("GET /not-there.mjs: expected 404 and no Cache-Control, got %d and %q", got.Code, got.Header().Get("Cache-Control"))
+	}
+}
+
+// A page of a different version can ask for its files during an update. The browser must not keep
+// the file of this version under the URL of the other one.
+func TestURLOfADifferentVersionHasNoCacheTime(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	version := urlVersion(serve(srv, http.MethodGet, "/app.js", "").Header().Get("ETag"))
+	for _, tc := range []struct {
+		path      string
+		cacheTime bool
+	}{
+		{"/app.js", true},
+		{"/app.js?v=" + version, true},
+		{"/app.js?v=0123456789abcdef", false},
+		{"/style.css?v=" + version, false}, // the version of app.js
+	} {
+		rec := serve(srv, http.MethodGet, tc.path, "")
+		if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || strings.Contains(got, "max-age=86400") != tc.cacheTime || (got == "no-cache") == tc.cacheTime {
+			t.Errorf("GET %s: expected 200 and a cache time: %v, got %d and %q", tc.path, tc.cacheTime, rec.Code, got)
+		}
+	}
+	if rec := serve(srv, http.MethodGet, "/index.html", ""); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "./" {
+		t.Errorf("GET /index.html: expected a redirect to the page, got %d and %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
