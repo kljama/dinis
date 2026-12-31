@@ -16,6 +16,7 @@ This version corrects the answers of the API to delete requests, and the load of
   2. Get the file of the repository back: `git checkout docker/nginx/nginx.conf`
   3. Get the new version: `git pull`. If you use only published versions: `git fetch --tags && git checkout v1.4.0`
   4. Make your changes again in `docker/nginx/nginx.conf`. Then do the update as usual.
+- **If you added the line `server_tokens` to the Nginx files:** `nginx.conf` now has this line in its `http` block. Remove your line before the update if it is in `nginx.conf` in the `http` block, or in a file in `docker/nginx/conf.d` outside a `server` block. With two such lines, Nginx does not start. A line in a `server` block can stay.
 - **After the update, load the page again** in each browser where the dashboard is open. A page that stays open continues to run the old program.
 - If you use `-static` with a copy of the built-in dashboard, copy the new files. DINIS does not change your copy.
 - The update from 1.3.2 does not change `docker-compose.yml` or `.env.example`. Your `.env` stays valid. For an update from an older version, also read "Before you update" of each version after it.
@@ -24,10 +25,10 @@ This version corrects the answers of the API to delete requests, and the load of
 
 - API: a request to delete a CIDR or a host that DINIS does not have got the answer that it was deleted. With a wrong address in the request, DINIS continued with the probes and nobody saw the error. The answer is now `404`, as for an exclusion rule.
 - API: if the `total` of `/api/hosts` with pages was 0, the answer had `"hosts": null`. It now has an empty array.
-- Dashboard: if another person had already deleted an exclusion rule, its row stayed in the list after the error message. The list of the rules and the list of the CIDRs now load again if DINIS refuses to delete a rule or a CIDR.
+- Dashboard: if another person had already deleted an exclusion rule, its row stayed in the list after the error message. The list of the rules and the list of the CIDRs now load again if DINIS refuses to delete a rule or a CIDR. If you un-enroll a host that is already gone, the dashboard shows the error and closes the dialog of the host.
 - Nginx of the Compose stack: the `Server` header and the error pages no longer show the version of Nginx.
 - Dashboard: with many `DOWN` hosts, the heatmap kept the browser busy during the full outage, because each red cell pulsed. With more than 100 `DOWN` hosts that nobody acknowledged, their cells are now red and do not pulse. The dot of the live status and the alert symbols also need much less processor time, also in normal operation.
-- Dashboard: if the alert window was open at midnight, the outages of the day before had no date until an alert changed. The duration of an outage could also go back by one or two seconds after an answer from DINIS.
+- Dashboard: if the alert window was open at midnight, the outages of the day before had no date until the list was made again (for example, after a change of an alert). The duration of an outage could also go back by one or two seconds after an answer from DINIS.
 
 ## 1.3.2
 
