@@ -1926,7 +1926,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The time for the body starts here and not at the start of the connection: a browser can
 	// open a connection some seconds before it sends the request
 	s.limitTime(w, r)
-	// After the handler, net/http sends a small answer or the last part of a large one
+	// After the handler, net/http sends a small answer or the last part of a large one. It can also
+	// read the rest of the body: the read limit from above still applies to this.
 	defer s.limitWriteTime(w)
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -2396,8 +2397,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_, _ = fmt.Fprintf(w, "event: summary_update\ndata: %s\n\n", string(sumBytes))
 	flusher.Flush()
-	// The stream is open and has no end: remove the limits of ServeHTTP
-	_ = rc.SetReadDeadline(time.Time{})
+	// The stream is open and has no end: remove the write limit. Do not remove the read limit:
+	// net/http does this when the body is complete, and if not, it reads the body after the stream.
 	_ = rc.SetWriteDeadline(time.Time{})
 
 	ctx := r.Context()

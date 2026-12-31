@@ -350,7 +350,7 @@ func waitForClose(t *testing.T, closed <-chan bool) {
 	select {
 	case <-closed:
 	case <-time.After(10 * time.Second):
-		t.Fatal("DINIS waits for a client that does not read")
+		t.Fatal("DINIS waits for the client with no time limit")
 	}
 }
 
@@ -403,17 +403,33 @@ func TestAnswersOfNetHTTPHaveATimeLimit(t *testing.T) {
 	}
 }
 
-// A client that does not read the end of its event stream loses its connection.
+// A client that does not read the end of its event stream loses its connection. So does one that
+// announced a body and never sent it: net/http reads the body after the stream.
 func TestEndOfAStreamHasATimeLimit(t *testing.T) {
-	srv, coord, cleanup := setupTestServer(t)
-	defer cleanup()
-	srv.slowClientTimeout = 200 * time.Millisecond
-	client, closed := serveOnPipe(t, srv)
-	fmt.Fprint(client, "GET /api/stream HTTP/1.1\r\nHost: x\r\n\r\n")
-	for lines := bufio.NewScanner(client); lines.Scan() && !strings.HasPrefix(lines.Text(), "data: "); {
+	for _, tc := range []struct {
+		name, header string
+		reads        bool
+	}{
+		{"does not read", "", false},
+		{"body does not come", "Content-Length: 10\r\nExpect: 100-continue\r\n", true},
+		{"chunked body does not come", "Transfer-Encoding: chunked\r\nConnection: close\r\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, coord, cleanup := setupTestServer(t)
+			defer cleanup()
+			srv.slowClientTimeout = 200 * time.Millisecond
+			srv.bodyTimeout = 200 * time.Millisecond
+			client, closed := serveOnPipe(t, srv)
+			fmt.Fprintf(client, "GET /api/stream HTTP/1.1\r\nHost: x\r\n%s\r\n", tc.header)
+			for lines := bufio.NewScanner(client); lines.Scan() && !strings.HasPrefix(lines.Text(), "data: "); {
+			}
+			if tc.reads {
+				go func() { _, _ = io.Copy(io.Discard, client) }()
+			}
+			coord.CloseStreams()
+			waitForClose(t, closed)
+		})
 	}
-	coord.CloseStreams()
-	waitForClose(t, closed)
 }
 
 // With "Expect: 100-continue", net/http writes to the client when the handler reads the body.

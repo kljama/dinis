@@ -189,7 +189,8 @@ func (s *Server) HTTPServer() *http.Server {
 // limitTime starts the time again that a client has to read what DINIS writes and to send the
 // body of its request. net/http itself also reads and writes in a handler: it sends
 // "100 Continue", and it reads the rest of a body before it sends an answer. handleSSE removes
-// the limits for an open stream.
+// the write limit for an open stream. DINIS never removes the read limit: net/http does this
+// when the body is complete.
 func (s *Server) limitTime(w http.ResponseWriter, r *http.Request) {
 	s.limitWriteTime(w)
 	if r.ContentLength != 0 { // -1: the length is not known
