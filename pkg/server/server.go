@@ -1483,6 +1483,7 @@ type Server struct {
 	version           string               // reported by /metrics
 	largeRequests     *requestLimit
 	slowClientTimeout time.Duration
+	bodyTimeout       time.Duration
 }
 
 // SetVersion sets the version that /metrics reports.
@@ -1501,6 +1502,7 @@ func NewServer(coord *Coordinator, staticDir string) *Server {
 		largeRequests:  newRequestLimit(maxLargeRequests, maxLargeRequestsPerClient, maxLargeWaitingPerClient, largeRequestWait),
 
 		slowClientTimeout: slowClientTimeout,
+		bodyTimeout:       requestBodyTimeout,
 	}
 
 	if staticDir != "" {
@@ -1921,11 +1923,10 @@ const maxImportBodyBytes = 16 << 20
 const maxPaginationLimit = 500
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// net/http sends a small answer, or the last part of a large one, after the handler. After
-	// that, it removes the deadline.
-	defer func() {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
-	}()
+	// For a write that does not go through answerWriter: net/http sends "100 Continue" when a
+	// handler reads the body, and it sends a small answer after the handler. After the request,
+	// it removes the deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -2011,7 +2012,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		if hasRequestBody(r.Method) {
 			rc := http.NewResponseController(w)
-			_ = rc.SetReadDeadline(time.Now().Add(requestBodyTimeout))
+			_ = rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
 		}
 	}
 

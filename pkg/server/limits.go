@@ -166,8 +166,10 @@ func (s *Server) largeRequest(next http.HandlerFunc) http.HandlerFunc {
 		}
 		defer s.largeRequests.release(client)
 		if hasRequestBody(r.Method) {
-			// The time for the body starts after the wait
-			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(requestBodyTimeout))
+			// The time for the body, and for "100 Continue" before it, starts after the wait
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
 		}
 		next(w, r)
 	}

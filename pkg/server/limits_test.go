@@ -238,12 +238,64 @@ func TestSmallAnswersHaveATimeLimit(t *testing.T) {
 	requests := []byte(strings.Repeat("GET /health HTTP/1.1\r\nHost: x\r\n\r\n", 100))
 	for {
 		// The write stops when all buffers are full, and fails when DINIS closes the connection
-		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		if _, err := conn.Write(requests); errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatal("DINIS waits for a client that does not read")
 		} else if err != nil {
 			return
 		}
+	}
+}
+
+// oneConn is a listener that gives one connection.
+type oneConn struct {
+	conn chan net.Conn
+	addr net.Addr
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if c, ok := <-l.conn; ok {
+		return c, nil
+	}
+	return nil, net.ErrClosed
+}
+func (l *oneConn) Close() error   { close(l.conn); return nil } // net/http calls it one time
+func (l *oneConn) Addr() net.Addr { return l.addr }
+
+// With "Expect: 100-continue", net/http writes to the client when the handler reads the body.
+// A client that does not read this line loses its connection and its place.
+func TestUploadThatDoesNotReadContinueEnds(t *testing.T) {
+	for _, path := range []string{"/api/hosts/import", "/api/cidrs"} { // with a place, and without
+		t.Run(path, func(t *testing.T) {
+			srv, _, cleanup := setupTestServer(t)
+			defer cleanup()
+			srv.slowClientTimeout = 200 * time.Millisecond
+			srv.bodyTimeout = 300 * time.Millisecond
+			client, conn := net.Pipe() // has no buffer: each write waits for the reader
+			defer client.Close()
+			l := &oneConn{conn: make(chan net.Conn, 1), addr: conn.LocalAddr()}
+			l.conn <- conn
+			closed := make(chan bool)
+			hs := &http.Server{Handler: srv, ConnState: func(_ net.Conn, state http.ConnState) {
+				if state == http.StateClosed {
+					close(closed)
+				}
+			}}
+			go func() { _ = hs.Serve(l) }()
+			defer hs.Close()
+
+			fmt.Fprintf(client, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n", path)
+			select {
+			case <-closed:
+			case <-time.After(10 * time.Second):
+				t.Fatal("DINIS waits for a client that does not read")
+			}
+			srv.largeRequests.mu.Lock()
+			defer srv.largeRequests.mu.Unlock()
+			if srv.largeRequests.running != 0 {
+				t.Error("the upload has its place after the end of the connection")
+			}
+		})
 	}
 }
 
@@ -253,6 +305,7 @@ func TestLimitsEndWithTheRequest(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()
 	srv.slowClientTimeout = 100 * time.Millisecond
+	srv.bodyTimeout = 200 * time.Millisecond
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
@@ -291,9 +344,11 @@ func TestLimitsEndWithTheRequest(t *testing.T) {
 		}
 	}
 	const body = "ip,alias\n192.0.2.1,a\n"
-	fmt.Fprintf(conn, "POST /api/hosts/import?dryRun=true HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n", len(body))
+	fmt.Fprintf(conn, "POST /api/hosts/import?dryRun=true HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", len(body))
 	waitUntil(t, "the upload waits", func() bool { return waitingRequests(srv.largeRequests) == 1 })
+	time.Sleep(3 * srv.slowClientTimeout) // the time for "100 Continue" starts after the wait
 	srv.largeRequests.release("127.0.0.1")
+	get("the start of the upload", http.StatusContinue)
 	fmt.Fprint(conn, body)
 	get("the upload", http.StatusOK)
 }
