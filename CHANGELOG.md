@@ -9,12 +9,18 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 ### Before you update
 
 - **If a script deletes CIDRs or hosts through the API:** `DELETE /api/cidrs` and `DELETE /api/hosts/{ip}/enrollment` now return `404` if DINIS does not have the CIDR or the host. Before, they returned `200`. A script that deletes the same thing two times must accept `404`.
+- **If you changed `docker/nginx/nginx.conf`:** this version also changes the file, and `git pull` stops. Do these steps before the update, so that Nginx does not start without your changes:
+  1. Save your copy: `cp docker/nginx/nginx.conf my-nginx.conf`
+  2. Get the file of the repository back: `git checkout docker/nginx/nginx.conf`
+  3. Get the new version: `git pull`
+  4. Make your changes again in `docker/nginx/nginx.conf`. Then do the update as usual.
 
 ### Fixed
 
 - API: a request to delete a CIDR or a host that DINIS does not have got the answer that it was deleted. With a wrong address in the request, DINIS continued with the probes and nobody saw the error. The answer is now `404`, as for an exclusion rule.
 - API: if the `total` of `/api/hosts` with pages was 0, the answer had `"hosts": null`. It now has an empty array.
-- Dashboard: if another person had already deleted an exclusion rule, its row stayed in the list after the error message. The list of the rules and the list of the CIDRs now load again if DINIS refuses to delete an item.
+- Dashboard: if another person had already deleted an exclusion rule, its row stayed in the list after the error message. The list of the rules and the list of the CIDRs now load again if DINIS refuses to delete a rule or a CIDR.
+- Nginx of the Compose stack: the `Server` header and the error pages no longer show the version of Nginx.
 - Dashboard: with many `DOWN` hosts, the heatmap kept the browser busy during the full outage, because each red cell pulsed. With more than 100 `DOWN` hosts that nobody acknowledged, their cells are now red and do not pulse. The dot of the live status and the alert symbols also need much less processor time, also in normal operation.
 - Dashboard: if the alert window was open at midnight, the outages of the day before had no date until an alert changed. The duration of an outage could also go back by one or two seconds after an answer from DINIS.
 

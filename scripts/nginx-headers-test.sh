@@ -1,5 +1,6 @@
 #!/bin/sh
-# Tests the proxy headers that nginx sends to DINIS, and the access log of nginx.
+# Tests the proxy headers that nginx sends to DINIS, the access log of nginx, and that nginx
+# does not send its version.
 #
 # DINIS reads the host and the address of the client from these headers. It uses them for
 # the client IP filter (DINIS_ALLOWED_CLIENT_IPS), for the host filter (DINIS_ALLOWED_HOSTS),
@@ -132,9 +133,31 @@ check_log "a Referer header with two question marks" "https://dinis.example/?a=1
 check_log "a Referer header with a fragment" "https://dinis.example/#token=SECRET" "https://dinis.example/"
 check_log "a Referer header with only a query string" "?token=SECRET" ""
 
+# check_version <description> <status> <curl arguments>: nginx sends its name with no version,
+# in the Server header and in the pages that it makes (a redirect, an error).
+check_version() {
+    desc=$1
+    status=$2
+    shift 2
+    got=$(curl -ski -m 5 --http1.1 "$@" || true)
+    if printf "%s\n" "$got" | grep -q "^HTTP/1.1 $status " &&
+        printf "%s\n" "$got" | tr -d "\r" | grep -q -x "Server: nginx" &&
+        ! printf "%s\n" "$got" | grep -q "nginx/[0-9]"; then
+        echo "ok    no version: $desc"
+    else
+        echo "FAIL  no version: $desc"
+        echo "      expected: status $status, \"Server: nginx\", and no version"
+        echo "      received: $got"
+        fail=1
+    fi
+}
+check_version "an answer of DINIS" 200 https://127.0.0.1/api/summary
+check_version "the redirect to HTTPS" 301 http://127.0.0.1/
+check_version "an error page" 400 http://127.0.0.1:443/ # HTTP to the port for HTTPS
+
 if [ "$fail" -ne 0 ]; then
-    echo "the proxy headers or the access log of nginx are not correct"
+    echo "the proxy headers, the access log or the Server header of nginx are not correct"
     exit 1
 fi
-echo "the proxy headers and the access log of nginx are correct"
+echo "the proxy headers, the access log and the Server header of nginx are correct"
 '
