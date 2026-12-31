@@ -556,6 +556,56 @@ func TestStatsCountTheDataOfAWriteInProgress(t *testing.T) {
 	}
 }
 
+// A line that Stats counts as dropped must not also count as waiting. This needs the correct
+// order in Stats and in the writer, so the test reads Stats all the time during many writes.
+func TestStatsDoNotCountADroppedLineAsWaiting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized) // refused: the line is dropped
+	}))
+	defer srv.Close()
+	const readers = 4
+	for range 300 {
+		w := NewWriter(Config{URL: srv.URL, Bucket: "dinis", FlushInterval: time.Hour})
+		w.WriteProbe("10.0.0.1", "", "", 1, true, time.Now())
+
+		written := make(chan struct{})
+		waiting := make(chan int, readers)
+		for range readers {
+			go func() {
+				for {
+					last := false
+					select {
+					case <-written:
+						last = true
+					default:
+					}
+					if s := w.Stats(); s.DroppedLines > 0 || last {
+						waiting <- s.BufferedBytes
+						return
+					}
+				}
+			}()
+		}
+		w.flushWithContext(context.Background(), 1)
+		close(written)
+		failed := false
+		for range readers {
+			if n := <-waiting; n != 0 {
+				t.Errorf("the line is dropped, but %d bytes wait", n)
+				failed = true
+			}
+		}
+		if n := w.Stats().DroppedLines; n != 1 {
+			t.Errorf("expected 1 dropped line, got %d", n)
+			failed = true
+		}
+		w.Stop()
+		if failed {
+			return
+		}
+	}
+}
+
 func TestWriterRetainsPayloadOn429(t *testing.T) {
 	var fail429 atomic.Bool
 	fail429.Store(true)

@@ -13,7 +13,20 @@ import (
 func TestHostsArrayOrPages(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()
-	for query, first := range map[string]string{"": "[", "?lightweight=true": "[", "?limit=&search=": "[", "?limit=5": "{", "?sort=ip-asc": "{", "?lightweight=true&page=1": "{"} {
+	for query, first := range map[string]string{
+		"":                         "[",
+		"?lightweight=true":        "[",
+		"?limit=&search=":          "[",
+		"?page=&status=&sort=":     "[",
+		"?search=%20&status=%20":   "[", // only white space is no value
+		"?limit=5":                 "{",
+		"?page=1":                  "{",
+		"?search=10.":              "{",
+		"?search=no-such-host":     "{",
+		"?status=all":              "{",
+		"?sort=ip-asc":             "{",
+		"?lightweight=true&page=1": "{",
+	} {
 		if rec := serve(srv, http.MethodGet, "/api/hosts"+query, ""); rec.Code != http.StatusOK || rec.Body.String()[:1] != first {
 			t.Errorf("GET /api/hosts%s: expected 200 and %s, got %d and %.40s", query, first, rec.Code, rec.Body.String())
 		}
