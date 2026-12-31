@@ -223,7 +223,7 @@ docker compose build --pull &&
 docker compose up -d --force-recreate
 ```
 
-- `git pull` gets the newest state of the branch `main`. To use only published versions, run `git fetch --tags && git checkout vX.Y.Z` (with the number of the version, for example `v1.2.0`) in place of `git pull`. `git checkout main && git pull` goes back to the branch.
+- `git pull` gets the newest state of the branch `main`. To use only published versions, run `git fetch --tags && git checkout vX.Y.Z` (with the number of the version, which is on the [page of the releases](https://github.com/kljama/dinis/releases)) in place of `git pull`. `git checkout main && git pull` goes back to the branch.
 - To see the version that runs, use `docker compose exec dinis dinis -version`.
 - If a command stops with an error, the commands after it do not run. For example, `git pull` can stop if you changed a file of the repository. Correct the problem, then run all commands again.
 - Do not use only `git pull` and `docker compose up -d`. DINIS then continues to run from the old image, and Nginx can continue to use its old configuration. Docker shows no message about it.
