@@ -136,6 +136,38 @@ func TestAlertHistoryRingBuffer(t *testing.T) {
 	}
 }
 
+// The alerts come from a map. Without an order, each request gave a different list, and the
+// alerts in the dashboard moved under the pointer of the user.
+func TestActiveAlertsHaveAnOrder(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	mgr := NewManager(50)
+	var st State
+	for i := range 20 { // at the same time: in the order of the address
+		st.Active = append(st.Active, Alert{ID: fmt.Sprint(i), IP: fmt.Sprintf("10.0.0.%d", 20-i), State: AlertStateFiring, StartedAt: start})
+	}
+	st.Active = append(st.Active,
+		Alert{ID: "old", IP: "10.0.0.100", State: AlertStateFiring, StartedAt: start.Add(-time.Hour)},
+		Alert{ID: "new", IP: "10.0.0.200", State: AlertStateAcknowledged, Acknowledged: true, StartedAt: start.Add(time.Hour)})
+	mgr.ImportState(st)
+
+	want := []string{"10.0.0.200"} // the newest alert first
+	for i := range 20 {
+		want = append(want, fmt.Sprintf("10.0.0.%d", i+1))
+	}
+	want = append(want, "10.0.0.100")
+	for range 5 {
+		active := mgr.GetActiveAlerts()
+		if len(active) != len(want) {
+			t.Fatalf("expected %d alerts, got %d", len(want), len(active))
+		}
+		for i, a := range active {
+			if a.IP != want[i] {
+				t.Fatalf("alert %d: expected %s, got %s", i, want[i], a.IP)
+			}
+		}
+	}
+}
+
 func BenchmarkGetActiveAlertsCleanupBaseline(b *testing.B) {
 	mgr := NewManager(1000)
 	for i := 0; i < 500; i++ {

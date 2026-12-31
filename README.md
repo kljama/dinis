@@ -414,7 +414,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `GET` | `/api/exclusions` | Returns the exclusion rules. |
 | `POST` | `/api/exclusions` | Adds an exclusion rule, or replaces the rule with the same text. Fields: `rule` (IP or CIDR), `reason`, `enabled`. |
 | `DELETE` | `/api/exclusions` | Deletes an exclusion rule (`?rule=...` or JSON body). If no rule has this text, DINIS returns `404`. |
-| `GET` | `/api/alerts` | Returns the active alerts. |
+| `GET` | `/api/alerts` | Returns the active alerts, the newest alert first. |
 | `POST` | `/api/alerts/acknowledge` | Acknowledges one alert. Fields: `ip` or `id`, and `ackBy` and `note`. |
 | `POST` | `/api/alerts/acknowledge-all` | Acknowledges all active alerts. Fields: `ackBy`, `note`. The body is optional. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and acknowledges nothing. |
 | `GET` | `/api/alerts/history` | Returns the resolved alerts, the last alert first (`?limit=100`, maximum 500). The field `resolveReason` gives the reason. Refer to [Alerts](#alerts). |
@@ -425,7 +425,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 #### Query parameters for `/api/hosts`
 
-- If you send no parameters, the response is a JSON array of all hosts.
+- If you send no parameters, the response is a JSON array of all hosts, in no fixed order.
 - If you send one or more parameters, the response is a JSON object: `{"total", "page", "limit", "totalPages", "hosts"}`.
 
 | Parameter | Values |
@@ -434,7 +434,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500: a larger number gives 500, if it is not too large for the computer. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. The maximum and the wrong values are the same for the `limit` of `/api/outliers` (default 50) and of `/api/alerts/history` (default 100). |
 | `status` | `all`, `up`, `down` (not acknowledged), `ack` (acknowledged `DOWN` hosts), `pending`, `excluded` |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
-| `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss` |
+| `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`. The default is `ip-asc`. |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the recent latency list only to the hosts on the page. |
 
 #### Request bodies

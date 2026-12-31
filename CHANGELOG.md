@@ -9,6 +9,9 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 ### Fixed
 
 - `/health` and the metric `dinis_influxdb_buffer_bytes` did not count the data of a write to InfluxDB that is in progress, although this data was not stored yet.
+- **`/api/hosts` with pages and without `sort`:** each page was a part of a list with a different order. A script that read all pages did not get all hosts, and got others two times. The default order is now the address (`ip-asc`). The dashboard did not have this fault.
+- `/api/alerts` and the alert window of the dashboard: the alerts had a different order after each change, so an alert could move away under the pointer. Now the newest alert is first.
+- Dashboard: with thousands of alerts, the alert window opened slowly. It now shows 200 alerts, and more with a button. **Acknowledge All** still acknowledges all alerts.
 
 ## 1.3.1
 

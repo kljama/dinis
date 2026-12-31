@@ -1,7 +1,11 @@
 package alerts
 
 import (
+	"cmp"
 	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -304,11 +308,10 @@ func (m *Manager) ResolveIf(predicate func(a *Alert) bool, reason string) []*Ale
 	return resolved
 }
 
-// GetActiveAlerts returns all currently active (firing or acknowledged) alerts.
+// GetActiveAlerts returns all currently active (firing or acknowledged) alerts: the newest
+// first, and alerts that started at the same time in the order of their addresses.
 func (m *Manager) GetActiveAlerts() []*Alert {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	now := time.Now()
 	res := make([]*Alert, 0, len(m.activeAlerts))
 	for _, a := range m.activeAlerts {
@@ -316,6 +319,17 @@ func (m *Manager) GetActiveAlerts() []*Alert {
 		cpy.DurationSec = durationSec(now, a.StartedAt)
 		res = append(res, &cpy)
 	}
+	m.mu.RUnlock()
+
+	slices.SortFunc(res, func(a, b *Alert) int {
+		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
+			return c
+		}
+		// An address that is not valid gives the zero Addr, which is before all others
+		ipA, _ := netip.ParseAddr(a.IP)
+		ipB, _ := netip.ParseAddr(b.IP)
+		return cmp.Or(ipA.Compare(ipB), strings.Compare(a.IP, b.IP))
+	})
 	return res
 }
 

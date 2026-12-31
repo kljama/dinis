@@ -2287,8 +2287,13 @@
   // ALERTS & INCIDENT DRAWER
   // -------------------------------------------------------------
 
+  // Each alert is about 13 elements of the page, and an outage can have thousands of alerts
+  const ALERTS_PER_STEP = 200;
+  let alertsShown = ALERTS_PER_STEP;
+
   function openAlertsDrawer() {
     el.alertsDrawer.style.display = 'flex';
+    alertsShown = ALERTS_PER_STEP;
     const activeTab = document.querySelector('.drawer-tab.active');
     const tabName = activeTab ? activeTab.dataset.tab : 'activeAlerts';
     if (tabName === 'alertHistory') {
@@ -2304,6 +2309,7 @@
 
   function closeAlertsDrawer() {
     el.alertsDrawer.style.display = 'none';
+    el.activeAlertsList.innerHTML = '';
   }
 
   function renderAlertsDrawer() {
@@ -2323,7 +2329,9 @@
       return;
     }
 
-    state.activeAlerts.forEach(alt => {
+    if (el.alertsDrawer.style.display === 'none') return; // openAlertsDrawer shows the list
+
+    state.activeAlerts.slice(0, alertsShown).forEach(alt => {
       const item = document.createElement('div');
       item.className = `alert-item ${alt.acknowledged ? 'acknowledged' : 'firing'}`;
 
@@ -2358,6 +2366,18 @@
 
       el.activeAlertsList.appendChild(item);
     });
+
+    const more = state.activeAlerts.length - alertsShown;
+    if (more > 0) {
+      const btnMore = document.createElement('button');
+      btnMore.className = 'btn btn-secondary';
+      btnMore.textContent = `Show ${Math.min(more, ALERTS_PER_STEP)} more (${more} not shown)`;
+      btnMore.addEventListener('click', () => {
+        alertsShown += ALERTS_PER_STEP;
+        renderAlertsDrawer();
+      });
+      el.activeAlertsList.appendChild(btnMore);
+    }
   }
 
   function renderAlertHistory() {
