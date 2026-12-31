@@ -7,7 +7,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"syscall"
 	"time"
@@ -112,9 +111,9 @@ func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.
 }
 
 // historyErrorAnswer returns the text for a client when the history cannot come from
-// InfluxDB. The error can have the URL of InfluxDB, the address of a DNS server and the text
-// of another server, so the answer has only a fixed text, a status or the text of an error
-// number of the operating system. writeHistoryError writes the details to the log. The
+// InfluxDB. The error can have the address of InfluxDB, the address of a DNS server and the
+// text of another server, so the answer has only a fixed text, a status or the text of an
+// error number of the operating system. writeHistoryError writes the details to the log. The
 // chart of the dashboard shows only the first 85 characters: keep each text below that.
 func historyErrorAnswer(err error) string {
 	if errors.Is(err, influxdb.ErrInvalidURL) {
@@ -142,16 +141,15 @@ func historyErrorAnswer(err error) string {
 	if errors.As(err, &errno) {
 		return "No history: the request to InfluxDB failed (" + errno.Error() + ")"
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if errors.Is(err, influxdb.ErrRequestFailed) {
 		return "No history: the request to InfluxDB failed"
 	}
 	return "No history: DINIS cannot read the answer of InfluxDB"
 }
 
 // maxLoggedHistoryError is the maximum length of the error in the log line of
-// writeHistoryError, in bytes. An error of net/http can have a long text of another server,
-// for example the first line of an answer that is not HTTP.
+// writeHistoryError, in bytes, without the "..." of a cut. An error of net/http can have a
+// long text of another server, for example the first line of an answer that is not HTTP.
 const maxLoggedHistoryError = 1000
 
 // writeHistoryError answers a request whose history InfluxDB does not give: 502 with the

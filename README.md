@@ -802,7 +802,7 @@ InfluxDB 3 Core can query a time range only if two settings are large enough. In
 | `--gen1-lookback-duration` | The retention period | 1 month. At the start, InfluxDB loads the index of the data files only for this time. |
 | `--query-file-limit` | 288 × the number of days (two files for each 10-minute block) | 432 files, approximately 72 hours |
 
-Thus you can query all data in the retention period, also after a restart of InfluxDB. If you use InfluxDB without the Compose stack, set these two options yourself. With the InfluxDB defaults, the history windows of more than approximately 72 hours fail (for example, the 7-day window of the dashboard chart). The chart then shows the error of InfluxDB.
+Thus you can query all data in the retention period, also after a restart of InfluxDB. If you use InfluxDB without the Compose stack, set these two options yourself. With the InfluxDB defaults, the history windows of more than approximately 72 hours fail (for example, the 7-day window of the dashboard chart). The chart then shows that this window has too many files for InfluxDB.
 
 **NOTE:** A query over many days reads many files. For example, a query over 60 days reads up to 17,280 files. Such a query is slow and uses much memory in the InfluxDB container. The 30-day and 60-day windows of the dashboard chart are such queries. DINIS keeps each response for 60 seconds.
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -30,8 +31,13 @@ func NewQuerier(cfg Config) *Querier {
 	}
 }
 
-// ErrInvalidURL is the error of a query when DINIS cannot use the URL of InfluxDB.
+// ErrInvalidURL is the error of a query when DINIS cannot use the URL of InfluxDB. It does
+// not have the URL, because the URL can have a password.
 var ErrInvalidURL = errors.New("the URL of InfluxDB is not valid")
+
+// ErrRequestFailed is the error of a query that got no answer. The error that it wraps has
+// the cause, and it does not have the URL.
+var ErrRequestFailed = errors.New("the request failed")
 
 // StatusError is an answer of InfluxDB with a status that is not 200. Text is the start of
 // its body. The body can also come from another server (a proxy, a wrong URL), so Text is
@@ -58,8 +64,8 @@ func (e *StatusError) FileLimit() bool {
 func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, error) {
 	body, _ := json.Marshal(map[string]string{"db": q.db, "q": sql, "format": "json"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, q.url+"/api/v3/query_sql", bytes.NewReader(body))
-	if err != nil {
-		return nil, ErrInvalidURL // the error of net/http has the URL with its password
+	if err != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.Host == "" {
+		return nil, ErrInvalidURL
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if q.token != "" {
@@ -67,7 +73,13 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 	}
 	resp, err := q.client.Do(req)
 	if err != nil {
-		return nil, err
+		// The text of a url.Error has the URL. net/http hides a password only where a URL has
+		// its password: in a URL with a mistake, the password can be in a different part.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrRequestFailed, err)
 	}
 	defer resp.Body.Close()
 
