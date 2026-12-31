@@ -397,7 +397,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `GET` | `/api/cidrs` | Returns the configured CIDRs. |
 | `POST` | `/api/cidrs` | Adds a CIDR, or replaces the CIDR with the same range. Fields: `cidr`, `description`, `enabled`, `includeNetAndBcast`, `intervalSec`. |
 | `PUT` | `/api/cidrs` | Changes the fields of a CIDR. DINIS changes only the fields in the request. |
-| `DELETE` | `/api/cidrs` | Deletes a CIDR (`?cidr=...` or JSON body). DINIS stops the probes to the hosts from this CIDR. DINIS keeps the promoted hosts. |
+| `DELETE` | `/api/cidrs` | Deletes a CIDR (`?cidr=...` or JSON body). DINIS stops the probes to the hosts from this CIDR. DINIS keeps the promoted hosts. If DINIS does not have the CIDR, DINIS returns `404`. |
 | `GET` | `/api/discovery/status` | Returns the discovery state: a sweep runs or not, the last run, the next run, and the counts. |
 | `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and starts no sweep. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
 | `GET` | `/api/hosts` | Returns the hosts. Refer to the query parameters below. |
@@ -408,7 +408,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `POST` | `/api/hosts/{ip}/ping` | Probes one IPv4 address immediately. Maximum one probe each second for each address. |
 | `POST` | `/api/hosts/{ip}/promote` | Makes the host a static target. DINIS monitors a static target also after you delete its range. |
 | `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces both values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
-| `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. Refer to [Remove a target](#remove-a-target). |
+| `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. If DINIS does not have the host, DINIS returns `404`. Refer to [Remove a target](#remove-a-target). |
 | `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. |
 | `GET` | `/api/outliers` | Returns the hosts with packet loss, high latency, or high jitter (`?limit=50`, maximum 500). |
 | `GET` | `/api/exclusions` | Returns the exclusion rules. |

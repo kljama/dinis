@@ -2203,6 +2203,7 @@
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           showToast(data.error || `Failed to remove exclusion rule ${rule} (HTTP ${res.status})`, 'error');
+          await fetchExclusions(); // if another person deleted the rule, its row must go
           return;
         }
         showToast(`Exclusion rule ${rule} removed`, 'success');
@@ -2245,8 +2246,9 @@
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}/enrollment`, { method: 'DELETE' });
-      if (res.ok) {
-        showToast(`Host ${ip} un-enrolled`, 'info');
+      if (res.ok || res.status === 404) { // 404: the host is already gone
+        if (res.ok) showToast(`Host ${ip} un-enrolled`, 'info');
+        else showToast(await errorText(res), 'error');
         if (state.selectedHostIP === ip) closeHostDetailModal();
         await Promise.all([
           fetchSubnetsMatrix(),
@@ -2641,12 +2643,10 @@
 
       tr.querySelector('.btn-del-cidr').addEventListener('click', async () => {
         if (confirm(`Remove CIDR ${c.cidr}? Hosts monitored through this entry will no longer be monitored (promoted hosts are kept).`)) {
+          // Also after an error: if another person deleted the CIDR, its row must go
           const error = await deleteFromAPI(`/api/cidrs?cidr=${encodeURIComponent(c.cidr)}`);
-          if (error) {
-            showToast(`Failed to remove CIDR ${c.cidr}: ${error}`, 'error');
-            return;
-          }
-          showToast(`Removed CIDR ${c.cidr}`, 'info');
+          if (error) showToast(`Failed to remove CIDR ${c.cidr}: ${error}`, 'error');
+          else showToast(`Removed CIDR ${c.cidr}`, 'info');
           await Promise.all([
             fetchCIDRs(),
             fetchSubnetsMatrix(),
@@ -2892,12 +2892,10 @@
       `;
 
       tr.querySelector('.btn-del-excl').addEventListener('click', async () => {
+        // Also after an error: if another person deleted the rule, its row must go
         const error = await deleteFromAPI(`/api/exclusions?rule=${encodeURIComponent(ex.rule)}`);
-        if (error) {
-          showToast(`Failed to remove exclusion ${ex.rule}: ${error}`, 'error');
-          return;
-        }
-        showToast(`Removed exclusion ${ex.rule}`, 'info');
+        if (error) showToast(`Failed to remove exclusion ${ex.rule}: ${error}`, 'error');
+        else showToast(`Removed exclusion ${ex.rule}`, 'info');
         await Promise.all([
           fetchExclusions(),
           fetchSubnetsMatrix(),

@@ -48,7 +48,10 @@ func TestServerEndpoints(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 
-	// Add test discovered hosts
+	// Add a test CIDR and test discovered hosts
+	if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "10.0.0.0/24", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	_ = coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{
 		IP:             "10.0.0.1",

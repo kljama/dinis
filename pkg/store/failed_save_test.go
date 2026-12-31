@@ -221,16 +221,24 @@ func TestDeleteCIDRAndHostsDeletesTheCIDRAndTheHosts(t *testing.T) {
 }
 
 // A change that stops before the save gives its own error, and DINIS does not try to save:
-// with saves that fail, DeleteExclusion of a rule that is not there returns ErrNotFound and
-// not the error of a save.
+// with saves that fail, a delete of an entry that is not there returns ErrNotFound and not
+// the error of a save.
 func TestChangeThatStopsDoesNotSave(t *testing.T) {
 	s, path := newSeededStore(t)
 	before := contents(t, s)
 	restore := failSaves(t, path)
 	defer restore()
 
-	if err := s.DeleteExclusion("203.0.113.1"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("expected ErrNotFound, got %v", err)
+	for name, err := range map[string]error{
+		"DeleteExclusion": s.DeleteExclusion("203.0.113.1"),
+		"DeleteCIDR":      s.DeleteCIDR("203.0.113.0/24"),
+		// The CIDR is not there, so its host stays
+		"DeleteCIDRAndHosts":   s.DeleteCIDRAndHosts("203.0.113.0/24", []string{"192.0.2.7"}),
+		"RemoveDiscoveredHost": s.RemoveDiscoveredHost("203.0.113.1"),
+	} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: expected ErrNotFound, got %v", name, err)
+		}
 	}
 	if after := contents(t, s); after != before {
 		t.Errorf("the change that stopped is in memory\n%s", difference("before", before, "after", after))
