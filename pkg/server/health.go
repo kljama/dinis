@@ -195,7 +195,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 	if c.influxWriter != nil {
 		ws := c.influxWriter.Stats()
-		m.gauge("dinis_influxdb_buffer_bytes", "Probe data waiting for the next InfluxDB write.", float64(ws.BufferedBytes))
+		m.gauge("dinis_influxdb_buffer_bytes", "Probe data that InfluxDB has not stored yet.", float64(ws.BufferedBytes))
 		m.counter("dinis_influxdb_write_errors_total", "InfluxDB writes and database setups that failed after their retries.", float64(ws.WriteErrors))
 		m.counter("dinis_influxdb_lines_dropped_total", "Probe results not written to InfluxDB (buffer full or refused).", float64(ws.DroppedLines))
 		m.gauge("dinis_influxdb_database_ready", "1 when the database has its retention period.", boolFloat(ws.DatabaseReady))

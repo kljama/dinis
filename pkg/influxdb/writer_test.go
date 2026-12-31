@@ -504,6 +504,54 @@ func TestWriterStats(t *testing.T) {
 	}
 }
 
+// The data of a write that is not complete is not stored yet, so it must count as waiting.
+func TestStatsCountTheDataOfAWriteInProgress(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		waits  bool // the data waits for the next write after the answer
+	}{
+		{http.StatusNoContent, false},
+		{http.StatusUnauthorized, false}, // refused: the lines are dropped
+		{http.StatusTooManyRequests, true},
+	} {
+		started, answer := make(chan struct{}), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started <- struct{}{}
+			<-answer
+			w.WriteHeader(tc.status)
+		}))
+		w := NewWriter(Config{URL: srv.URL, Bucket: "dinis", FlushInterval: time.Hour})
+		w.WriteProbe("10.0.0.1", "", "", 1, true, time.Now())
+		before := w.Stats().BufferedBytes
+
+		done := make(chan struct{})
+		go func() {
+			w.flushWithContext(context.Background(), 1)
+			close(done)
+		}()
+		<-started
+		if got := w.Stats().BufferedBytes; got != before || got == 0 {
+			t.Errorf("status %d, during the write: expected %d bytes, got %d", tc.status, before, got)
+		}
+		close(answer)
+		<-done
+		want := 0
+		if tc.waits {
+			want = before
+		}
+		if got := w.Stats().BufferedBytes; got != want {
+			t.Errorf("status %d, after the write: expected %d bytes, got %d", tc.status, want, got)
+		}
+		go func() { // Stop writes the data that waits
+			for range started {
+			}
+		}()
+		w.Stop()
+		srv.Close()
+		close(started)
+	}
+}
+
 func TestWriterRetainsPayloadOn429(t *testing.T) {
 	var fail429 atomic.Bool
 	fail429.Store(true)
