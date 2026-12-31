@@ -1,0 +1,251 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"dinis/pkg/pinger"
+)
+
+func TestRequestLimit(t *testing.T) {
+	ctx := context.Background()
+	l := newRequestLimit(3, 2, 1, 20*time.Millisecond)
+	for _, client := range []string{"a", "a", "b"} {
+		if err := l.acquire(ctx, client); err != nil {
+			t.Fatalf("request of %s: %v", client, err)
+		}
+	}
+	if err := l.acquire(ctx, "a"); !errors.Is(err, errClientBusy) {
+		t.Errorf("a third request of the same client: %v, expected errClientBusy", err)
+	}
+	if err := l.acquire(ctx, "c"); !errors.Is(err, errServerBusy) {
+		t.Errorf("a fourth request in total: %v, expected errServerBusy", err)
+	}
+
+	// a waits first, but it is at its own limit: the free place is for c
+	l.wait = 10 * time.Second
+	started := make(chan string, 2)
+	wait := func(client string) {
+		t.Helper()
+		before := waitingRequests(l)
+		go func() {
+			if err := l.acquire(ctx, client); err != nil {
+				t.Errorf("the waiting request of %s: %v", client, err)
+			}
+			started <- client
+		}()
+		waitUntil(t, "the request waits", func() bool { return waitingRequests(l) == before+1 })
+	}
+	wait("a")
+	wait("c")
+	if err := l.acquire(ctx, "a"); !errors.Is(err, errClientBusy) {
+		t.Errorf("a second waiting request of the same client: %v, expected errClientBusy at once", err)
+	}
+	l.release("b")
+	if got := <-started; got != "c" {
+		t.Errorf("the free place is for %s, expected c", got)
+	}
+	l.release("a")
+	if got := <-started; got != "a" {
+		t.Errorf("the free place is for %s, expected a", got)
+	}
+
+	// A client that goes away does not keep its place in the queue
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := l.acquire(canceled, "a"); !errors.Is(err, context.Canceled) {
+		t.Errorf("a request that the client canceled: %v", err)
+	}
+
+	for _, client := range []string{"a", "a", "c"} {
+		l.release(client)
+	}
+	if l.running != 0 || len(l.queue) != 0 || len(l.clients) != 0 {
+		t.Errorf("state after the last request: %d running, %d waiting, %d clients", l.running, len(l.queue), len(l.clients))
+	}
+}
+
+func waitingRequests(l *requestLimit) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.queue)
+}
+
+func waitUntil(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not in 10 seconds: %s", what)
+		}
+	}
+}
+
+// Each request that needs much memory has the limit, and the other requests do not have it.
+func TestLargeRequestsHaveALimit(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.largeRequests.wait = 10 * time.Millisecond
+	const busy = "192.0.2.10"
+	for range maxLargeRequestsPerClient {
+		if err := srv.largeRequests.acquire(context.Background(), busy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func(client, method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		req.RemoteAddr = net.JoinHostPort(client, "40000")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, tc := range []struct {
+		method, path string
+		large        bool
+	}{
+		{"GET", "/api/hosts", true},
+		{"GET", "/api/hosts?search=x&limit=1", true},
+		{"GET", "/api/hosts/export", true},
+		{"POST", "/api/hosts/import", true},
+		{"GET", "/api/config", true},
+		{"PUT", "/api/config", true},
+		{"POST", "/api/config/preview", true},
+		{"GET", "/api/summary", false},
+		{"GET", "/api/subnets/matrix", false},
+		{"GET", "/api/alerts", false},
+		{"GET", "/metrics", false},
+		{"GET", "/health", false},
+		{"GET", "/", false},
+	} {
+		rec := send(busy, tc.method, tc.path)
+		if refused := rec.Code == http.StatusTooManyRequests; refused != tc.large {
+			t.Errorf("%s %s of the busy client: status %d", tc.method, tc.path, rec.Code)
+		}
+		if tc.large && rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s %s: no Retry-After header", tc.method, tc.path)
+		}
+		if rec := send("192.0.2.11", tc.method, tc.path); rec.Code == http.StatusTooManyRequests || rec.Code == http.StatusServiceUnavailable && tc.path != "/health" {
+			t.Errorf("%s %s of another client: status %d", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// All places are in use
+	for i := range maxLargeRequests - maxLargeRequestsPerClient {
+		if err := srv.largeRequests.acquire(context.Background(), fmt.Sprint("client ", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rec := send("192.0.2.11", "GET", "/api/hosts"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("all places in use: status %d, expected 503", rec.Code)
+	}
+}
+
+func TestClientKey(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	for addr, want := range map[string]string{
+		"192.0.2.1:1234":             "192.0.2.1",
+		"[::ffff:192.0.2.1]:1234":    "192.0.2.1",
+		"[2001:db8:1:2:3:4:5:6]:123": "2001:db8:1:2::",
+		"[2001:db8:1:2::9]:123":      "2001:db8:1:2::",
+		"[2001:db8:1:3::9]:123":      "2001:db8:1:3::",
+	} {
+		if got := srv.clientKey(&http.Request{RemoteAddr: addr}); got != want {
+			t.Errorf("clientKey(%s) = %s, expected %s", addr, got, want)
+		}
+	}
+}
+
+// A client that does not read its answer does not keep its place and the memory of the answer.
+func TestClientThatDoesNotReadIsDisconnected(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.slowClientTimeout = 200 * time.Millisecond
+	hosts := make(map[string]*pinger.HostState)
+	for i := range 20000 { // about 40 MB of JSON: more than the buffers of a connection
+		ip := fmt.Sprintf("10.1.%d.%d", i>>8, i&255)
+		hosts[ip] = &pinger.HostState{IP: ip, Notes: strings.Repeat("n", 1500)}
+	}
+	coord.pinger.SetHosts(hosts)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	running := func() int {
+		srv.largeRequests.mu.Lock()
+		defer srv.largeRequests.mu.Unlock()
+		return srv.largeRequests.running
+	}
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "GET /api/hosts HTTP/1.1\r\nHost: x\r\n\r\n")
+	waitUntil(t, "the request runs", func() bool { return running() == 1 })
+	waitUntil(t, "the request of the client that does not read ends", func() bool { return running() == 0 })
+
+	// A slow client that reads gets the full answer, also if it needs more than the timeout
+	res, err := http.Get(ts.URL + "/api/hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	start, size := time.Now(), 0
+	buf := make([]byte, 1<<20)
+	for {
+		n, err := io.ReadFull(res.Body, buf)
+		size += n
+		if err != nil {
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
+				t.Fatalf("the slow client got an error after %d bytes: %v", size, err)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if size < 30<<20 || time.Since(start) < 2*srv.slowClientTimeout {
+		t.Errorf("the test does not show a slow client: %d bytes in %s", size, time.Since(start))
+	}
+}
+
+func TestEventStreamsOfOneClientHaveALimit(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	open := func(client string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/stream", nil).WithContext(ctx)
+		req.RemoteAddr = net.JoinHostPort(client, "40000")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	streams := func(client string) int {
+		coord.clientsMu.Lock()
+		defer coord.clientsMu.Unlock()
+		return coord.sseByClient[client]
+	}
+	for range maxStreamsPerClient {
+		go open("192.0.2.10")
+	}
+	waitUntil(t, "all streams are open", func() bool { return streams("192.0.2.10") == maxStreamsPerClient })
+	if rec := open("192.0.2.10"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("one more stream of the client: status %d, expected 429", rec.Code)
+	}
+	go open("192.0.2.11")
+	waitUntil(t, "the stream of another client is open", func() bool { return streams("192.0.2.11") == 1 })
+
+	cancel()
+	waitUntil(t, "no stream is counted", func() bool {
+		coord.clientsMu.Lock()
+		defer coord.clientsMu.Unlock()
+		return len(coord.sseByClient) == 0 && len(coord.sseClients) == 0
+	})
+}

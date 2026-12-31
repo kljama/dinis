@@ -164,6 +164,7 @@ type Engine struct {
 	OnHostUpdated     func(host *HostState)
 	OnStateChange     func(host *HostState, oldStatus, newStatus HostStatus)
 	OnProbeRecorded   func(ip, alias, subnet string, latencyMs float64, success bool, ts time.Time)
+	betweenBatches    func() // for a test: runs while copyHosts does not hold the lock
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -355,34 +356,50 @@ func (e *Engine) GetHost(ip string) (*HostState, bool) {
 	return &cpy, true
 }
 
+// snapshotBatch is the number of hosts that a snapshot copies before it lets the probes use the
+// engine again.
+const snapshotBatch = 256
+
 // GetAllHosts returns a snapshot slice of all monitored hosts.
 func (e *Engine) GetAllHosts() []*HostState {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	result := make([]*HostState, 0, len(e.hosts))
-	for _, h := range e.hosts {
-		cpy := *h
-		cpy.LatencyHistory = append([]float64(nil), h.LatencyHistory...)
-		result = append(result, &cpy)
-	}
-	return result
+	return e.copyHosts(true)
 }
 
 // GetAllHostsLite returns a snapshot of all monitored hosts without their latency
-// history. It is cheaper than GetAllHosts and holds the engine lock for less time.
+// history. It is cheaper than GetAllHosts.
 func (e *Engine) GetAllHostsLite() []*HostState {
+	return e.copyHosts(false)
+}
+
+// copyHosts copies the hosts in batches and releases the lock between them: each probe result
+// needs the lock, and with one lock for thousands of hosts, a client that requests the list
+// again and again stops the probes. So the copies of two hosts can be from different moments.
+// The loop needs no lock for the map: SetTargetsAndIntervals makes a new map and does not
+// change the old one.
+func (e *Engine) copyHosts(history bool) []*HostState {
+	e.mu.RLock()
+	hosts := e.hosts
+	e.mu.RUnlock()
+
+	slab := make([]HostState, len(hosts))
+	result := make([]*HostState, 0, len(hosts))
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-
-	slab := make([]HostState, len(e.hosts))
-	result := make([]*HostState, 0, len(e.hosts))
-	i := 0
-	for _, h := range e.hosts {
+	for _, h := range hosts {
+		i := len(result)
+		if i > 0 && i%snapshotBatch == 0 {
+			e.mu.RUnlock()
+			if e.betweenBatches != nil {
+				e.betweenBatches()
+			}
+			e.mu.RLock()
+		}
 		slab[i] = *h
 		slab[i].LatencyHistory = nil
+		if history {
+			slab[i].LatencyHistory = append([]float64(nil), h.LatencyHistory...)
+		}
 		result = append(result, &slab[i])
-		i++
 	}
 	return result
 }

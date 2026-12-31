@@ -429,6 +429,21 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 - The maximum size of a body is 1 MB. For a CSV file and a configuration file, the maximum is 16 MB. If the body is longer, DINIS returns `413` and changes nothing. If DINIS finds an error in the JSON before it gets to the limit, DINIS returns `400`.
 - Some requests have an optional body. A request without a body, or with a body of only white space, is a request with no fields.
 
+#### Limits for one client
+
+These limits keep the probes on time and the memory small if a client sends too many requests:
+
+| Requests | For one client | For all clients |
+|---|---|---|
+| `/api/hosts`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
+| Open event streams (`/api/stream`) | 64 | 256 |
+
+- More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard requests its page again each 3 seconds.
+- For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
+- If a client does not read its answer for 15 seconds, DINIS closes the connection.
+- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`. Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx.
+- These limits do not replace a firewall: many clients together can use all places.
+
 #### Text fields
 
 The text fields have a maximum length:

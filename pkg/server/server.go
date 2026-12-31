@@ -66,7 +66,8 @@ type Coordinator struct {
 	broadcastMu sync.Mutex
 	clientsMu   sync.RWMutex
 	sseClients  map[chan []byte]bool
-	streamsDone bool // CloseStreams ran: no new SSE streams
+	sseByClient map[string]int // open streams of each client (clientKey), guarded by clientsMu
+	streamsDone bool           // CloseStreams ran: no new SSE streams
 	stopChan    chan struct{}
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
@@ -159,6 +160,7 @@ func NewCoordinator(st *store.Store) *Coordinator {
 		pinger:        p,
 		alerts:        altMgr,
 		sseClients:    make(map[chan []byte]bool),
+		sseByClient:   make(map[string]int),
 		stopChan:      make(chan struct{}),
 		maxSSEClients: defaultMaxSSEClients,
 		snapCache:     make(map[string]cachedSnapshot),
@@ -1471,6 +1473,8 @@ type Server struct {
 	ticketMu          sync.Mutex
 	streamTickets     map[string]time.Time // single-use SSE ticket -> expiry
 	version           string               // reported by /metrics
+	largeRequests     *requestLimit
+	slowClientTimeout time.Duration
 }
 
 // SetVersion sets the version that /metrics reports.
@@ -1486,6 +1490,9 @@ func NewServer(coord *Coordinator, staticDir string) *Server {
 		staticPath:     staticDir,
 		manualPingLast: make(map[string]time.Time),
 		streamTickets:  make(map[string]time.Time),
+		largeRequests:  newRequestLimit(maxLargeRequests, maxLargeRequestsPerClient, maxLargeWaitingPerClient, largeRequestWait),
+
+		slowClientTimeout: slowClientTimeout,
 	}
 
 	if staticDir != "" {
@@ -1989,13 +1996,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			limit = maxImportBodyBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+		if hasRequestBody(r.Method) {
 			rc := http.NewResponseController(w)
-			_ = rc.SetReadDeadline(time.Now().Add(15 * time.Second))
+			_ = rc.SetReadDeadline(time.Now().Add(requestBodyTimeout))
 		}
 	}
 
-	s.mux.ServeHTTP(w, r)
+	s.serveWithTimeout(w, r)
+}
+
+// requestBodyTimeout is the time that a client has to send the body of a request.
+const requestBodyTimeout = 15 * time.Second
+
+func hasRequestBody(method string) bool {
+	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch
 }
 
 func (s *Server) routes() {
@@ -2011,7 +2025,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/summary", s.handleGetSummary)
 
 	// Hosts
-	s.mux.HandleFunc("/api/hosts", s.handleHosts)
+	s.mux.HandleFunc("/api/hosts", s.largeRequest(s.handleHosts))
 	s.mux.HandleFunc("/api/hosts/", s.handleHostDetailOrAction)
 
 	// Subnet Matrix & Heatmap
@@ -2036,10 +2050,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
 
 	// Transfer: hosts as CSV, configuration as JSON
-	s.mux.HandleFunc("/api/hosts/export", s.handleHostsExport)
-	s.mux.HandleFunc("/api/hosts/import", s.handleHostsImport)
-	s.mux.HandleFunc("/api/config", s.handleConfig)
-	s.mux.HandleFunc("/api/config/preview", s.handleConfigPreview)
+	s.mux.HandleFunc("/api/hosts/export", s.largeRequest(s.handleHostsExport))
+	s.mux.HandleFunc("/api/hosts/import", s.largeRequest(s.handleHostsImport))
+	s.mux.HandleFunc("/api/config", s.largeRequest(s.handleConfig))
+	s.mux.HandleFunc("/api/config/preview", s.largeRequest(s.handleConfigPreview))
 
 	// Prometheus metrics
 	s.mux.HandleFunc("/metrics", s.handleMetrics)
@@ -2338,6 +2352,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 	clientChan := make(chan []byte, 100)
 
+	client := s.clientKey(r)
 	s.coord.clientsMu.Lock()
 	if s.coord.streamsDone {
 		s.coord.clientsMu.Unlock()
@@ -2349,7 +2364,13 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Too many SSE clients", http.StatusServiceUnavailable)
 		return
 	}
+	if s.coord.sseByClient[client] >= maxStreamsPerClient {
+		s.coord.clientsMu.Unlock()
+		http.Error(w, "Too many event streams of this client", http.StatusTooManyRequests)
+		return
+	}
 	s.coord.sseClients[clientChan] = true
+	s.coord.sseByClient[client]++
 	s.coord.clientsMu.Unlock()
 
 	defer func() {
@@ -2357,6 +2378,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.coord.sseClients[clientChan]; ok {
 			delete(s.coord.sseClients, clientChan)
 			close(clientChan)
+		}
+		if s.coord.sseByClient[client]--; s.coord.sseByClient[client] == 0 {
+			delete(s.coord.sseByClient, client)
 		}
 		s.coord.clientsMu.Unlock()
 	}()
