@@ -33,6 +33,23 @@ func TestHostsArrayOrPages(t *testing.T) {
 	}
 }
 
+// A page with no hosts has an empty array. Before, "hosts" was null if no host matched, and a
+// script that expects a list can stop with an error.
+func TestHostsPageWithNoHostsHasAnEmptyArray(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	for _, query := range []string{"?search=no-such-host", "?search=no-such-host&lightweight=true", "?page=1000"} {
+		rec := serve(srv, http.MethodGet, "/api/hosts"+query, "")
+		var answer map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("GET /api/hosts%s: %v", query, err)
+		}
+		if hosts := string(answer["hosts"]); rec.Code != http.StatusOK || hosts != "[]" {
+			t.Errorf("GET /api/hosts%s: expected 200 and [], got %d and %.40s", query, rec.Code, hosts)
+		}
+	}
+}
+
 // The hosts come from a map. Without an order, each page was a part of a different list: a
 // client that read all pages did not get all hosts, and got others two times.
 func TestHostsPagesWithoutSortHaveEachHostOnce(t *testing.T) {

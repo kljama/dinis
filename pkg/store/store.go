@@ -437,15 +437,16 @@ func (s *Store) AddOrUpdateCIDR(c CIDRConfig) error {
 	})
 }
 
-// DeleteCIDR deletes a CIDR configuration. If DINIS cannot save the change, the store does
-// not change.
+// DeleteCIDR deletes a CIDR configuration. It returns ErrNotFound if the CIDR is not there.
+// If DINIS cannot save the change, the store does not change.
 func (s *Store) DeleteCIDR(cidr string) error {
 	return s.DeleteCIDRAndHosts(cidr, nil)
 }
 
 // DeleteCIDRAndHosts deletes a CIDR configuration and the enrolled hosts in removeHosts,
 // and saves once. The target of a single-IP CIDR is a static host: the two go together, or
-// not at all. If DINIS cannot save the change, the store does not change.
+// not at all. It returns ErrNotFound if the CIDR is not there. If DINIS cannot save the
+// change, the store does not change.
 func (s *Store) DeleteCIDRAndHosts(cidr string, removeHosts []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -456,6 +457,9 @@ func (s *Store) DeleteCIDRAndHosts(cidr string, removeHosts []string) error {
 			if c.CIDR != cidr {
 				newList = append(newList, c)
 			}
+		}
+		if len(newList) == len(d.CIDRs) {
+			return ErrNotFound
 		}
 		d.CIDRs = newList
 		for _, ip := range removeHosts {
@@ -621,12 +625,16 @@ func (s *Store) UpdateLastReplies(replies map[string]time.Time) (int, error) {
 }
 
 // RemoveDiscoveredHost removes an IP from the discovered/monitored set. A request of an
-// operator uses it. If DINIS cannot save the change, the store does not change.
+// operator uses it. It returns ErrNotFound if the IP is not in the set. If DINIS cannot save
+// the change, the store does not change.
 func (s *Store) RemoveDiscoveredHost(ip string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	return s.changeUnsafe(func(d *StoreData) error {
+		if _, ok := d.DiscoveredHosts[ip]; !ok {
+			return ErrNotFound
+		}
 		delete(d.DiscoveredHosts, ip)
 		return nil
 	})

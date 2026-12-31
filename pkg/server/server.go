@@ -830,7 +830,8 @@ func (c *Coordinator) singleIPTargetCIDR(ip string) string {
 // Hosts discovered in the range are pruned by RebuildTargetList unless another configured
 // CIDR covers them. A single-IP CIDR's target is stored as a static host (which survives
 // pruning), so it is removed here if no remaining configured CIDR covers that IP.
-// Hosts promoted within a larger range are kept.
+// Hosts promoted within a larger range are kept. It returns store.ErrNotFound if DINIS does
+// not have the CIDR.
 func (c *Coordinator) DeleteCIDR(cidr string) error {
 	targetCIDR := strings.TrimSpace(cidr)
 	singleIP := ""
@@ -859,7 +860,7 @@ func (c *Coordinator) DeleteCIDR(cidr string) error {
 		}
 	}
 	if matchedKey == "" {
-		return nil
+		return store.ErrNotFound
 	}
 
 	// The CIDR and its static host go in one save. With two saves, a failure of the second
@@ -2650,7 +2651,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var filtered []*pinger.HostState
+	filtered := []*pinger.HostState{} // not nil: a page with no hosts has [] and not null
 	for _, h := range allHosts {
 		// Search filter
 		if search != "" {
@@ -3027,6 +3028,10 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if err := s.coord.store.RemoveDiscoveredHost(ip); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, fmt.Sprintf("No monitored host %s", ip))
+				return
+			}
 			s.writeSaveError(w, r, err)
 			return
 		}
@@ -3286,6 +3291,10 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.coord.DeleteCIDR(cidr); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, fmt.Sprintf("No CIDR %q", cidr))
+				return
+			}
 			s.writeSaveError(w, r, err)
 			return
 		}
