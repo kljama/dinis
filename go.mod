@@ -8,4 +8,4 @@ module dinis
 // scripts/go-line.sh set RELEASE
 // With an older Go (1.21 and later), the go command gets this release first,
 // or it stops (GOTOOLCHAIN=local, as in the Go images of Docker).
-go 1.27.4
+go 1.27.5
