@@ -63,7 +63,7 @@ services:
       - DINIS_ALLOWED_CLIENT_IPS=${DINIS_ALLOWED_CLIENT_IPS:-}
       # The network of this stack (see "networks" below): only its containers are trusted
       # proxies. Nginx is the proxy; it sends the address of the client to DINIS.
-      - DINIS_TRUSTED_PROXIES=${DINIS_TRUSTED_PROXIES:-172.30.0.0/24}
+      - DINIS_TRUSTED_PROXIES=${DINIS_TRUSTED_PROXIES:-${DINIS_SUBNET:-172.30.0.0/24}}
       - DINIS_ALLOWED_ORIGINS=${DINIS_ALLOWED_ORIGINS:-}
       - DINIS_MAX_METRIC_HOSTS=${DINIS_MAX_METRIC_HOSTS:-}
       - INFLUXDB3_URL=${INFLUXDB3_URL:-http://influxdb3:8181}
@@ -186,4 +186,4 @@ networks:
   default:
     ipam:
       config:
-        - subnet: 172.30.0.0/24
+        - subnet: ${DINIS_SUBNET:-172.30.0.0/24}

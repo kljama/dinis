@@ -245,6 +245,21 @@ docker compose up -d --force-recreate
 
 A value with only a port, for example `8181`, usually opens the port on all addresses of the server. This is the value of an `.env` from an earlier version of DINIS, and an update does not change it. If no other system uses the two ports, set the values of the new `.env.example` and run `docker compose up -d`. On Linux, Docker can open a port also if a firewall such as `ufw` blocks it.
 
+#### Network of the containers
+
+By default, the containers use the network `172.30.0.0/24`. Change it in these two cases:
+
+- `docker compose up` stops with the message `Pool overlaps with other one on this address space`: another Docker network on the server uses these addresses.
+- Your own network uses these addresses. DINIS then cannot connect to these hosts.
+
+Set `DINIS_SUBNET` in `.env` to a private network that nothing else uses, for example `DINIS_SUBNET=10.213.77.0/24`. If your `.env` has a value for `DINIS_TRUSTED_PROXIES`, remove the value or change it too: DINIS must trust the new network. If the value does not contain the new network, DINIS sees the address of Nginx for all users: they are one client for the [limits](#limits-for-one-client), and if you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all of them. Then make the containers again:
+
+```bash
+docker compose up -d --force-recreate
+```
+
+Do not omit `--force-recreate` if the stack runs. Without it, Docker Compose shows no error, but DINIS does not find the name `influxdb3` in the new network, and the probe results do not go to InfluxDB. The data in the Docker volumes stays.
+
 #### Change the InfluxDB token
 
 InfluxDB keeps its first token: it reads `INFLUXDB3_TOKEN` only if it has no token with the name `admin`. **If you only change the value in `.env` later, InfluxDB keeps the old token and refuses the new one. DINIS then loses its probe results.** To change the token and keep the data:
@@ -442,7 +457,7 @@ These limits keep the probes on time and the memory small if a client sends too 
 - For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
 - If a client does not read its answer for 15 seconds, DINIS closes the connection. A slow client gets its full answer if it reads approximately 20 KB each second or more.
 - A client must send the body of a request in 15 seconds. After that, DINIS closes the connection.
-- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`. Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx. Nginx must also see the address of the user: with some Docker installations (for example rootless Docker), it can see one address for all users.
+- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`, and make sure that the proxy sends the address of the user (refer to [Security](#security)). Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx. Nginx must also see the address of the user: with some Docker installations (for example rootless Docker), it can see one address for all users. If a different proxy is in front of this Nginx, refer to the comment in `docker/nginx/conf.d/default.conf`.
 - Do not use the presets `docker` and `private` if other systems can connect to DINIS directly: such a system can send a different address with each request, and only the limits for all clients then apply to it.
 - These limits do not replace a firewall: many clients together can use all places.
 
@@ -730,7 +745,8 @@ In the Compose stack, DINIS always uses port 8080 in its container, and Nginx se
 | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `DINIS_ALLOWED_HOSTS` | `""` | The accepted `Host` header values. |
 | `DINIS_ALLOWED_CLIENT_IPS` | `""` | The client IPs and CIDRs that can use DINIS. |
-| `DINIS_TRUSTED_PROXIES` | `172.30.0.0/24` | The trusted proxies. The default is the network of the Compose stack, where Nginx operates. |
+| `DINIS_SUBNET` | `172.30.0.0/24` | The network of the containers. Refer to [Network of the containers](#network-of-the-containers). |
+| `DINIS_TRUSTED_PROXIES` | `DINIS_SUBNET` | The trusted proxies. The default is the network of the Compose stack, where Nginx operates. If you set a value, it must also contain this network. |
 | `DINIS_ALLOWED_ORIGINS` | `""` | The accepted origins of other web pages. |
 | `DINIS_MAX_METRIC_HOSTS` | `""` | The maximum number of hosts with a latency history (500–500000). If it is empty, DINIS keeps the saved setting. If it is not a whole number, DINIS does not start. |
 | `INFLUXDB3_URL` | `http://influxdb3:8181` | The InfluxDB endpoint. In Docker Compose, the export is on by default. The Explorer connection also uses this value. |
@@ -857,9 +873,10 @@ The default settings are for a safe test network. Before you use DINIS on a diff
 
 - **Set `DINIS_API_TOKEN`.** If you do not set a token, all persons who can connect to the dashboard can change the CIDRs, the exclusions, and the settings. They can also make DINIS ping any address.
 - **Set `DINIS_ALLOWED_HOSTS` to the host names that you use for DINIS.** This gives protection against DNS rebinding attacks from web pages in the browser of an operator.
-- **Set `DINIS_TRUSTED_PROXIES` to the address of your proxy.** DINIS reads the address of the client from the `X-Forwarded-For` header of a trusted proxy, and it uses this address for the `DINIS_ALLOWED_CLIENT_IPS` filter.
+- **Set `DINIS_TRUSTED_PROXIES` to the address of your proxy.** DINIS reads the address of the client from the `X-Forwarded-For` header of a trusted proxy, and it uses this address for the `DINIS_ALLOWED_CLIENT_IPS` filter and for the [limits for one client](#limits-for-one-client).
+  - The proxy must replace the `X-Forwarded-For` header of the client with the address that it sees. For Nginx, use `proxy_set_header X-Forwarded-For $remote_addr;`. It is not sufficient to set only `X-Real-IP`: DINIS uses that header only if `X-Forwarded-For` has no address, and Nginx sends the `X-Forwarded-For` header of the client without a change if you do not set it. A client can then send a false address.
   - The `docker` and `private` presets trust all private addresses. A client with a private address can then send a false `X-Forwarded-For` header and pass the filter. This is possible if the client can connect to DINIS directly, or if the proxy adds its address to the header of the client and does not replace the header.
-  - In the Docker Compose stack, the default is the Compose network (`172.30.0.0/24`). Nginx replaces the `X-Forwarded-For` header of the client with the address that it sees.
+  - In the Docker Compose stack, the default is the Compose network (`DINIS_SUBNET`, `172.30.0.0/24`). Nginx replaces the `X-Forwarded-For` header of the client with the address that it sees.
   - In some Docker configurations (for example rootless Docker), Nginx sees the same Docker address for all clients. If you set `DINIS_ALLOWED_CLIENT_IPS` in such a configuration, DINIS refuses all clients.
   - If a different proxy is in front of Nginx, Nginx sees the address of that proxy. Refer to the comment in `docker/nginx/conf.d/default.conf`.
 - **Protect InfluxDB.**
