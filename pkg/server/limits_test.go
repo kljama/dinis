@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -174,7 +175,9 @@ func TestClientThatDoesNotReadIsDisconnected(t *testing.T) {
 		hosts[ip] = &pinger.HostState{IP: ip, Notes: strings.Repeat("n", 1500)}
 	}
 	coord.pinger.SetHosts(hosts)
-	ts := httptest.NewServer(srv)
+	ts := httptest.NewUnstartedServer(srv)
+	ts.Config.ConnContext = LimitSendBuffer
+	ts.Start()
 	defer ts.Close()
 
 	running := func() int {
@@ -213,6 +216,83 @@ func TestClientThatDoesNotReadIsDisconnected(t *testing.T) {
 	if size < 30<<20 || time.Since(start) < 2*srv.slowClientTimeout {
 		t.Errorf("the test does not show a slow client: %d bytes in %s", size, time.Since(start))
 	}
+}
+
+// The time limit of one answer does not stop a later answer on the same connection, and an
+// upload can wait for a place and then send its body.
+func TestLimitsEndWithTheRequest(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	srv.slowClientTimeout = 100 * time.Millisecond
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	answers := bufio.NewReader(conn)
+	get := func(what string, status int) {
+		t.Helper()
+		res, err := http.ReadResponse(answers, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		if res.StatusCode != status {
+			t.Errorf("%s: status %d, expected %d", what, res.StatusCode, status)
+		}
+	}
+	for _, path := range []string{"/api/summary", "/health", "/api/summary", "/api/none"} {
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", path)
+		status := http.StatusOK
+		if path == "/health" {
+			status = http.StatusServiceUnavailable // the engine of the test does not run
+		} else if path == "/api/none" {
+			status = http.StatusNotFound
+		}
+		get(path, status)
+		time.Sleep(3 * srv.slowClientTimeout)
+	}
+
+	for range maxLargeRequestsPerClient {
+		if err := srv.largeRequests.acquire(context.Background(), "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const body = "ip,alias\n192.0.2.1,a\n"
+	fmt.Fprintf(conn, "POST /api/hosts/import?dryRun=true HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n", len(body))
+	waitUntil(t, "the upload waits", func() bool { return waitingRequests(srv.largeRequests) == 1 })
+	srv.largeRequests.release("127.0.0.1")
+	fmt.Fprint(conn, body)
+	get("the upload", http.StatusOK)
+}
+
+// A request after a change does not get a result from before the change.
+func TestSnapshotAfterAChangeIsNew(t *testing.T) {
+	_, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	inBuild, finish := make(chan bool), make(chan bool)
+	go func() {
+		_, _ = coord.cachedSnapshotJSON("k", func() interface{} { close(inBuild); <-finish; return "old" })
+	}()
+	<-inBuild
+	coord.invalidateSnapshots()
+	got := make(chan string, 1)
+	go func() {
+		body, _ := coord.cachedSnapshotJSON("k", func() interface{} { return "new" })
+		got <- string(body)
+	}()
+	select {
+	case body := <-got:
+		if body != "\"new\"\n" {
+			t.Errorf("result %s, expected new", body)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the request waits for the result from before the change")
+	}
+	close(finish)
 }
 
 func TestEventStreamsOfOneClientHaveALimit(t *testing.T) {

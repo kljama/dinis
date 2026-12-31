@@ -440,8 +440,9 @@ These limits keep the probes on time and the memory small if a client sends too 
 
 - More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard requests its page again each 3 seconds.
 - For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
-- If a client does not read its answer for 15 seconds, DINIS closes the connection.
-- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`. Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx.
+- If a client does not read its answer for 15 seconds, DINIS closes the connection. A slow client gets its full answer if it reads 20 KB each second or more.
+- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`. Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx. Nginx must also see the address of the user: with some Docker installations (for example rootless Docker), it can see one address for all users.
+- Do not use the presets `docker` and `private` if other systems can connect to DINIS directly: such a system can send a different address with each request, and only the limits for all clients then apply to it.
 - These limits do not replace a firewall: many clients together can use all places.
 
 #### Text fields

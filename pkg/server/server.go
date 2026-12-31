@@ -123,6 +123,7 @@ type cachedSnapshot struct {
 
 type snapCall struct {
 	done chan struct{}
+	gen  uint64 // snapGen at the start
 	body []byte
 	err  error
 }
@@ -564,12 +565,13 @@ func (c *Coordinator) cachedSnapshotJSON(key string, build func() interface{}) (
 		c.snapMu.Unlock()
 		return entry.body, nil
 	}
-	if call, ok := c.snapFlight[key]; ok {
+	if call, ok := c.snapFlight[key]; ok && call.gen == gen {
 		c.snapMu.Unlock()
 		<-call.done
 		return call.body, call.err
 	}
-	call := &snapCall{done: make(chan struct{})}
+	// A computation that started before the last change is not for this caller
+	call := &snapCall{done: make(chan struct{}), gen: gen}
 	c.snapFlight[key] = call
 	c.snapMu.Unlock()
 
@@ -580,7 +582,9 @@ func (c *Coordinator) cachedSnapshotJSON(key string, build func() interface{}) (
 	call.body, call.err = body, err
 
 	c.snapMu.Lock()
-	delete(c.snapFlight, key)
+	if c.snapFlight[key] == call {
+		delete(c.snapFlight, key)
+	}
 	if err == nil && c.snapGen.Load() == gen {
 		if len(c.snapCache) >= maxSnapshotCacheEntries {
 			clear(c.snapCache)
@@ -1913,6 +1917,8 @@ const maxImportBodyBytes = 16 << 20
 const maxPaginationLimit = 500
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The limit of the request before on this connection is over
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
 	// Standard Security Headers
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -3333,8 +3339,13 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	active := s.coord.alerts.GetActiveAlerts()
-	writeJSON(w, http.StatusOK, active)
+	// One body for all clients: with many hosts DOWN, the list is large
+	body, err := s.coord.cachedSnapshotJSON("alerts", func() interface{} { return s.coord.alerts.GetActiveAlerts() })
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSONBytes(w, http.StatusOK, body)
 }
 
 func (s *Server) handleAlertHistory(w http.ResponseWriter, r *http.Request) {

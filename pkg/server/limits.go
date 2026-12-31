@@ -203,7 +203,21 @@ func (s *Server) serveWithTimeout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rc := http.NewResponseController(w)
-	// The next request on the connection starts without this limit
-	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+	// net/http sends the last part of the answer after the handler
+	defer func() { _ = rc.SetWriteDeadline(time.Now().Add(s.slowClientTimeout)) }()
 	s.mux.ServeHTTP(&answerWriter{ResponseWriter: w, rc: rc, timeout: s.slowClientTimeout}, r)
+}
+
+// connSendBuffer is the send buffer of a connection in the kernel (Linux uses two times this
+// value). The kernel accepts more data only when about one third of the buffer is free. By
+// default, the buffer can grow to 4 MB: a slow client then needs more than slowClientTimeout
+// for one third, and DINIS closes its connection although it reads.
+const connSendBuffer = 128 << 10
+
+// LimitSendBuffer is the ConnContext function of the HTTP server.
+func LimitSendBuffer(ctx context.Context, conn net.Conn) context.Context {
+	if c, ok := conn.(*net.TCPConn); ok {
+		_ = c.SetWriteBuffer(connSendBuffer)
+	}
+	return ctx
 }
