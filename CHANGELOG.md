@@ -4,16 +4,21 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.4.0
+
+This version corrects the answers of the API to delete requests, and the load of the dashboard when many hosts are `DOWN`.
 
 ### Before you update
 
-- **If a script deletes CIDRs or hosts through the API:** `DELETE /api/cidrs` and `DELETE /api/hosts/{ip}/enrollment` now return `404` if DINIS does not have the CIDR or the host. Before, they returned `200`. A script that deletes the same thing two times must accept `404`.
-- **If you changed `docker/nginx/nginx.conf`:** this version also changes the file, and `git pull` stops. Do these steps before the update, so that Nginx does not start without your changes:
+- **If a script deletes CIDRs or hosts through the API:** `DELETE /api/cidrs` and `DELETE /api/hosts/{ip}/enrollment` now return `404` if DINIS does not have the CIDR or the host. Before, they returned `200`. A script that deletes the same thing two times must accept `404`. An earlier request with a wrong address had no effect: make sure that your list of CIDRs is correct.
+- **If you changed `docker/nginx/nginx.conf`:** this version also changes the file, and `git pull` or `git checkout v1.4.0` stops. Do these steps before the update, so that Nginx does not start without your changes:
   1. Save your copy: `cp docker/nginx/nginx.conf my-nginx.conf`
   2. Get the file of the repository back: `git checkout docker/nginx/nginx.conf`
-  3. Get the new version: `git pull`
+  3. Get the new version: `git pull`. If you use only published versions: `git fetch --tags && git checkout v1.4.0`
   4. Make your changes again in `docker/nginx/nginx.conf`. Then do the update as usual.
+- **After the update, load the page again** in each browser where the dashboard is open. A page that stays open continues to run the old program.
+- If you use `-static` with a copy of the built-in dashboard, copy the new files. DINIS does not change your copy.
+- The update from 1.3.2 does not change `docker-compose.yml` or `.env.example`. Your `.env` stays valid. For an update from an older version, also read "Before you update" of each version after it.
 
 ### Fixed
 
