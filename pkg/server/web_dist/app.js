@@ -291,8 +291,6 @@
   async function init() {
     setupEventListeners();
     updateHistoryTabs();
-    await loadAll();
-    connectSSE();
 
     // Refresh the visible view as soon as a backgrounded tab becomes visible again
     document.addEventListener('visibilitychange', () => {
@@ -320,11 +318,15 @@
           } else if (state.selectedHostIP === requestedIP) {
             showHostNotCurrent(await errorText(res));
           }
-        }).catch(() => {
-          if (state.selectedHostIP === requestedIP) showHostNotCurrent('no answer from DINIS');
+        }).catch(e => {
+          if (state.selectedHostIP === requestedIP) showHostNotCurrent(e.message);
         });
       }
     }, 3000);
+
+    // After the start of the refresh: one slow answer must not stop the refresh of the other data
+    connectSSE();
+    await loadAll();
   }
 
   // Coalesced data refresh. SSE events and polling request refreshes by kind; requests are
@@ -881,7 +883,7 @@
   // Each kind of data that the page loads. "render" shows it again when a request fails: a list
   // without data must not say that all hosts are online.
   function newDataKind(label, render) {
-    return { label, render, request: 0, loadedAt: 0, error: '' };
+    return { label, render, request: 0, latest: null, loadedAt: 0, error: '' };
   }
 
   const dataKinds = {
@@ -899,8 +901,15 @@
 
   // Loads one kind of data and gives it to "apply". If this fails, the page keeps the old data
   // and shows the error, and the periodic refresh tries again. An answer that comes after a newer
-  // request of the same kind started is ignored: it can have an older search or page.
-  async function loadData(kind, url, apply) {
+  // request of the same kind started is ignored: it can have an older search or page. The result
+  // is true if the newest request worked.
+  function loadData(kind, url, apply) {
+    const load = dataKinds[kind];
+    load.latest = requestData(kind, url, apply);
+    return load.latest;
+  }
+
+  async function requestData(kind, url, apply) {
     const load = dataKinds[kind];
     const request = ++load.request;
     let data = null;
@@ -915,7 +924,7 @@
     } catch (e) {
       error = 'no answer from DINIS';
     }
-    if (request !== load.request) return;
+    if (request !== load.request) return load.latest;
 
     if (!error) {
       markLoaded(kind);
@@ -931,6 +940,7 @@
       renderLoadErrors();
       load.render();
     }
+    return !error;
   }
 
   function markLoaded(kind) {
@@ -1052,6 +1062,11 @@
     requestedHostsQuery = query;
 
     await loadData('hosts', `/api/hosts?${query}`, data => {
+      const lastPage = data.totalPages || 1;
+      if (page > lastPage) { // there are fewer hosts now
+        fetchHosts(lastPage);
+        return;
+      }
       loadedHostsQuery = query;
       state.currentPage = data.page || page;
       state.totalPages = data.totalPages || 1;
@@ -1527,6 +1542,8 @@
     if (dataKinds.hosts.error && requestedHostsQuery !== loadedHostsQuery) {
       list = []; // these hosts are for an older filter, search or page
       el.paginationBar.style.display = 'none';
+    } else if (dataKinds.hosts.error) {
+      updatePaginationUI(); // a failed request for a different page can have hidden it
     }
 
     if (list.length === 0) {
@@ -1600,7 +1617,7 @@
 
     const latencyDisplay = (h.status === 'UP' && h.latencyMs > 0) 
       ? `<span class="latency-value">${h.latencyMs.toFixed(2)} ms</span>`
-      : `<span class="latency-value down-val">${h.isExcluded ? 'Excluded' : (h.lastError || 'Unreachable')}</span>`;
+      : `<span class="latency-value down-val">${h.isExcluded ? 'Excluded' : escapeHtml(h.lastError || 'Unreachable')}</span>`;
 
     const ackNoteHtml = (h.alertAcknowledged && h.alertAckBy)
       ? `<div class="ack-box" style="margin-top: 4px;">Acked by ${escapeHtml(h.alertAckBy)}</div>`
@@ -1977,8 +1994,10 @@
       state.metaFormDirty = false;
       state.historyPoints = [];
       showWindowStats({ p95: null, jitter: null }, state.chartWindow);
+      // The form still has the alias and the notes of the host before
+      state.selectedHostData = null;
+      setHostMetaForm('', '', true);
     }
-    if (state.selectedHostIP !== ip) state.selectedHostData = null;
     state.selectedHostIP = ip;
     if (el.detailHostIP) el.detailHostIP.textContent = ip;
     if (el.detailHostAlias) el.detailHostAlias.textContent = 'Loading host details...';
@@ -1998,6 +2017,13 @@
       if (state.selectedHostData) showHostNotCurrent(e.message);
       else closeHostDetailModal();
     }
+  }
+
+  function setHostMetaForm(alias, notes, disabled) {
+    el.inputHostAlias.value = alias;
+    el.inputHostNotes.value = notes;
+    el.inputHostAlias.disabled = disabled;
+    el.inputHostNotes.disabled = disabled;
   }
 
   function showHostNotCurrent(error) {
@@ -2084,8 +2110,7 @@
 
     // Form inputs (keep unsaved edits across periodic refreshes)
     if (!state.metaFormDirty) {
-      el.inputHostAlias.value = h.alias || '';
-      el.inputHostNotes.value = h.notes || '';
+      setHostMetaForm(h.alias || '', h.notes || '', false);
     }
 
     // Alert Section
@@ -2117,11 +2142,12 @@
 
   async function handleDetailManualPing() {
     if (!state.selectedHostIP) return;
+    const ip = state.selectedHostIP;
     try {
       el.btnDetailPingNow.disabled = true;
       el.btnDetailPingNow.textContent = 'Probing...';
 
-      const res = await apiFetch(`/api/hosts/${state.selectedHostIP}/ping`, { method: 'POST' });
+      const res = await apiFetch(`/api/hosts/${ip}/ping`, { method: 'POST' });
       if (res.ok) {
         const result = await res.json();
         if (result.Success) {
@@ -2129,7 +2155,7 @@
         } else {
           showToast(`Probe failed: ${result.Error || 'Request timeout'}`, 'error');
         }
-        await openHostDetailModal(state.selectedHostIP);
+        if (state.selectedHostIP === ip) await openHostDetailModal(ip);
       } else {
         showToast(`Ping error: ${await errorText(res)}`, 'error');
       }
@@ -2224,10 +2250,11 @@
 
   async function handleSaveHostMeta(e) {
     e.preventDefault();
-    if (!state.selectedHostIP) return;
+    if (!state.selectedHostIP || !state.selectedHostData) return;
+    const ip = state.selectedHostIP;
 
     try {
-      const res = await apiFetch(`/api/hosts/${state.selectedHostIP}/meta`, {
+      const res = await apiFetch(`/api/hosts/${ip}/meta`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2237,9 +2264,12 @@
       });
 
       if (res.ok) {
-        state.metaFormDirty = false;
         showToast('Host metadata saved', 'success');
-        await Promise.all([fetchHosts(state.currentPage), openHostDetailModal(state.selectedHostIP)]);
+        fetchHosts(state.currentPage);
+        if (state.selectedHostIP === ip) {
+          state.metaFormDirty = false;
+          await openHostDetailModal(ip);
+        }
       } else {
         showToast(`Failed to save metadata: ${await errorText(res)}`, 'error');
       }
@@ -2760,7 +2790,7 @@
         <td>${escapeHtml(ex.reason || 'None provided')}</td>
         <td><span class="status-pill ${ex.enabled ? 'pill-excl' : 'pill-pending'}">${ex.enabled ? 'Active' : 'Disabled'}</span></td>
         <td>
-          <button class="btn btn-sm btn-outline text-down btn-del-excl" data-rule="${ex.rule}">Delete</button>
+          <button class="btn btn-sm btn-outline text-down btn-del-excl" data-rule="${escapeHtml(ex.rule)}">Delete</button>
         </td>
       `;
 
@@ -2829,10 +2859,8 @@
 
   async function openSettingsModal() {
     // The form sends all settings, so it must start with the settings that DINIS uses now
-    await fetchSettings();
-    const load = dataKinds.settings;
-    if (load.error || !load.loadedAt) {
-      showToast(`Failed to load the settings: ${load.error || 'try again'}`, 'error');
+    if (!await fetchSettings()) {
+      showToast(`Failed to load the settings: ${dataKinds.settings.error}`, 'error');
       return;
     }
     const s = state.settings;

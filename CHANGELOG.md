@@ -9,9 +9,11 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 ### Fixed
 
 - Dashboard: if a request for the data of the page fails, the dashboard now shows a message with the cause and tries again. Before, it showed old data with no message. If the first request failed, it showed "All monitored hosts are online and reachable" and "No subnets configured yet".
-- **Dashboard with an API token:** after you entered the token for the first time, the settings form showed the default values and not the settings of DINIS. If you saved the form, you replaced your settings with the defaults. The form now always starts with the settings that DINIS uses. If you used the form in this situation, examine your settings.
+- **Dashboard with an API token:** after you entered the token for the first time, the settings form showed the default values and not the settings of DINIS. If you saved the form, you replaced your settings with the defaults. The dashboard now loads the settings each time that you open the form. If this fails, the form does not open. If you used the form in this situation, examine your settings.
 - Dashboard: if DINIS refuses to delete a CIDR or an exclusion, the dashboard no longer says that it removed the item. It also shows the error if the settings, a manual ping, or the details of a host fail.
 - Dashboard: a slow answer for an older search or page no longer replaces the newer one.
+- Dashboard: if you opened the dialog of a host and saved before its data was loaded, the host got the alias and the notes of the host that you opened before. The form is now empty and disabled until the data is loaded.
+- Dashboard: if the page of the host list that you see no longer exists, the dashboard shows the last page.
 
 ## 1.3.0
 

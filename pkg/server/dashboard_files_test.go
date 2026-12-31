@@ -225,7 +225,9 @@ func TestDashboardContentSecurityPolicy(t *testing.T) {
 
 // A request of the dashboard can fail. The page must then not show an empty list as "all hosts
 // are online", and it must not say that it deleted an item. This test reads only the text of
-// app.js: it finds a new list or a new request without the check, not each fault.
+// app.js. It checks the six texts below, and it finds a line that starts with a request and drops
+// the answer. It does not find a new list with a different text, or a request whose answer is
+// kept and not checked.
 func TestDashboardChecksFailedRequests(t *testing.T) {
 	app := dashboardFiles(t)["app.js"]
 	lines := strings.Split(app, "\n")
