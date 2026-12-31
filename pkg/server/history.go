@@ -2,9 +2,16 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"syscall"
 	"time"
 
+	"dinis/pkg/influxdb"
 	"dinis/pkg/timeseries"
 )
 
@@ -101,6 +108,53 @@ func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.
 	c.histCache[key] = cachedHistory{points: points, expires: now.Add(historyCacheTTL)}
 	c.histMu.Unlock()
 	return points, nil
+}
+
+// historyErrorAnswer returns the text for a client when the history cannot come from
+// InfluxDB. The error can have the URL of InfluxDB, the address of a DNS server and the text
+// of another server, so the answer has only a fixed text, a status or the text of an error
+// number of the operating system. writeHistoryError writes the full error to the log. The
+// chart of the dashboard shows only the first 85 characters: keep each text below that.
+func historyErrorAnswer(err error) string {
+	var status *influxdb.StatusError
+	if errors.As(err, &status) {
+		switch {
+		case status.Status == http.StatusUnauthorized:
+			return "No history: InfluxDB did not accept the token of DINIS (status 401)"
+		case status.FileLimit():
+			return "No history: too many files for InfluxDB in this window. Select a shorter window."
+		}
+		return fmt.Sprintf("No history: InfluxDB returned an error (status %d)", status.Status)
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "No history: DINIS cannot find the address of the InfluxDB host"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "No history: InfluxDB did not answer in time"
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return "No history: the request to InfluxDB failed (" + errno.Error() + ")"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return "No history: the request to InfluxDB failed"
+	}
+	return "No history: DINIS cannot read the answer of InfluxDB"
+}
+
+// writeHistoryError answers a request whose history InfluxDB does not give: 502 with the
+// text of historyErrorAnswer. The full error goes to the log. The dashboard sends the
+// request again at each refresh, so the log gets a maximum of one line each minute after
+// the first one (repeatedError). If the client stopped the request (the user selected
+// another window), there is no error of InfluxDB and no line.
+func (s *Server) writeHistoryError(w http.ResponseWriter, r *http.Request, ip string, window time.Duration, err error) {
+	if r.Context().Err() == nil {
+		s.coord.historyErrors.log(fmt.Sprintf("Cannot read the history of %s (window %s) from InfluxDB: %v", ip, window, err))
+	}
+	writeError(w, http.StatusBadGateway, historyErrorAnswer(err))
 }
 
 func round3f(v float64) float64 {

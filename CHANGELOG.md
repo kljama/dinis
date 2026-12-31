@@ -6,7 +6,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+- If the history of a host cannot come from InfluxDB, the API and the chart now give only a short text for the cause. Before, the text could have the address of InfluxDB, the user name of its URL, the address of the DNS server, and the answer of InfluxDB or of a proxy. In the chart, a long address could hide the cause. The details are now in the log of DINIS, which had no line for this error before. The status is still `502`. A script that compares the text of this error needs a change.
 
 ## 1.4.0
 

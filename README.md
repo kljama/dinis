@@ -492,7 +492,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - `jitterMs` is the mean difference between two consecutive successful probes. The first successful probe of the window has no previous probe.
 - DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
-- If InfluxDB does not respond or returns an error, DINIS returns `502` with the error text. The dashboard shows this text in the chart.
+- If InfluxDB does not respond or returns an error, DINIS returns `502` with a short text for the cause, for example `No history: InfluxDB did not accept the token of DINIS (status 401)`. The dashboard shows this text in the chart. The text does not have the address of InfluxDB or the text of its answer. For more details, refer to the log of DINIS: it gets a line for the first error, and then a maximum of one line each minute with the number of the errors and the last one.
 
 For a longer window without the InfluxDB export, DINIS returns 1-hour rollups from memory and the current hour:
 
