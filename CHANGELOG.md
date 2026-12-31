@@ -4,12 +4,14 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.2.0
 
 ### Before you update
 
-- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. Refer to [Limits for one client](README.md#limits-for-one-client).
-- If DINIS is behind your own reverse proxy, make sure that the proxy is in `DINIS_TRUSTED_PROXIES`. If it is not, all users of the proxy are one client for these limits.
+- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. One client can have 64 event streams: DINIS returns `429` at once for more. DINIS can also close the connection if a program does not read a large answer for 15 seconds, or reads it with less than approximately 20 KB each second. Refer to [Limits for one client](README.md#limits-for-one-client).
+- **If your own reverse proxy is in front of DINIS,** DINIS must see the addresses of the users. If it does not, all users of the proxy are one client for these limits.
+  - Without the Nginx of the Compose stack: add the proxy to `DINIS_TRUSTED_PROXIES`.
+  - In front of the Nginx of the Compose stack: this variable is not sufficient, because Nginx sends the address that it sees. Refer to the comment in [default.conf](docker/nginx/conf.d/default.conf).
 
 ### Security
 
