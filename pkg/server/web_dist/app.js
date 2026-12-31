@@ -2303,8 +2303,8 @@
     } else {
       if (el.tabActiveAlerts) el.tabActiveAlerts.style.display = 'block';
       if (el.tabAlertHistory) el.tabAlertHistory.style.display = 'none';
-      renderAlertsDrawer();
     }
+    renderAlertsDrawer(); // also for the history tab: the user can change the tab
   }
 
   function closeAlertsDrawer() {
@@ -2373,8 +2373,15 @@
       btnMore.className = 'btn btn-secondary';
       btnMore.textContent = `Show ${Math.min(more, ALERTS_PER_STEP)} more (${more} not shown)`;
       btnMore.addEventListener('click', () => {
+        const firstNew = alertsShown;
         alertsShown += ALERTS_PER_STEP;
         renderAlertsDrawer();
+        // This button is gone. Continue with the keyboard at the first new alert.
+        const item = el.activeAlertsList.children[firstNew];
+        if (item) {
+          item.tabIndex = -1;
+          item.focus({ preventScroll: true });
+        }
       });
       el.activeAlertsList.appendChild(btnMore);
     }

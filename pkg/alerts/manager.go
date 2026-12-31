@@ -322,7 +322,9 @@ func (m *Manager) GetActiveAlerts() []*Alert {
 	m.mu.RUnlock()
 
 	slices.SortFunc(res, func(a, b *Alert) int {
-		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
+		// Round(0) removes the monotonic clock. Alerts from the data file do not have it, and
+		// with two different clocks the order can be a circle after a change of the system time.
+		if c := b.StartedAt.Round(0).Compare(a.StartedAt.Round(0)); c != 0 {
 			return c
 		}
 		// An address that is not valid gives the zero Addr, which is before all others

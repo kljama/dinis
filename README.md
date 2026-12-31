@@ -425,8 +425,8 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 
 #### Query parameters for `/api/hosts`
 
-- If you send no parameters, the response is a JSON array of all hosts, in no fixed order.
-- If you send one or more parameters, the response is a JSON object: `{"total", "page", "limit", "totalPages", "hosts"}`.
+- If you send no parameters, or only `lightweight`, the response is a JSON array of all hosts, in no fixed order.
+- If you send one or more of the other parameters, the response is a JSON object: `{"total", "page", "limit", "totalPages", "hosts"}`.
 
 | Parameter | Values |
 |---|---|
