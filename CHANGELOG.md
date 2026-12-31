@@ -14,14 +14,15 @@ Do the steps of [Update](README.md#update) in the README. Your hosts, settings a
 
 **Docker Compose**
 
-- **Close port 8888, and look for unknown InfluxDB tokens.** Explorer on port 8888 has no login and uses the admin token. With an old `.env`, this port usually stays open for all systems in the network after the update, and each person who can connect has admin access to InfluxDB. Set the values of the next item. A person who could connect to port 8888 or 8181 before can also have an admin token that still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
+- **Close port 8888, and look for unknown InfluxDB tokens.** Explorer on port 8888 has no login and uses the admin token. With an old `.env`, this port usually stays open for all systems in the network after the update, and each person who can connect has admin access to InfluxDB. Port 8181 also stays open, and the token of the old `.env.example` is public: if you use it, change it. Set the values of the next item. A person who could connect to port 8888 or 8181 before can also have an admin token that still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
 - **Change your `.env`.** An update does not change this file. Compare it with the new `.env.example`:
   - `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888`: only programs on the server can connect. For a Grafana on another system, refer to [Access from other systems](README.md#access-from-other-systems).
   - `DINIS_TRUSTED_PROXIES=172.30.0.0/24`: the old value `docker` trusts all private addresses.
-- **`DINIS_DATA` must be in `/data`.** If it is not, DINIS does not start. DINIS now runs without root, and the new job `dinis-data` changes the owner of the data at the update. If your data file is in another directory, copy it into the volume before the update, while the old containers run. Then set `DINIS_DATA=/data/dinis.json` (with the name of your file):
+- **`DINIS_DATA` must be in `/data`.** If it is not, DINIS does not start. DINIS now runs without root, and the new job `dinis-data` changes the owner of the data at the update. If you use a directory of the server for `/data`, stop DINIS (`docker compose stop dinis`) before the update, and then change the owner of the directory: `chown -R 10001:10001 <directory>`. If your data file is in another directory of the container, copy it and the file of the alerts into the volume before you change `.env`, while the old containers run:
   ```bash
-  docker compose exec dinis sh -c 'cp <old directory>/*.json /data/'
+  docker compose exec dinis sh -c 'cp "$DINIS_DATA" "${DINIS_DATA%.*}.alerts.json" /data/'
   ```
+  If the command shows an error, do not continue. Then set `DINIS_DATA` to `/data/` and the name of your file, for example `DINIS_DATA=/data/dinis.json`, and do the update immediately: the copy does not have later changes.
 - **Remove `network_mode: host` from the `dinis` service**, if you added it (a comment of the old `docker-compose.yml` had this option). The container does not start with it now.
 - `DINIS_PORT` in `.env` has no effect now. The ports for the browser are `NGINX_HTTPS_PORT` and `NGINX_HTTP_PORT`.
 
@@ -44,7 +45,7 @@ Do the steps of [Update](README.md#update) in the README. Your hosts, settings a
 
 ### Security
 
-- InfluxDB on port 8181 does not give an admin token to a client without a token. Before, the first client that asked got one with full access. (#47, #48)
+- InfluxDB on port 8181 does not give an admin token to a client without a token. Before, the first client that asked got one with full access. If the start script cannot close this, the log of `influxdb3` has a line with `influxdb3: WARNING`. (#47, #48)
 - DINIS runs without root, without capabilities, and with a read-only file system in its container. (#50)
 - DINIS refuses changes that a page of another site sends through the browser of an operator. (#16, #20, #22)
 - DINIS does not start with a filter for client IPs that has an invalid address, or a value but no item. Before, such a filter could let all clients in. (No value is still no filter.) (#16, #23)

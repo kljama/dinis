@@ -230,7 +230,7 @@ docker compose up -d --force-recreate
 - The Docker volumes stay: the hosts, the aliases, the settings, and the probe results in InfluxDB. The files in `NGINX_CERT_DIR` and your `.env` also stay.
 - Compare your `.env` with the new `.env.example`: a new version can have new variables or new recommended values.
 - DINIS does not monitor the hosts while Docker makes the containers again.
-- In earlier versions, DINIS ran as root in its container. The `dinis-data` job changes the owner of the data at the update, and no other step is necessary. If you use your own Compose file, copy the settings of the `dinis` service and the `dinis-data` job: without the job, DINIS cannot open the files of root and does not start, and without the `sysctls` entry, DINIS possibly cannot send probes. If you use a different directory for `/data`, change its owner: `chown -R 10001:10001 <directory>`.
+- In earlier versions, DINIS ran as root in its container. The `dinis-data` job changes the owner of the data at the update, and no other step is necessary. If you use your own Compose file, copy the settings of the `dinis` service and the `dinis-data` job: without the job, DINIS cannot open the files of root and does not start, and without the `sysctls` entry, DINIS possibly cannot send probes. If you use a different directory for `/data`, stop DINIS (`docker compose stop dinis`), and then change the owner of the directory: `chown -R 10001:10001 <directory>`. An earlier version that still runs makes new files of root.
 
 #### Access from other systems
 
