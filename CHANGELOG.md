@@ -4,7 +4,13 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.3.0
+
+### Before you update
+
+- **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** make sure that the proxy sends the address of the client in `X-Forwarded-For`. If it sends a different text in place of the address (for example `unknown`), DINIS now refuses the request. Refer to [Security](README.md#security).
+- **If you changed the network in `docker-compose.yml`:** `git pull` stops because of your change. Remove it with `git checkout docker-compose.yml` (this removes all your changes in this file), and set `DINIS_SUBNET` in `.env` to your network. Refer to [Network of the containers](README.md#network-of-the-containers).
+- In all other cases, no change is necessary. Your `.env` stays valid.
 
 ### Added
 
