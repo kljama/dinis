@@ -772,7 +772,7 @@ DINIS writes each probe result as one point:
 
 InfluxDB does not accept all texts as a tag. Thus the `alias` tag has no backslashes at the end, and it has a space in place of each control character.
 
-DINIS sends the points to InfluxDB in batches. DINIS sends a batch each 5 seconds or after 100 points. If InfluxDB is not available, DINIS keeps a maximum of 10 MB of points and sends them again later. If this buffer is full, DINIS deletes the oldest points first.
+DINIS sends the points to InfluxDB in batches. DINIS sends a batch each 5 seconds or after 100 points. If InfluxDB is not available, DINIS keeps a maximum of 10 MB of points and sends them again later. If this buffer is full, DINIS deletes the oldest points first. During a write, new points can come to the buffer, so `dinis_influxdb_buffer_bytes` can be above 10 MB for a short time.
 
 A failed probe has `latency_ms = 0`. Because of this, use only the points with `success = 1` for latency charts. Example SQL query:
 
