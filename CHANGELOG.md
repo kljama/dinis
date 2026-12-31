@@ -6,7 +6,9 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+### Added
+
+- Docker Compose: `DINIS_SUBNET` sets the network of the containers. Before, the stack did not start if another Docker network used `172.30.0.0/24`. Refer to [Network of the containers](README.md#network-of-the-containers).
 
 ## 1.2.0
 

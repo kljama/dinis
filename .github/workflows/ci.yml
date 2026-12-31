@@ -284,6 +284,21 @@ jobs:
             fi
           done
 
+      # DINIS must trust the network where Nginx runs: if not, all users are one client. With
+      # .env.example, a user changes only DINIS_SUBNET.
+      - name: Network of the Stack
+        run: |
+          for subnet in 172.30.0.0/24 10.99.0.0/24; do
+            # A value of the shell replaces the value of the file
+            GOT=$(DINIS_SUBNET=$subnet docker compose --env-file .env.example config --format json |
+              jq -r '"\(.networks.default.ipam.config[0].subnet) \(.services.dinis.environment.DINIS_TRUSTED_PROXIES)"')
+            echo "DINIS_SUBNET=$subnet: network and trusted proxies: $GOT"
+            if [ "$GOT" != "$subnet $subnet" ]; then
+              echo "::error file=docker-compose.yml::With DINIS_SUBNET=$subnet, the network and the trusted proxies must be $subnet"
+              exit 1
+            fi
+          done
+
       # .dockerignore: the build of DINIS gets only go.mod, the Go files of the root directory,
       # and pkg/ (the Go code). On the system of a user, the directory has more: .git, .env
       # with tokens, the data file, the TLS key of nginx. This step makes the files of this
