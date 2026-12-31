@@ -14,7 +14,7 @@ Do the steps of [Update](README.md#update) in the README. Your hosts, settings a
 
 **Docker Compose**
 
-- **Close port 8888, and look for unknown InfluxDB tokens.** Explorer on port 8888 has no login and uses the admin token. With an old `.env`, this port usually stays open for all systems in the network after the update, and each person who can connect has admin access to InfluxDB. Port 8181 also stays open, and the token of the old `.env.example` is public: if you use it, change it. Set the values of the next item. A person who could connect to port 8888 or 8181 before can also have an admin token that still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
+- **Close port 8888, and look for unknown InfluxDB tokens.** Explorer on port 8888 has no login and uses the admin token. With an old `.env`, this port usually stays open for all systems in the network after the update, and each person who can connect has admin access to InfluxDB. Port 8181 also stays open, and the token of the old `.env.example` is public. If you use this token, change it after the update, with the steps of [Change the InfluxDB token](README.md#change-the-influxdb-token). Do not change it only in `.env`: InfluxDB then refuses the new token, and DINIS loses its probe results. Set the values of the next item. A person who could connect to port 8888 or 8181 before can also have an admin token that still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
 - **Change your `.env`.** An update does not change this file. Compare it with the new `.env.example`:
   - `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888`: only programs on the server can connect. For a Grafana on another system, refer to [Access from other systems](README.md#access-from-other-systems).
   - `DINIS_TRUSTED_PROXIES=172.30.0.0/24`: the old value `docker` trusts all private addresses.
@@ -22,7 +22,7 @@ Do the steps of [Update](README.md#update) in the README. Your hosts, settings a
   ```bash
   docker compose exec dinis sh -c 'cp "$DINIS_DATA" "${DINIS_DATA%.*}.alerts.json" /data/'
   ```
-  If the command shows an error, do not continue. Then set `DINIS_DATA` to `/data/` and the name of your file, for example `DINIS_DATA=/data/dinis.json`, and do the update immediately: the copy does not have later changes.
+  If the command shows an error, do not continue. (One error is not a problem: the `.alerts.json` file does not exist if DINIS never had an alert.) Then set `DINIS_DATA` to `/data/` and the name of your file, for example `DINIS_DATA=/data/dinis.json`, and do the update immediately: the copy does not have later changes.
 - **Remove `network_mode: host` from the `dinis` service**, if you added it (a comment of the old `docker-compose.yml` had this option). The container does not start with it now.
 - `DINIS_PORT` in `.env` has no effect now. The ports for the browser are `NGINX_HTTPS_PORT` and `NGINX_HTTP_PORT`.
 
