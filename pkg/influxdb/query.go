@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -29,13 +31,45 @@ func NewQuerier(cfg Config) *Querier {
 	}
 }
 
+// ErrInvalidURL is the error of a query when DINIS cannot use the URL of InfluxDB (refer to
+// ValidURL). It does not have the URL, because the URL can have a password.
+var ErrInvalidURL = errors.New("the URL of InfluxDB is not valid")
+
+// ErrRequestFailed is the error of a query when net/http gives no answer that DINIS can use:
+// there is no connection, or the other server does not answer with correct HTTP. The error
+// that it wraps has the cause, and it does not have the URL of the configuration.
+var ErrRequestFailed = errors.New("the request failed")
+
+// StatusError is an answer of InfluxDB with a status that is not 200. Text is the start of
+// its body. The body can also come from another server (a proxy, a wrong URL), so Text is
+// for the log and not for a client of DINIS.
+type StatusError struct {
+	Status int
+	Text   string
+}
+
+// Error returns the status and the start of the text, in quotes: a line break in the text
+// does not start a new line in the log.
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("InfluxDB returned status %d: %q", e.Status, shortText(e.Text))
+}
+
+// FileLimit tells if InfluxDB refused the query because it needs more files than
+// --query-file-limit permits.
+func (e *StatusError) FileLimit() bool {
+	return strings.Contains(e.Text, "file limit")
+}
+
 // Query runs sql and returns the rows. Numbers are json.Number. A query on a table or database
 // that does not exist yet (no data written) returns no rows and no error.
 func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, error) {
+	if !ValidURL(q.url) {
+		return nil, ErrInvalidURL
+	}
 	body, _ := json.Marshal(map[string]string{"db": q.db, "q": sql, "format": "json"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, q.url+"/api/v3/query_sql", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, ErrInvalidURL
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if q.token != "" {
@@ -43,7 +77,12 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 	}
 	resp, err := q.client.Do(req)
 	if err != nil {
-		return nil, err
+		// The text of a url.Error has the URL with its user name
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrRequestFailed, err)
 	}
 	defer resp.Body.Close()
 
@@ -55,7 +94,7 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 			(strings.Contains(lower, "table") || strings.Contains(lower, "icmp_probe") || strings.Contains(lower, "database")) {
 			return nil, nil // no data written yet
 		}
-		return nil, fmt.Errorf("InfluxDB returned status %d: %s", resp.StatusCode, text)
+		return nil, &StatusError{Status: resp.StatusCode, Text: text}
 	}
 
 	dec := json.NewDecoder(resp.Body)

@@ -89,9 +89,10 @@ type Coordinator struct {
 
 	alertsSavedVersion atomic.Uint64 // alert manager version last written to disk
 
-	// Errors that can come many times while DINIS cannot write its files
+	// Errors that can come many times while DINIS cannot write its files or read InfluxDB
 	requestSaveErrors repeatedError // changes of requests (writeSaveError)
 	alertSaveErrors   repeatedError // the alert state (saveAlertState)
+	historyErrors     repeatedError // the history from InfluxDB (writeHistoryError)
 
 	// Short-lived cache of expensive full-snapshot API responses (matrix, outliers).
 	// snapGen invalidates entries lock-free so probe workers never block on snapshot builds.
@@ -265,6 +266,7 @@ func (c *Coordinator) Stop() {
 		c.saveLastReplies()
 		c.requestSaveErrors.flush()
 		c.alertSaveErrors.flush()
+		c.historyErrors.flush()
 		c.CloseStreams()
 	})
 }
@@ -2993,7 +2995,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			}
 			history, err := s.coord.influxHistory(r.Context(), ip, windowDur)
 			if err != nil {
-				writeError(w, http.StatusBadGateway, fmt.Sprintf("History from InfluxDB is not available: %v", err))
+				s.writeHistoryError(w, r, ip, windowDur, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, history)

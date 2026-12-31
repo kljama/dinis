@@ -492,7 +492,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - `jitterMs` is the mean difference between two consecutive successful probes. The first successful probe of the window has no previous probe.
 - DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
-- If InfluxDB does not respond or returns an error, DINIS returns `502` with the error text. The dashboard shows this text in the chart.
+- If InfluxDB does not respond or returns an error, DINIS returns `502` with a short text for the cause, for example `No history: InfluxDB did not get a valid token from DINIS (status 401)`. The dashboard shows this text in the chart. The text does not have the address of InfluxDB or the text of its answer. For more details, refer to the log of DINIS: it gets a line for the first error, and then a maximum of one line each minute with the number of the errors and the last one.
 
 For a longer window without the InfluxDB export, DINIS returns 1-hour rollups from memory and the current hour:
 
@@ -714,7 +714,7 @@ DINIS also sends a keepalive comment each 15 seconds.
 | `-trusted-proxies` | `DINIS_TRUSTED_PROXIES` | `""` | A list of proxy IPs and CIDRs, with commas between the items. DINIS trusts the `X-Forwarded-For`, `X-Real-IP`, and `X-Forwarded-Host` headers from these proxies. The presets `docker` and `private` are the same. They trust all private ranges and loopback ranges. If an item is not valid, DINIS does not start. If the value has no item (for example `,`), DINIS trusts no proxy. Refer to [Security](#security). |
 | `-allowed-origins` | `DINIS_ALLOWED_ORIGINS` | `""` | A list of accepted origins of other web pages, with commas between the items, for example `https://dashboard.example.net`. A page of an accepted origin can read the API in the browser (CORS) and can change data. DINIS always accepts origins with the same host and port. DINIS also accepts `localhost` and `127.0.0.1` origins on all ports. The value `*` accepts all origins. If the value has no item (for example `,`), the list accepts no origin. Refer to [Requests from other web pages](#requests-from-other-web-pages). |
 | `-max-metric-hosts` | `DINIS_MAX_METRIC_HOSTS` | `0` | The maximum number of hosts with a latency history (500–500000). `0` keeps the saved setting. The default of the saved setting is 10,000. A different value replaces the saved setting at each start. If the value is out of range, DINIS uses the nearest value in the range and writes a line to the log. DINIS ignores a negative value and writes a line to the log. |
-| `-influxdb-url` | `INFLUXDB3_URL` | `""` | The URL of InfluxDB 3 Core, for example `http://localhost:8181`. If it is empty, the export is off. |
+| `-influxdb-url` | `INFLUXDB3_URL` | `""` | The URL of InfluxDB 3 Core, for example `http://localhost:8181`. If it is empty, the export is off. If the URL has a password, write `#`, `/` and `?` in the password as `%23`, `%2F` and `%3F`. If its path has an `@`, write it as `%40`. |
 | `-influxdb-bucket` | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. |
 | `-influxdb-token` | `INFLUXDB3_TOKEN` | `""` | The InfluxDB token. DINIS sends it as `Authorization: Bearer`. |
 | `-influxdb-retention-days` | `INFLUXDB3_RETENTION_DAYS` | `60` | The retention period in days that DINIS sets on the InfluxDB database. `0` does not change the database. Refer to [Retention and query range](#retention-and-query-range). |
@@ -802,7 +802,7 @@ InfluxDB 3 Core can query a time range only if two settings are large enough. In
 | `--gen1-lookback-duration` | The retention period | 1 month. At the start, InfluxDB loads the index of the data files only for this time. |
 | `--query-file-limit` | 288 × the number of days (two files for each 10-minute block) | 432 files, approximately 72 hours |
 
-Thus you can query all data in the retention period, also after a restart of InfluxDB. If you use InfluxDB without the Compose stack, set these two options yourself. With the InfluxDB defaults, the history windows of more than approximately 72 hours fail (for example, the 7-day window of the dashboard chart). The chart then shows the error of InfluxDB.
+Thus you can query all data in the retention period, also after a restart of InfluxDB. If you use InfluxDB without the Compose stack, set these two options yourself. With the InfluxDB defaults, the history windows of more than approximately 72 hours fail (for example, the 7-day window of the dashboard chart). The chart then shows that this window has too many files for InfluxDB.
 
 **NOTE:** A query over many days reads many files. For example, a query over 60 days reads up to 17,280 files. Such a query is slow and uses much memory in the InfluxDB container. The 30-day and 60-day windows of the dashboard chart are such queries. DINIS keeps each response for 60 seconds.
 
