@@ -238,6 +238,7 @@
     formHostMeta: document.getElementById('formHostMeta'),
     inputHostAlias: document.getElementById('inputHostAlias'),
     inputHostNotes: document.getElementById('inputHostNotes'),
+    btnSaveHostMeta: document.getElementById('btnSaveHostMeta'),
 
     // Settings Modal
     settingsModal: document.getElementById('settingsModal'),
@@ -915,7 +916,8 @@
     let data = null;
     let error = '';
     try {
-      const res = await apiFetch(url);
+      // Without a time limit, a request that hangs stops the refresh of its kind of data
+      const res = await apiFetch(url, { signal: AbortSignal.timeout(60000) });
       if (!res.ok) {
         error = await errorText(res);
       } else {
@@ -2013,7 +2015,7 @@
     } catch (e) {
       if (state.selectedHostIP !== ip) return;
       showToast(`Failed to load host ${ip}: ${e.message}`, 'error');
-      // Without data, the dialog still has the values and the alias of the host before
+      // Without data, the dialog still has the values of the host before
       if (state.selectedHostData) showHostNotCurrent(e.message);
       else closeHostDetailModal();
     }
@@ -2024,6 +2026,7 @@
     el.inputHostNotes.value = notes;
     el.inputHostAlias.disabled = disabled;
     el.inputHostNotes.disabled = disabled;
+    el.btnSaveHostMeta.disabled = disabled;
   }
 
   function showHostNotCurrent(error) {
@@ -2174,14 +2177,15 @@
 
   async function handleDetailToggleExclude() {
     if (!state.selectedHostIP || !state.selectedHostData) return;
+    const ip = state.selectedHostIP; // the user can close the dialog before the answer
     const isExcl = state.selectedHostData.isExcluded;
 
     try {
       if (isExcl) {
         // The rule that excludes the host can be a subnet rule
-        const rule = state.selectedHostData.exclusionRule || state.selectedHostIP;
-        if (rule !== state.selectedHostIP &&
-            !confirm(`${state.selectedHostIP} is excluded by the rule ${rule}. Remove this rule? It applies to all hosts in ${rule}.`)) {
+        const rule = state.selectedHostData.exclusionRule || ip;
+        if (rule !== ip &&
+            !confirm(`${ip} is excluded by the rule ${rule}. Remove this rule? It applies to all hosts in ${rule}.`)) {
           return;
         }
         const res = await apiFetch(`/api/exclusions?rule=${encodeURIComponent(rule)}`, { method: 'DELETE' });
@@ -2196,17 +2200,17 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            rule: state.selectedHostIP,
+            rule: ip,
             reason: 'Manual exclusion from host inspector',
             enabled: true
           })
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
-          showToast(data.error || `Failed to exclude ${state.selectedHostIP} (HTTP ${res.status})`, 'error');
+          showToast(data.error || `Failed to exclude ${ip} (HTTP ${res.status})`, 'error');
           return;
         }
-        showToast(`Excluded ${state.selectedHostIP} from active monitoring`, 'info');
+        showToast(`Excluded ${ip} from active monitoring`, 'info');
       }
 
       await Promise.all([
@@ -2216,7 +2220,7 @@
         fetchHosts(state.currentPage),
         fetchAlerts(),
         fetchSummary(),
-        openHostDetailModal(state.selectedHostIP)
+        state.selectedHostIP === ip ? openHostDetailModal(ip) : null
       ]);
     } catch (e) {
       showToast(`Failed to update exclusion: ${e.message}`, 'error');
@@ -2225,13 +2229,14 @@
 
   async function handleDetailUnenroll() {
     if (!state.selectedHostIP) return;
-    if (!confirm(`Un-enroll host ${state.selectedHostIP} from active monitoring?`)) return;
+    const ip = state.selectedHostIP;
+    if (!confirm(`Un-enroll host ${ip} from active monitoring?`)) return;
 
     try {
-      const res = await apiFetch(`/api/hosts/${state.selectedHostIP}/enrollment`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/hosts/${ip}/enrollment`, { method: 'DELETE' });
       if (res.ok) {
-        showToast(`Host ${state.selectedHostIP} un-enrolled`, 'info');
-        closeHostDetailModal();
+        showToast(`Host ${ip} un-enrolled`, 'info');
+        if (state.selectedHostIP === ip) closeHostDetailModal();
         await Promise.all([
           fetchSubnetsMatrix(),
           fetchOutliers(),

@@ -14,6 +14,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 - Dashboard: a slow answer for an older search or page no longer replaces the newer one.
 - Dashboard: if you opened the dialog of a host and saved before its data was loaded, the host got the alias and the notes of the host that you opened before. The form is now empty and disabled until the data is loaded.
 - Dashboard: if the page of the host list that you see no longer exists, the dashboard shows the last page.
+- Dashboard: if you excluded a host and closed its dialog before the answer, the message said "Excluded null".
 
 ## 1.3.0
 
