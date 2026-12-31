@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -39,16 +41,20 @@ func TestHistoryErrorAnswerHasNoInternalData(t *testing.T) {
 			"No history: the request to InfluxDB failed (connection refused)", closed.URL},
 		{"user name in the URL", strings.Replace(closed.URL, "http://", "http://dbuser:dbpass@", 1),
 			"No history: the request to InfluxDB failed (connection refused)", "dbuser"},
-		{"unknown host name", "http://influxdb3.invalid:8181",
-			"No history: DINIS cannot find the address of the InfluxDB host", "influxdb3.invalid"},
-		{"wrong token", influx(401, `{"error": "internal-text"}`),
-			"No history: InfluxDB did not accept the token of DINIS (status 401)", "internal-text"},
+		{"invalid URL with a password", "http://dbuser:dbpass@127.0.0.1:81 81",
+			"No history: the URL of InfluxDB in the configuration of DINIS is not valid", "the URL of InfluxDB is not valid"},
+		{"no valid token", influx(401, `{"error": "internal-text"}`),
+			"No history: InfluxDB did not get a valid token from DINIS (status 401)", "internal-text"},
 		{"file limit", influx(500, "internal-text: exceeding the file limit"),
 			"No history: too many files for InfluxDB in this window. Select a shorter window.", "internal-text"},
 		{"other status", influx(502, "internal-text\nsecond line"),
 			"No history: InfluxDB returned an error (status 502)", `internal-text\nsecond line`},
 		{"not JSON", influx(200, "<html>internal-text</html>"),
 			"No history: DINIS cannot read the answer of InfluxDB", "invalid InfluxDB response"},
+		{"answer that stops in the middle", influx(200, `[{"bucket_s": 1`),
+			"No history: DINIS cannot read the answer of InfluxDB", "invalid InfluxDB response"},
+		{"long answer that is not HTTP", notHTTP(t),
+			"No history: the request to InfluxDB failed", "malformed HTTP response"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,6 +82,11 @@ func TestHistoryErrorAnswerHasNoInternalData(t *testing.T) {
 			if len(lines) != 1 || !strings.Contains(lines[0], tt.logged) || !strings.Contains(lines[0], "192.0.2.9") {
 				t.Errorf("expected one log line with the host and %q, got %q", tt.logged, lines)
 			}
+			for _, line := range lines {
+				if len(line) > maxLoggedHistoryError+100 {
+					t.Errorf("the log line has %d bytes", len(line))
+				}
+			}
 			if strings.Contains(logged.String(), "dbpass") {
 				t.Errorf("the log has the password of the URL: %s", logged.String())
 			}
@@ -83,22 +94,68 @@ func TestHistoryErrorAnswerHasNoInternalData(t *testing.T) {
 	}
 }
 
-// The request to InfluxDB stops after a time limit. The answer names this cause.
-func TestHistoryErrorAnswerForATimeout(t *testing.T) {
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancel()
-	q := influxdb.NewQuerier(influxdb.Config{URL: "http://192.0.2.1:8181", Bucket: "dinis"})
-	_, err := q.HostHistory(ctx, "192.0.2.9", 24*time.Hour, time.Hour)
-	if err == nil {
-		t.Fatal("expected an error after the time limit")
+// notHTTP starts a server that answers with a long line that is not HTTP.
+func notHTTP(t *testing.T) string {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := historyErrorAnswer(err), "No history: InfluxDB did not answer in time"; got != want {
-		t.Errorf("expected %q for %v, got %q", want, err, got)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 4096)) // the request
+			// No space: with one, the error of net/http has only the text before it
+			_, _ = conn.Write([]byte(strings.Repeat("internal-text", 200) + "\r\n\r\n"))
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + listener.Addr().String()
+}
+
+// The error of a host name that DNS does not know has the name and the address of the DNS
+// server. The test makes the error itself: it does not depend on the DNS of the computer.
+func TestHistoryErrorAnswerForAnUnknownHost(t *testing.T) {
+	err := &url.Error{Op: "Post", URL: "http://influxdb3.internal:8181", Err: &net.OpError{Op: "dial", Net: "tcp",
+		Err: &net.DNSError{Err: "no such host", Name: "influxdb3.internal", Server: "192.0.2.53:53", IsNotFound: true}}}
+	if got, want := historyErrorAnswer(err), "No history: DINIS cannot find the address of the InfluxDB host"; got != want {
+		t.Errorf("expected %q, got %q", want, got)
 	}
 }
 
-// A browser stops its request when the user selects another window. This is not an error of
-// InfluxDB, so the log gets no line.
+// The request to InfluxDB stops after a time limit, before the answer or in its middle. The
+// answer of DINIS names this cause.
+func TestHistoryErrorAnswerForATimeout(t *testing.T) {
+	release := make(chan struct{})
+	for _, start := range []string{"", `[{"bucket_s": 1`} {
+		influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if start != "" {
+				_, _ = w.Write([]byte(start))
+				_ = http.NewResponseController(w).Flush()
+			}
+			<-release
+		}))
+		defer influx.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		q := influxdb.NewQuerier(influxdb.Config{URL: influx.URL, Bucket: "dinis"})
+		_, err := q.HostHistory(ctx, "192.0.2.9", 24*time.Hour, time.Hour)
+		if err == nil {
+			t.Error("expected an error after the time limit")
+			continue // not Fatal: the servers stop only after close(release)
+		}
+		if got, want := historyErrorAnswer(err), "No history: InfluxDB did not answer in time"; got != want {
+			t.Errorf("answer that starts with %q: expected %q for %v, got %q", start, want, err, got)
+		}
+	}
+	close(release)
+}
+
+// A client can close its connection while InfluxDB works, for example when the user closes
+// the page. This is not an error of InfluxDB, so the log gets no line.
 func TestHistoryRequestThatTheClientStopsIsNotLogged(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()

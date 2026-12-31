@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,9 @@ func NewQuerier(cfg Config) *Querier {
 		client: &http.Client{Timeout: 30 * time.Second},
 	}
 }
+
+// ErrInvalidURL is the error of a query when DINIS cannot use the URL of InfluxDB.
+var ErrInvalidURL = errors.New("the URL of InfluxDB is not valid")
 
 // StatusError is an answer of InfluxDB with a status that is not 200. Text is the start of
 // its body. The body can also come from another server (a proxy, a wrong URL), so Text is
@@ -55,7 +59,7 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 	body, _ := json.Marshal(map[string]string{"db": q.db, "q": sql, "format": "json"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, q.url+"/api/v3/query_sql", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, ErrInvalidURL // the error of net/http has the URL with its password
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if q.token != "" {
