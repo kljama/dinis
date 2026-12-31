@@ -8,9 +8,12 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ### Before you update
 
-- **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** make sure that the proxy sends the address of the client in `X-Forwarded-For`. If it sends a different text in place of the address (for example `unknown`), DINIS now refuses the request. Refer to [Security](README.md#security).
-- **If you changed the network in `docker-compose.yml`:** `git pull` stops because of your change. Remove it with `git checkout docker-compose.yml` (this removes all your changes in this file), and set `DINIS_SUBNET` in `.env` to your network. Refer to [Network of the containers](README.md#network-of-the-containers).
-- In all other cases, no change is necessary. Your `.env` stays valid.
+- **If you use your own reverse proxy:** DINIS now reads `X-Forwarded-For` from the end. If you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all users in these two cases. Without it, all users can become one client for the [limits](README.md#limits-for-one-client).
+  - Two or more proxies are in a row: add the address of each proxy to `DINIS_TRUSTED_PROXIES`, not only the last one.
+  - The proxy sends a different text in place of the address (for example `unknown`): change the proxy, so that it sends the address of the client. Refer to [Security](README.md#security).
+- **If you changed `docker-compose.yml`:** this version also changes the file, and `git pull` stops. Copy your file, for example to `my-docker-compose.yml`. Run `git checkout docker-compose.yml`, which removes your changes, and then do the update. Put your changes in `docker-compose.override.yml`: an update does not change that file.
+  - If you changed the network, set `DINIS_SUBNET` in `.env` in place of that change. A value of `DINIS_TRUSTED_PROXIES` in `.env` must contain this network. Refer to [Network of the containers](README.md#network-of-the-containers).
+- Your `.env` stays valid. With the Nginx of the Compose stack and no changed files, no other step is necessary.
 
 ### Added
 
