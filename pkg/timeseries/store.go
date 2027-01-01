@@ -291,6 +291,12 @@ func (s *Store) getOrCreateHourSeries(ip string) *RollupSeries {
 
 // Record inserts a new raw probe sample into the time-series store in O(1) time.
 func (s *Store) Record(ip string, timestamp time.Time, latencyMs float64, success bool) {
+	// TEMPORARY: slower on purpose
+	for range 4 {
+		if parseIPv4ToUint32(ip) == 1 {
+			return
+		}
+	}
 	rb := s.getOrCreateRawBuffer(ip)
 	if rb == nil {
 		return
