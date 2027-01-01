@@ -19,6 +19,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 - If the setup of the database fails or InfluxDB refuses it, the log shows the answer in quotes, in one line, and not more than 300 bytes of it. Before, a line break in the answer started a new line, which could look like a line of DINIS.
 - The README has the steps to change the token of your own InfluxDB, which is not a part of the Compose stack.
 - A configuration with large CIDR blocks needs much less memory and time. Before, DINIS made the list of all addresses of each block at each change of the targets and at each import, also where it needed only the number of addresses.
+- The time to check a host against the exclusion rules does not grow with the number of CIDR rules. Before, DINIS compared each host with each CIDR rule, and an import with many hosts and many CIDR rules made all other changes wait for minutes.
 
 ## 1.5.0
 
