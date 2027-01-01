@@ -10,10 +10,10 @@ import (
 
 const (
 	// maxNameLen is the maximum length of a one-line name, in characters: the alias of a
-	// host, the description of a CIDR, and the name in an acknowledgement.
+	// host and the description of a CIDR.
 	maxNameLen = 255
-	// maxTextLen is the maximum length of a free text, in characters: the notes of a host,
-	// the reason of an exclusion rule, and the note of an acknowledgement.
+	// maxTextLen is the maximum length of a free text, in characters: the notes of a host
+	// and the reason of an exclusion rule.
 	maxTextLen = 2000
 )
 
@@ -63,17 +63,4 @@ func checkText(subject, s string) error {
 func writeTextError(w http.ResponseWriter, err error) {
 	msg := err.Error()
 	writeError(w, http.StatusBadRequest, strings.ToUpper(msg[:1])+msg[1:])
-}
-
-// checkAcknowledgement checks the two text fields of an acknowledgement: the name of the
-// person (ackBy) and the note. It returns the name as a one-line name.
-func checkAcknowledgement(ackBy, note string) (string, error) {
-	name, err := checkName("the name (ackBy) is", ackBy)
-	if err != nil {
-		return "", err
-	}
-	if err := checkText("the note is", note); err != nil {
-		return "", err
-	}
-	return name, nil
 }

@@ -33,8 +33,6 @@ type SubnetMatrixCell struct {
 	Status        string  `json:"status"`    // "UP", "DOWN", "EXCLUDED", "PENDING"
 	LatencyMs     float64 `json:"latencyMs"`
 	PacketLossPct float64 `json:"packetLossPct"`
-	AlertActive   bool    `json:"alertActive"`
-	AlertAck      bool    `json:"alertAck"`
 	Alias         string  `json:"alias,omitempty"`
 }
 

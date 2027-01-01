@@ -485,30 +485,6 @@ func TestLoadOlderFileGetsDefaultsForNewSettings(t *testing.T) {
 	}
 }
 
-func TestAlertStateFile(t *testing.T) {
-	dir := t.TempDir()
-	st, err := NewStore(filepath.Join(dir, "dinis.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	if want := filepath.Join(dir, "dinis.alerts.json"); st.AlertStatePath() != want {
-		t.Errorf("expected alert state path %s, got %s", want, st.AlertStatePath())
-	}
-
-	var v map[string]int
-	if ok, err := st.LoadAlertState(&v); err != nil || ok {
-		t.Fatalf("expected no saved state yet, got ok=%v err=%v", ok, err)
-	}
-	if err := st.SaveAlertState(map[string]int{"active": 2}); err != nil {
-		t.Fatalf("save failed: %v", err)
-	}
-	if ok, err := st.LoadAlertState(&v); err != nil || !ok || v["active"] != 2 {
-		t.Fatalf("expected saved state back, got ok=%v err=%v v=%v", ok, err, v)
-	}
-}
-
 func TestDownStateFile(t *testing.T) {
 	dir := t.TempDir()
 	st, err := NewStore(filepath.Join(dir, "dinis.json"))

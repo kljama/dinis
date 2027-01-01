@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"dinis/pkg/alerts"
 	"dinis/pkg/pinger"
+	"dinis/pkg/store"
 )
 
 func TestRequestLimit(t *testing.T) {
@@ -130,7 +130,7 @@ func TestLargeRequestsHaveALimit(t *testing.T) {
 		{"POST", "/api/config/preview", true},
 		{"GET", "/api/summary", false},
 		{"GET", "/api/subnets/matrix", false},
-		{"GET", "/api/alerts", false},
+		{"GET", "/api/cidrs", false},
 		{"GET", "/metrics", false},
 		{"GET", "/health", false},
 		{"GET", "/", false},
@@ -550,40 +550,32 @@ func TestSnapshotAfterAChangeIsNew(t *testing.T) {
 	close(finish)
 }
 
-// The dashboard requests the alerts when it gets an event. The cache must then not have the list
-// from before the event: the dashboard would show it until the next event.
-func TestAlertListIsNewWhenTheEventIsSent(t *testing.T) {
+// The dashboard requests the heatmap when it gets an event. The cache must then not have the
+// heatmap from before the event: the dashboard would show it until the next request.
+func TestSnapshotIsNewWhenTheEventIsSent(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
-	list := func() string {
+	const ip = "192.0.2.5"
+	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: ip + "/32", Enabled: true})
+	coord.RebuildTargetList()
+	matrix := func() string {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/api/alerts", nil))
-		return strings.TrimSpace(rec.Body.String())
+		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/api/subnets/matrix", nil))
+		return rec.Body.String()
 	}
-	// No event goes out while the test has this lock
+	cell := `"ip":"` + ip + `","hostIndex":5,"status":`
+	if got := matrix(); !strings.Contains(got, cell+`"PENDING"`) {
+		t.Fatalf("before the probes: %s", got)
+	}
+	coord.pinger.PingSingle(context.Background(), ip)
+	coord.pinger.PingSingle(context.Background(), ip)
+	if got := matrix(); !strings.Contains(got, cell+`"DOWN"`) {
+		t.Errorf("after the host is DOWN: %s", got)
+	}
+
+	// The event waits for this lock, and only if there is a client
 	coord.broadcastMu.Lock()
 	defer coord.broadcastMu.Unlock()
-
-	const ip = "192.0.2.5"
-	if got := list(); got != "[]" {
-		t.Fatalf("no alerts: %s", got)
-	}
-	coord.alerts.Trigger(ip, "", "192.0.2.0/24", "timeout")
-	if got := list(); !strings.Contains(got, ip) {
-		t.Errorf("after a new alert: %s", got)
-	}
-	if _, err := coord.alerts.Acknowledge(ip, "marko", ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := list(); !strings.Contains(got, "marko") {
-		t.Errorf("after the acknowledgement: %s", got)
-	}
-	coord.alerts.Resolve(ip, alerts.ResolveRecovered)
-	if got := list(); got != "[]" {
-		t.Errorf("after the end of the alert: %s", got)
-	}
-
-	// The event waits for the lock only if there is a client
 	coord.clientsMu.Lock()
 	coord.sseClients[make(chan []byte, 10)] = true
 	coord.clientsMu.Unlock()

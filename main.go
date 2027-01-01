@@ -278,7 +278,7 @@ func main() {
 	// the setting. Zero keeps the saved setting.
 	server.OverrideMaxMetricHosts(st, *maxMetricHostsFlag)
 
-	// Initialize coordinator (ICMP Engine, Alerts, CIDR manager)
+	// Initialize coordinator (ICMP Engine, CIDR manager)
 	coord := server.NewCoordinator(st)
 
 	// Wire optional InfluxDB exporter

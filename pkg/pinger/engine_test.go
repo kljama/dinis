@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -170,66 +171,6 @@ func TestEngineMinMaxAvgLatencyProgression(t *testing.T) {
 	engine.applyResult(h, PingResult{Success: false, Error: "Request timeout"})
 	if h.AvgLatencyMs != 25.0 {
 		t.Fatalf("expected avg=25 (mean of 20, 50 and 5), got %f", h.AvgLatencyMs)
-	}
-}
-
-func TestEngineBeforeStateChangeHook(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.FailThreshold = 1
-	engine := NewEngine(cfg)
-
-	hosts := map[string]*HostState{
-		"127.0.0.1": {
-			IP:     "127.0.0.1",
-			CIDR:   "127.0.0.1/32",
-			Status: StatusPending,
-		},
-	}
-	engine.SetHosts(hosts)
-
-	var beforeCalled, afterCalled bool
-	var beforeOldStatus, beforeNewStatus HostStatus
-	var observedAlertInAfter bool
-
-	engine.BeforeStateChange = func(host *HostState, oldStatus, newStatus HostStatus) {
-		beforeCalled = true
-		beforeOldStatus = oldStatus
-		beforeNewStatus = newStatus
-		if newStatus == StatusUp {
-			host.AlertActive = false
-			host.AlertID = "custom-id"
-		}
-	}
-
-	engine.OnStateChange = func(host *HostState, oldStatus, newStatus HostStatus) {
-		afterCalled = true
-		if host.AlertID == "custom-id" {
-			observedAlertInAfter = true
-		}
-	}
-
-	// 1st probe: Pending -> Up
-	res := engine.PingSingle(context.Background(), "127.0.0.1")
-	if !res.Success {
-		t.Fatalf("expected probe success")
-	}
-
-	if !beforeCalled {
-		t.Errorf("expected BeforeStateChange to be called")
-	}
-	if beforeOldStatus != StatusPending || beforeNewStatus != StatusUp {
-		t.Errorf("expected Pending->Up, got %v->%v", beforeOldStatus, beforeNewStatus)
-	}
-	if !afterCalled {
-		t.Errorf("expected OnStateChange to be called")
-	}
-	if !observedAlertInAfter {
-		t.Errorf("expected mutations from BeforeStateChange to be visible in OnStateChange")
-	}
-
-	h, ok := engine.GetHost("127.0.0.1")
-	if !ok || h.AlertID != "custom-id" {
-		t.Errorf("expected GetHost to return canonical state updated by BeforeStateChange, got %+v", h)
 	}
 }
 
@@ -790,20 +731,16 @@ func TestScheduleFailingHostsCannotStarveHealthyHosts(t *testing.T) {
 	}
 }
 
-// applyProbe applies a probe result as probeAndApply does, including the BeforeStateChange hook.
+// applyProbe applies a probe result as probeAndApply does.
 func applyProbe(e *Engine, ip string, success bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	h := e.hosts[ip]
-	old := h.Status
 	res := PingResult{IP: ip, Success: success, LatencyMs: 1, Error: "Request timeout"}
 	if success {
 		res.Error = ""
 	}
 	e.applyResult(h, res)
-	if h.Status != old && e.BeforeStateChange != nil {
-		e.BeforeStateChange(h, old, h.Status)
-	}
 }
 
 func TestRecoveryThreshold(t *testing.T) {
@@ -847,32 +784,137 @@ func TestNormalizeConfigRecoveryThreshold(t *testing.T) {
 	}
 }
 
-// A target-list rebuild built before a status change must not overwrite the alert flags
-// that the status change set.
-func TestStaleTargetListKeepsAlertFlags(t *testing.T) {
+// A target-list rebuild built before a status change must not overwrite the start of the
+// outage that the status change set.
+func TestStaleTargetListKeepsDownSince(t *testing.T) {
 	e := NewEngine(DefaultConfig())
 	ip := "10.0.0.1"
 	e.SetHosts(map[string]*HostState{ip: {IP: ip, Status: StatusUp}})
-	e.BeforeStateChange = func(h *HostState, o, n HostStatus) {
-		if n == StatusDown {
-			h.AlertActive, h.AlertID = true, "alt-1"
-		}
-	}
 	stale := map[string]*HostState{ip: {IP: ip, Status: StatusUp, Alias: "core"}}
 
 	applyProbe(e, ip, false)
 	applyProbe(e, ip, false)
+	down, _ := e.GetHost(ip)
 	e.SetTargetsAndIntervals(stale, nil)
 
 	h, _ := e.GetHost(ip)
-	if h.Status != StatusDown || !h.AlertActive || h.AlertID != "alt-1" {
-		t.Fatalf("expected DOWN with its alert flags, got status=%s alertActive=%v id=%q", h.Status, h.AlertActive, h.AlertID)
+	if h.Status != StatusDown || h.DownSince == nil || h.DownSince != down.DownSince {
+		t.Fatalf("expected DOWN with its start, got status=%s downSince=%v", h.Status, h.DownSince)
 	}
 	if h.Alias != "core" {
 		t.Fatalf("expected the metadata of the new target list, got alias %q", h.Alias)
 	}
-	if s := e.GetSummary(); s.AlertsActive != 1 {
-		t.Fatalf("expected 1 active alert in the summary, got %d", s.AlertsActive)
+	if s := e.GetSummary(); s.DownCount != 1 {
+		t.Fatalf("expected 1 DOWN host in the summary, got %d", s.DownCount)
+	}
+}
+
+// DownSince is set when a host becomes DOWN, stays while it is DOWN and ends with a
+// recovery or an exclusion.
+func TestDownSinceFollowsTheStatus(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FailThreshold = 2
+	cfg.RecoveryThreshold = 2
+	e := NewEngine(cfg)
+	ip := "10.0.0.1"
+	e.SetHosts(map[string]*HostState{ip: {IP: ip, Status: StatusPending}})
+	since := func() *time.Time {
+		t.Helper()
+		h, _ := e.GetHost(ip)
+		down := e.DownSince()
+		if (h.Status == StatusDown) != (h.DownSince != nil) || (h.DownSince != nil) != (len(down) == 1) {
+			t.Fatalf("status %s, downSince %v, DownSince() %v", h.Status, h.DownSince, down)
+		}
+		if h.DownSince != nil && (!h.DownSince.Equal(*h.LastStateChange) || !down[ip].Equal(*h.DownSince)) {
+			t.Fatalf("downSince %v, lastStateChange %v, DownSince() %v", h.DownSince, h.LastStateChange, down)
+		}
+		return h.DownSince
+	}
+
+	applyProbe(e, ip, false)
+	if since() != nil {
+		t.Fatal("DOWN after one failed probe")
+	}
+	before := time.Now()
+	applyProbe(e, ip, false)
+	start := since()
+	if start == nil || start.Before(before) || start.After(time.Now()) {
+		t.Fatalf("start of the outage %v", start)
+	}
+	// Failed probes and one reply (the threshold is 2) keep the start
+	for _, reply := range []bool{false, true, false} {
+		applyProbe(e, ip, reply)
+		if since() != start {
+			t.Fatal("the start of the outage changed")
+		}
+	}
+	applyProbe(e, ip, true)
+	applyProbe(e, ip, true)
+	if since() != nil {
+		t.Fatal("downSince after the recovery")
+	}
+
+	applyProbe(e, ip, false)
+	applyProbe(e, ip, false)
+	if next := since(); next == nil || next == start {
+		t.Fatalf("expected a new start, got %v", next)
+	}
+	e.SetHosts(map[string]*HostState{ip: {IP: ip, Status: StatusExcluded, IsExcluded: true}})
+	if since() != nil {
+		t.Fatal("downSince of an excluded host")
+	}
+}
+
+// A reader never sees a DOWN host without the start of its outage, or an UP host with one,
+// while probes change the status.
+func TestDownSinceIsConsistentWhileTheStatusChanges(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FailThreshold = 1
+	cfg.RecoveryThreshold = 1
+	e := NewEngine(cfg)
+	hosts := loopbackHosts(20, "127.0.0.0/24")
+	var ips []string
+	for ip := range hosts {
+		ips = append(ips, ip)
+	}
+	e.SetHosts(hosts)
+
+	stop := make(chan struct{})
+	var writers, readers sync.WaitGroup
+	for w := range 4 {
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			for i := range 2000 {
+				applyProbe(e, ips[(w+i)%len(ips)], i%2 == 0)
+			}
+		}()
+	}
+	var wrong atomic.Int64
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				for _, h := range e.GetAllHosts() {
+					if (h.Status == StatusDown) != (h.DownSince != nil) {
+						wrong.Add(1)
+					}
+				}
+				e.DownSince()
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		}()
+	}
+	writers.Wait()
+	close(stop)
+	readers.Wait()
+	if n := wrong.Load(); n > 0 {
+		t.Fatalf("%d reads of a host whose downSince does not fit its status", n)
 	}
 }
 
@@ -881,7 +923,7 @@ func TestPingSingleDoesNotChangeExcludedHost(t *testing.T) {
 	ip := "127.0.0.1"
 	e.SetHosts(map[string]*HostState{ip: {IP: ip, Status: StatusExcluded, IsExcluded: true}})
 	changed := false
-	e.BeforeStateChange = func(*HostState, HostStatus, HostStatus) { changed = true }
+	e.OnStateChange = func(*HostState, HostStatus, HostStatus) { changed = true }
 
 	res := e.PingSingle(context.Background(), ip)
 	h, _ := e.GetHost(ip)
@@ -1205,32 +1247,6 @@ func TestSampleCarriesSendTime(t *testing.T) {
 	e.UpdateConfig(cfg)
 	if g := e.GetTimeseriesStore().RollupGrace(); g != 6*time.Second {
 		t.Fatalf("expected the rollup grace to follow the timeout, got %v", g)
-	}
-}
-
-func TestEngineSetHostAlertAckChecksStatusAndID(t *testing.T) {
-	e := NewEngine(DefaultConfig())
-	now := time.Now()
-	e.SetHosts(map[string]*HostState{
-		"10.0.0.1": {IP: "10.0.0.1", Status: StatusDown, AlertActive: true, AlertID: "alt-2"},
-		"10.0.0.2": {IP: "10.0.0.2", Status: StatusUp, AlertActive: false},
-	})
-
-	// Mismatched alert ID must be rejected
-	if e.SetHostAlertAck("10.0.0.1", "alt-1", "Alice", "old", &now) {
-		t.Fatal("expected stale alert ID ack to be rejected")
-	}
-	// Recovered UP host must be rejected
-	if e.SetHostAlertAck("10.0.0.2", "alt-1", "Alice", "old", &now) {
-		t.Fatal("expected ack on UP host to be rejected")
-	}
-	// Matching DOWN host and alert ID must succeed
-	if !e.SetHostAlertAck("10.0.0.1", "alt-2", "Alice", "valid", &now) {
-		t.Fatal("expected matching DOWN host and alert ID ack to succeed")
-	}
-	h, _ := e.GetHost("10.0.0.1")
-	if !h.AlertAcknowledged || h.AlertAckBy != "Alice" || h.AlertAckNote != "valid" {
-		t.Fatalf("unexpected host state after ack: %+v", h)
 	}
 }
 

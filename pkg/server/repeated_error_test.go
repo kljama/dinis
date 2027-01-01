@@ -112,7 +112,7 @@ func TestRepeatedErrorFromManyGoroutines(t *testing.T) {
 	})
 }
 
-// An error each 5 seconds for one hour, as for the alert state while the disk is full: 720
+// An error each 5 seconds for one hour, as for the state file while the disk is full: 720
 // errors give one line and then a maximum of one line each minute. The numbers of the lines
 // give all errors.
 func TestRepeatedErrorCountsEachError(t *testing.T) {

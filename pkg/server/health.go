@@ -154,9 +154,6 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	m.value("dinis_hosts", float64(sum.DownCount), "status", "down")
 	m.value("dinis_hosts", float64(sum.PendingCount), "status", "pending")
 	m.value("dinis_hosts", float64(sum.ExcludedCount), "status", "excluded")
-	m.header("dinis_alerts", "gauge", "Active alerts by state.")
-	m.value("dinis_alerts", float64(sum.AlertsUnack), "state", "firing")
-	m.value("dinis_alerts", float64(sum.AlertsActive-sum.AlertsUnack), "state", "acknowledged")
 	m.gauge("dinis_probe_rate_per_second", "Planned probes per second for all scheduled hosts.", sum.PacketsPerSec)
 
 	st := c.pinger.Stats()

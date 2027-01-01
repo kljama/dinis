@@ -133,8 +133,7 @@ type Store struct {
 	lockFile *os.File
 	data     StoreData
 
-	alertMu sync.Mutex // serializes writes of the alert state file
-	downMu  sync.Mutex // serializes writes of the state file
+	downMu sync.Mutex // serializes writes of the state file
 }
 
 // NewStore initializes or loads the persistent store from the specified file path.
@@ -362,39 +361,6 @@ func writeFileAtomic(path string, raw []byte) error {
 	}
 
 	return nil
-}
-
-// AlertStatePath returns the file that holds alert state, next to the data file
-// (data/dinis.json -> data/dinis.alerts.json).
-func (s *Store) AlertStatePath() string {
-	return strings.TrimSuffix(s.filePath, filepath.Ext(s.filePath)) + ".alerts.json"
-}
-
-// LoadAlertState decodes the saved alert state into v. It reports false if none has been
-// saved yet.
-func (s *Store) LoadAlertState(v interface{}) (bool, error) {
-	raw, err := os.ReadFile(s.AlertStatePath())
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("failed to read alert state %s: %w", s.AlertStatePath(), err)
-	}
-	if err := json.Unmarshal(raw, v); err != nil {
-		return false, fmt.Errorf("failed to parse alert state %s: %w", s.AlertStatePath(), err)
-	}
-	return true, nil
-}
-
-// SaveAlertState writes v as the alert state file. It does not touch the main data file.
-func (s *Store) SaveAlertState(v interface{}) error {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Errorf("failed to encode alert state: %w", err)
-	}
-	s.alertMu.Lock()
-	defer s.alertMu.Unlock()
-	return writeFileAtomic(s.AlertStatePath(), raw)
 }
 
 // DownStatePath returns the file that holds the DOWN hosts, next to the data file

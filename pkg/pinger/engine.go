@@ -41,6 +41,7 @@ type HostState struct {
 	LastSeen             *time.Time `json:"lastSeen"`
 	LastChecked          *time.Time `json:"lastChecked"`
 	LastStateChange      *time.Time `json:"lastStateChange"`
+	DownSince            *time.Time `json:"downSince,omitempty"` // when the host became DOWN; only a DOWN host has it
 	LatencyHistory       []float64  `json:"latencyHistory"`
 	IsExcluded           bool       `json:"isExcluded"`
 	ExclusionReason      string     `json:"exclusionReason"`
@@ -48,13 +49,6 @@ type HostState struct {
 	DiscoveredAt         *time.Time `json:"discoveredAt,omitempty"`
 	LastDiscovered       *time.Time `json:"lastDiscovered,omitempty"`
 	IsStatic             bool       `json:"isStatic"`
-	AlertActive          bool       `json:"alertActive"`
-	AlertID              string     `json:"alertId"`
-	AlertAcknowledged    bool       `json:"alertAcknowledged"`
-	AlertAckBy           string     `json:"alertAckBy"`
-	AlertAckNote         string     `json:"alertAckNote"`
-	AlertAckAt           *time.Time `json:"alertAckAt"`
-	AlertStartedAt       *time.Time `json:"alertStartedAt"`
 	LastError            string     `json:"lastError"`
 }
 
@@ -104,11 +98,8 @@ type CycleSummary struct {
 	SubnetCapacity int       `json:"subnetCapacity"`
 	UpCount        int       `json:"upCount"`
 	DownCount      int       `json:"downCount"`
-	AckCount       int       `json:"ackCount"`
 	PendingCount   int       `json:"pendingCount"`
 	ExcludedCount  int       `json:"excludedCount"`
-	AlertsActive   int       `json:"alertsActive"`
-	AlertsUnack    int       `json:"alertsUnack"`
 	AvgLatencyMs   float64   `json:"avgLatencyMs"`
 	PacketsPerSec  float64   `json:"packetsPerSec"`
 	PacedDelayMs   float64   `json:"pacedDelayMs"`
@@ -160,11 +151,10 @@ type Engine struct {
 	localErrorLogged atomic.Int64
 
 	// Callbacks
-	BeforeStateChange func(host *HostState, oldStatus, newStatus HostStatus)
-	OnHostUpdated     func(host *HostState)
-	OnStateChange     func(host *HostState, oldStatus, newStatus HostStatus)
-	OnProbeRecorded   func(ip, alias, subnet string, latencyMs float64, success bool, ts time.Time)
-	betweenBatches    func() // for a test: runs while copyHosts does not hold the lock
+	OnHostUpdated   func(host *HostState)
+	OnStateChange   func(host *HostState, oldStatus, newStatus HostStatus)
+	OnProbeRecorded func(ip, alias, subnet string, latencyMs float64, success bool, ts time.Time)
+	betweenBatches  func() // for a test: runs while copyHosts does not hold the lock
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -288,21 +278,15 @@ func (e *Engine) SetTargetsAndIntervals(hosts map[string]*HostState, subnetInter
 			oldH.IsStatic = newH.IsStatic
 			if newH.IsExcluded {
 				oldH.Status = StatusExcluded
-				oldH.AlertActive = false
-				oldH.AlertAcknowledged = false
-				oldH.AlertID = ""
-				oldH.AlertAckBy = ""
-				oldH.AlertAckNote = ""
-				oldH.AlertAckAt = nil
-				oldH.AlertStartedAt = nil
+				oldH.DownSince = nil
 			} else if oldH.Status == StatusExcluded {
 				oldH.Status = StatusPending
 				oldH.ConsecutiveFails = 0
 				oldH.ConsecutiveSuccesses = 0
 			}
-			// The alert fields of a monitored host are not taken from the new state: the probes
-			// keep them current (BeforeStateChange, SetHostAlertState), and the new state can
-			// be older than a status change that happened while it was built.
+			// DownSince of a monitored host is not taken from the new state: the probes keep
+			// it current, and the new state can be older than a status change that happened
+			// while it was built.
 
 			newMap[ip] = oldH
 		} else {
@@ -473,17 +457,6 @@ func (e *Engine) GetSummary() CycleSummary {
 
 		if !h.IsExcluded {
 			probesPerSec += 1 / e.probeIntervalUnsafe(h).Seconds()
-			if h.Status == StatusDown {
-				if h.AlertAcknowledged {
-					summary.AckCount++
-				}
-				if h.AlertActive {
-					summary.AlertsActive++
-					if !h.AlertAcknowledged {
-						summary.AlertsUnack++
-					}
-				}
-			}
 		}
 	}
 
@@ -501,36 +474,17 @@ func (e *Engine) GetSummary() CycleSummary {
 	return summary
 }
 
-// SetHostAlertState updates the alert properties for a host.
-func (e *Engine) SetHostAlertState(ip string, active bool, id string, ack bool, ackBy, ackNote string, ackAt, startedAt *time.Time) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if h, ok := e.hosts[ip]; ok {
-		h.AlertActive = active
-		h.AlertID = id
-		h.AlertAcknowledged = ack
-		h.AlertAckBy = ackBy
-		h.AlertAckNote = ackNote
-		h.AlertAckAt = ackAt
-		h.AlertStartedAt = startedAt
+// DownSince returns the DOWN hosts and the time since which each of them is DOWN.
+func (e *Engine) DownSince() map[string]time.Time {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	down := make(map[string]time.Time)
+	for ip, h := range e.hosts {
+		if h.Status == StatusDown && h.DownSince != nil {
+			down[ip] = *h.DownSince
+		}
 	}
-}
-
-// SetHostAlertAck marks a host's active alert as acknowledged only if the host is still
-// DOWN with the matching alert ID, preventing a late acknowledgement from overwriting a
-// recovered host or a newer outage.
-func (e *Engine) SetHostAlertAck(ip, alertID, ackBy, ackNote string, ackAt *time.Time) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	h, ok := e.hosts[ip]
-	if !ok || h.Status != StatusDown || !h.AlertActive || h.AlertID != alertID {
-		return false
-	}
-	h.AlertAcknowledged = true
-	h.AlertAckBy = ackBy
-	h.AlertAckNote = ackNote
-	h.AlertAckAt = ackAt
-	return true
+	return down
 }
 
 // TriggerSweep makes the dispatcher pick up schedule changes immediately. New hosts are
@@ -708,9 +662,6 @@ func (e *Engine) probeAndApply(job probeJob) {
 	}
 	e.lastProbe.Store(time.Now().UnixNano())
 
-	if statusChanged && e.BeforeStateChange != nil {
-		e.BeforeStateChange(h, oldStatus, newStatus)
-	}
 	e.schedDoneUnsafe(job.ip, h)
 
 	cpy := *h
@@ -754,12 +705,7 @@ func (e *Engine) PingSingle(ctx context.Context, ip string) PingResult {
 	if exists {
 		oldStatus = h.Status
 		e.applyStatus(h, res, time.Now())
-		if h.Status != oldStatus {
-			statusChanged = true
-			if e.BeforeStateChange != nil {
-				e.BeforeStateChange(h, oldStatus, h.Status)
-			}
-		}
+		statusChanged = h.Status != oldStatus
 		cpy := *h
 		cpy.LatencyHistory = append([]float64(nil), h.LatencyHistory...)
 		updatedHost = &cpy
@@ -848,11 +794,12 @@ func (e *Engine) applyStatus(h *HostState, res PingResult, now time.Time) {
 		h.LastSeen = &now
 
 		// A DOWN host is UP again only after RecoveryThreshold replies in sequence, so a host
-		// with intermittent loss does not start a new alert for each lost probe.
+		// with intermittent loss does not start a new outage for each lost probe.
 		recovered := h.Status != StatusDown || h.ConsecutiveSuccesses >= e.config.RecoveryThreshold
 		if h.Status != StatusUp && recovered {
 			h.Status = StatusUp
 			h.LastStateChange = &now
+			h.DownSince = nil
 		}
 		return
 	}
@@ -862,6 +809,7 @@ func (e *Engine) applyStatus(h *HostState, res PingResult, now time.Time) {
 	if h.ConsecutiveFails >= e.config.FailThreshold && h.Status != StatusDown {
 		h.Status = StatusDown
 		h.LastStateChange = &now
+		h.DownSince = &now
 	}
 }
 

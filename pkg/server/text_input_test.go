@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"dinis/pkg/alerts"
 	"dinis/pkg/store"
 )
 
@@ -116,10 +115,6 @@ func TestTextFieldsHaveLengthLimits(t *testing.T) {
 		{"description of a new CIDR", http.MethodPost, "/api/cidrs", `{"cidr":"192.0.2.0/30","description":"` + longName + `"}`},
 		{"description of a CIDR", http.MethodPut, "/api/cidrs", `{"cidr":"127.0.0.1/32","description":"` + longName + `"}`},
 		{"reason of an exclusion rule", http.MethodPost, "/api/exclusions", `{"rule":"192.0.2.9","reason":"` + longText + `"}`},
-		{"name in an acknowledgement", http.MethodPost, "/api/alerts/acknowledge", `{"ip":"127.0.0.1","ackBy":"` + longName + `"}`},
-		{"note of an acknowledgement", http.MethodPost, "/api/alerts/acknowledge", `{"ip":"127.0.0.1","ackBy":"NOC","note":"` + longText + `"}`},
-		{"name in an acknowledgement of all alerts", http.MethodPost, "/api/alerts/acknowledge-all", `{"ackBy":"` + longName + `"}`},
-		{"note of an acknowledgement of all alerts", http.MethodPost, "/api/alerts/acknowledge-all", `{"ackBy":"NOC","note":"` + longText + `"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,40 +133,6 @@ func TestTextFieldsHaveLengthLimits(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// The name in an acknowledgement is one line of text, as an alias. The note is a free text:
-// it keeps its line breaks.
-func TestAcknowledgementNameIsOneLine(t *testing.T) {
-	srv, coord, cleanup := setupTestServer(t)
-	defer cleanup()
-	coord.alerts.Trigger("192.0.2.77", "", "192.0.2.77/32", "Request timeout")
-	coord.alerts.Trigger("192.0.2.78", "", "192.0.2.78/32", "Request timeout")
-
-	rec := serve(srv, http.MethodPost, "/api/alerts/acknowledge",
-		jsonBody(t, "ip", "192.0.2.77", "ackBy", " NOC\tAdmin\n", "note", "line 1\nline 2"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var one alerts.Alert
-	if err := json.Unmarshal(rec.Body.Bytes(), &one); err != nil {
-		t.Fatal(err)
-	}
-	if one.AcknowledgedBy != "NOC Admin" || one.AckNote != "line 1\nline 2" {
-		t.Errorf("expected the name %q and the note with its line break, got %q and %q", "NOC Admin", one.AcknowledgedBy, one.AckNote)
-	}
-
-	rec = serve(srv, http.MethodPost, "/api/alerts/acknowledge-all", jsonBody(t, "ackBy", "Night\r\nshift", "note", "all"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var all []alerts.Alert
-	if err := json.Unmarshal(rec.Body.Bytes(), &all); err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 1 || all[0].IP != "192.0.2.78" || all[0].AcknowledgedBy != "Night shift" {
-		t.Errorf("expected the other alert with the name %q, got %+v", "Night shift", all)
 	}
 }
 

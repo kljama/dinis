@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -352,28 +353,92 @@ func TestManyRequestsThatCannotBeSavedWriteTwoLines(t *testing.T) {
 	}
 }
 
-// DINIS tries to save the alert state again each 5 seconds until a save works. While the
-// saves fail, it does not write a line for each try. The last try is at the stop of DINIS,
-// and the log then has the number of all tries.
-func TestAlertStateThatCannotBeSavedWritesTwoLines(t *testing.T) {
+// DINIS tries to save the state of the DOWN hosts again each 5 seconds until a save works.
+// While the saves fail, it does not write a line for each try. The last try is at the stop
+// of DINIS, and the log then has the number of all tries.
+func TestDownStateThatCannotBeSavedWritesTwoLines(t *testing.T) {
 	_, coord, dataPath := newServerWithDataFile(t)
 	logged := captureLog(t)
-	if err := os.Mkdir(strings.TrimSuffix(dataPath, ".json")+".alerts.json.tmp", 0755); err != nil {
+	if err := os.Mkdir(statePath(dataPath)+".tmp", 0755); err != nil {
 		t.Fatal(err)
 	}
-	coord.alerts.Trigger("192.0.2.5", "", "192.0.2.0/28", "timeout")
+	failTwice(coord, "192.0.2.5")
 	for range 10 {
-		coord.saveAlertState()
+		coord.saveDownState()
 	}
-	if got := logged.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "[DINIS] Error saving alert state: ") {
+	if got := logged.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "[DINIS] Error saving the state of the DOWN hosts: ") {
 		t.Errorf("expected one line in the log for 10 tries, got %d lines: %.500s", strings.Count(got, "\n"), got)
 	}
+	expectState(t, dataPath, map[string]time.Time{}) // the file of before is complete
 
 	coord.Stop()
-	want := "[DINIS] 10 more error(s) of this kind in the last minute. The last one: Error saving alert state: "
+	want := "[DINIS] 10 more error(s) of this kind in the last minute. The last one: Error saving the state of the DOWN hosts: "
 	if got := logged.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, want) {
 		t.Errorf("after the stop, expected a second line with %q, got %d lines: %.500s", want, strings.Count(got, "\n"), got)
 	}
+}
+
+// After a save that failed, DINIS tries again, and it saves when it can.
+func TestDownStateIsSavedAfterASaveThatFailed(t *testing.T) {
+	_, coord, dataPath := newServerWithDataFile(t)
+	captureLog(t)
+	if err := os.Mkdir(statePath(dataPath)+".tmp", 0755); err != nil {
+		t.Fatal(err)
+	}
+	failTwice(coord, "192.0.2.5")
+	coord.saveDownState()
+	expectState(t, dataPath, map[string]time.Time{})
+	if err := os.Remove(statePath(dataPath) + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	coord.saveDownState()
+	expectState(t, dataPath, coord.pinger.DownSince())
+	if len(readState(t, dataPath)) != 1 {
+		t.Errorf("expected the DOWN host in the file")
+	}
+}
+
+// With no state file at the start and a save that fails there, DINIS saves later, also
+// with no DOWN host: the file stops a second read of the alert file of DINIS 1.x.
+func TestStateFileThatCannotBeMadeAtTheStartIsMadeLater(t *testing.T) {
+	dataPath := downDir(t)
+	if err := os.Mkdir(statePath(dataPath)+".tmp", 0755); err != nil {
+		t.Fatal(err)
+	}
+	captureLog(t)
+	_, coord, _ := startOn(t, dataPath)
+	if err := os.Remove(statePath(dataPath) + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	coord.saveDownState()
+	expectState(t, dataPath, map[string]time.Time{})
+}
+
+// The state file changes only when the DOWN hosts change.
+func TestDownStateIsSavedOnlyWhenItChanges(t *testing.T) {
+	dataPath := downDir(t)
+	writeState(t, dataPath, map[string]time.Time{"192.0.2.5": firstDown})
+	_, coord, stop := startOn(t, dataPath)
+	const mark = "not written again"
+	writeTestFile(t, statePath(dataPath), mark)
+	unchanged := func() {
+		t.Helper()
+		if raw, err := os.ReadFile(statePath(dataPath)); err != nil || string(raw) != mark {
+			t.Errorf("DINIS wrote the state file with no change: %s %v", raw, err)
+		}
+	}
+	coord.saveDownState()
+	coord.pinger.PingSingle(context.Background(), "192.0.2.5") // stays DOWN with the same start
+	coord.saveDownState()
+	unchanged()
+	failTwice(coord, "192.0.2.6")
+	coord.saveDownState()
+	if got := readState(t, dataPath); len(got) != 2 {
+		t.Errorf("expected 2 DOWN hosts, got %v", got)
+	}
+	writeTestFile(t, statePath(dataPath), mark)
+	stop()
+	unchanged()
 }
 
 // The request that deletes a single-IP CIDR also deletes the static host of that CIDR. The
