@@ -1,0 +1,10 @@
+# Benchmarks that a pull request removes or renames on purpose. Without a line here, a
+# benchmark that is gone fails the job "Performance Benchmarks". A review must read each
+# new line. docs/adr/0001-performance-benchmarks.md has the rules.
+#
+# One line for each name, with the package and the name as the report of the job writes
+# them, and the reason:
+#
+#   pkg/example SomeWork/hosts=1000 the package example is removed in 9.0.0
+#
+# A line counts only in the change that adds it. Delete old lines when you add new ones.
