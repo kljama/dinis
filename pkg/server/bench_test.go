@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -219,20 +221,36 @@ func (d *discardResponse) Write(p []byte) (int, error) {
 
 // benchRequest measures one GET request to a handler. Each operation first makes the cached
 // answers invalid, as a change of a host does.
+//
+// encoding/json keeps its buffers in a pool, and a garbage collection empties it. With a
+// collection at a random time, the B/op of the same code differs by more than 10% from one
+// run to the next. So there is no collection while the benchmark runs (up to a limit of
+// the memory): ns/op does not have the time of the collections.
 func benchRequest(b *testing.B, url string, handler func(*Server) http.HandlerFunc) {
 	for _, n := range benchSizes {
 		b.Run(fmt.Sprintf("hosts=%d", n), func(b *testing.B) {
 			c := benchCoordinator(b, n)
 			h := handler(NewServer(c, ""))
 			req := httptest.NewRequest(http.MethodGet, url, nil)
-			b.ReportAllocs()
-			for b.Loop() {
+			request := func() {
 				c.invalidateSnapshots()
 				res := &discardResponse{header: make(http.Header), status: http.StatusOK}
 				h(res, req)
 				if res.status != http.StatusOK || res.size < 100 {
 					b.Fatalf("status %d, %d bytes", res.status, res.size)
 				}
+			}
+			runtime.GC()
+			oldLimit := debug.SetMemoryLimit(2 << 30)
+			oldPercent := debug.SetGCPercent(-1)
+			defer func() {
+				debug.SetGCPercent(oldPercent)
+				debug.SetMemoryLimit(oldLimit)
+			}()
+			request() // fill the pool
+			b.ReportAllocs()
+			for b.Loop() {
+				request()
 			}
 		})
 	}
