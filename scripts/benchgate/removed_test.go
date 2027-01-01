@@ -76,15 +76,17 @@ func TestGateWithAListOfRemovedBenchmarks(t *testing.T) {
 	})
 }
 
-// A mistake in the list of this repository must show in each run of the tests.
+// A mistake in a list of this repository must show in each run of the tests.
 func TestListOfTheRepository(t *testing.T) {
-	text, err := os.ReadFile("../bench-removed.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status, _, errs := gate(t, output("BenchmarkA", 0, 0, steady...), output("BenchmarkA", 0, 0, steady...),
-		"-removed", listFile(t, string(text))); status != 0 {
-		t.Errorf("status %d\n%s", status, errs)
+	same := output("BenchmarkA", 0, 0, steady...)
+	for name, flag := range map[string]string{"../bench-removed.txt": "-removed", "../bench-accepted.txt": "-accepted"} {
+		text, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, _, errs := gate(t, same, same, flag, listFile(t, string(text))); status != 0 {
+			t.Errorf("%s: status %d\n%s", name, status, errs)
+		}
 	}
 }
 

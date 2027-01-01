@@ -6,12 +6,12 @@
 // or CSV format and would add the modules of golang.org/x/perf. This program uses only the
 // standard library.
 //
-// Exit status: 0 if the head passes, 1 for a regression, a benchmark of the base that is
-// gone with no new line in the list of removed benchmarks, a benchmark of the head that
-// skips or has no result, or a line of the list for a benchmark that the head has, 2 if
-// there is no valid comparison (a file with no result, a failed benchmark, a missing
-// sample, a value that is no measurement, a limit that is no number, a list that cannot be
-// read).
+// Exit status: 0 if the head passes, 1 for a regression that no new line of the list of
+// accepted regressions permits, a benchmark of the base that is gone with no new line in
+// the list of removed benchmarks, a benchmark of the head that skips or has no result, or
+// a line of the list of removed benchmarks for a benchmark that the head has, 2 if there
+// is no valid comparison (a file with no result, a failed benchmark, a missing sample, a
+// value that is no measurement, a limit that is no number, a list that cannot be read).
 package main
 
 import (
@@ -35,8 +35,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Float64Var(&l.alpha, "alpha", l.alpha, "an increase of ns/op counts only with a p-value below this")
 	flags.Float64Var(&l.bytesPercent, "bytes-percent", l.bytesPercent, "highest increase of B/op in percent")
 	flags.Float64Var(&l.allocsPercent, "allocs-percent", l.allocsPercent, "highest increase of allocs/op in percent")
-	headList := flags.String("removed", "", "list of benchmarks that are removed on purpose, of the head")
-	baseList := flags.String("removed-in-base", "", "the same list of the base: its lines do not count")
+	headRemoved := flags.String("removed", "", "list of benchmarks that are removed on purpose, of the head")
+	baseRemoved := flags.String("removed-in-base", "", "the same list of the base: its lines do not count")
+	headAccepted := flags.String("accepted", "", "list of regressions that are accepted, of the head")
+	baseAccepted := flags.String("accepted-in-base", "", "the same list of the base: its lines do not count")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -55,13 +57,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	lists := make([]removals, 2)
-	for i, path := range []string{*headList, *baseList} {
-		if path == "" {
+	var ls lists
+	for _, file := range []struct {
+		path  string
+		parse func(io.Reader) (reviewedList, error)
+		list  *reviewedList
+	}{
+		{*headRemoved, parseRemovals, &ls.removed},
+		{*baseRemoved, parseRemovals, &ls.removedBase},
+		{*headAccepted, parseAccepted, &ls.accepted},
+		{*baseAccepted, parseAccepted, &ls.acceptedBase},
+	} {
+		if file.path == "" {
 			continue // the commit has no list
 		}
-		if err := readFile(path, func(r io.Reader) (err error) {
-			lists[i], err = parseRemovals(r)
+		if err := readFile(file.path, func(r io.Reader) (err error) {
+			*file.list, err = file.parse(r)
 			return err
 		}); err != nil {
 			fmt.Fprintln(stderr, "benchgate:", err)
@@ -80,7 +91,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	report, err := compare(results[0], results[1], *count, l, lists[0], lists[1])
+	report, err := compare(results[0], results[1], *count, l, ls)
 	if err != nil {
 		fmt.Fprintln(stderr, "benchgate:", err)
 		return 2

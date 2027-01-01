@@ -7,10 +7,10 @@
 # committed files only. It builds the test binaries of the two commits, then runs them in
 # turn, BENCH_COUNT times, and gives the results to scripts/benchgate, which has the limits.
 #
-# Exit status: 0 if the head passes, 1 for a failed gate (a regression, a benchmark that is
-# gone, skipped or has no result, a wrong line in scripts/bench-removed.txt), 2 if there is
-# no valid comparison (an error of the build, a failed benchmark, no result, a wrong value
-# of a variable).
+# Exit status: 0 if the head passes, 1 for a failed gate (a regression that
+# scripts/bench-accepted.txt does not permit, a benchmark that is gone, skipped or has no
+# result, a wrong line in scripts/bench-removed.txt), 2 if there is no valid comparison (an
+# error of the build, a failed benchmark, no result, a wrong value of a variable).
 #
 # Variables: BENCH_COUNT (runs of each commit, default 8), BENCH_TIME (time or number of
 # operations of one run of one benchmark, default 100ms), BENCH_GATE_FLAGS (more flags for
@@ -98,12 +98,14 @@ for ((i = 1; i <= count; i++)); do
 done
 
 status=0
-# The lists of benchmarks that are removed on purpose, as the two commits have them. A line
-# counts only if the base does not have it.
-list=scripts/bench-removed.txt
+# The two reviewed lists, as the two commits have them: removed benchmarks and accepted
+# regressions. A line counts only if the base does not have it.
 lists=()
-if [ -f "$work/head/src/$list" ]; then lists+=(-removed "$work/head/src/$list"); fi
-if [ -f "$work/base/src/$list" ]; then lists+=(-removed-in-base "$work/base/src/$list"); fi
+for list in removed accepted; do
+  file=scripts/bench-$list.txt
+  if [ -f "$work/head/src/$file" ]; then lists+=("-$list" "$work/head/src/$file"); fi
+  if [ -f "$work/base/src/$file" ]; then lists+=("-$list-in-base" "$work/base/src/$file"); fi
+done
 # shellcheck disable=SC2086 # BENCH_GATE_FLAGS is a list of flags
 "$work/benchgate" -count "$count" "${lists[@]}" ${BENCH_GATE_FLAGS:-} "$work/base.txt" "$work/head.txt" > "$work/report.txt" || status=$?
 cat "$work/report.txt"
