@@ -151,10 +151,14 @@ type row struct {
 }
 
 type report struct {
-	rows              []row
-	added, removed    []string
-	notMeasured       []string // in the head
-	samplesPerCommits int
+	rows           []row
+	added, removed []string // removed: gone, and no line of the list permits it
+	notMeasured    []string // in the head
+	// onPurpose: gone, and a line that this change adds to the list permits it. wrongLines:
+	// the list of the head names a benchmark that the head still has. Both are sorted keys.
+	onPurpose, wrongLines []string
+	headList, baseList    removals
+	samplesPerCommits     int
 }
 
 func (r report) regressions() int {
@@ -167,16 +171,17 @@ func (r report) regressions() int {
 	return n
 }
 
-// passes reports whether the head has no regression and no benchmark that is gone or not
-// measured.
+// passes reports whether the head has no regression, no benchmark that is gone or not
+// measured, and no wrong line in the list of removed benchmarks.
 func (r report) passes() bool {
-	return r.regressions() == 0 && len(r.removed) == 0 && len(r.notMeasured) == 0
+	return r.regressions() == 0 && len(r.removed) == 0 && len(r.notMeasured) == 0 && len(r.wrongLines) == 0
 }
 
 // compare compares the results of the base with the results of the head. Each measured
 // benchmark must have count samples. It returns an error if there is nothing to compare.
-func compare(base, head results, count int, l limits) (report, error) {
-	rep := report{samplesPerCommits: count, notMeasured: head.unmeasured()}
+// headList and baseList are the lists of removed benchmarks of the two commits.
+func compare(base, head results, count int, l limits, headList, baseList removals) (report, error) {
+	rep := report{samplesPerCommits: count, notMeasured: head.unmeasured(), headList: headList, baseList: baseList}
 	if count < minCount {
 		return rep, fmt.Errorf("a comparison needs %d or more samples of each benchmark, not %d", minCount, count)
 	}
@@ -218,8 +223,19 @@ func compare(base, head results, count int, l limits) (report, error) {
 		w.moreAllocs = above(w.baseAllocs, w.headAllocs, l.allocsPercent) && w.headAllocs-w.baseAllocs >= 1
 		rep.rows = append(rep.rows, w)
 	}
+	// A benchmark that the head has in any way, also one that skips, is not removed
+	for name := range head {
+		if _, listed := headList[shortName(name)]; listed {
+			rep.wrongLines = append(rep.wrongLines, name)
+		}
+	}
 	for name, b := range base {
-		if _, ok := head[name]; !ok && b.measured() {
+		if _, ok := head[name]; ok || !b.measured() {
+			continue
+		}
+		if permits(headList, baseList, shortName(name)) && !parentRunsNothing(base, head, name) {
+			rep.onPurpose = append(rep.onPurpose, name)
+		} else {
 			rep.removed = append(rep.removed, name)
 		}
 	}
@@ -227,8 +243,9 @@ func compare(base, head results, count int, l limits) (report, error) {
 		return rep, errors.New("no benchmark is in the base and in the head")
 	}
 	slices.SortFunc(rep.rows, func(a, b row) int { return strings.Compare(a.name, b.name) })
-	slices.Sort(rep.added)
-	slices.Sort(rep.removed)
+	for _, names := range [][]string{rep.added, rep.removed, rep.onPurpose, rep.wrongLines} {
+		slices.Sort(names)
+	}
 	return rep, nil
 }
 
@@ -337,14 +354,24 @@ func (r report) write(out io.Writer, l limits) {
 	for _, name := range r.added {
 		fmt.Fprintf(out, "new, only in the head (not compared): %s\n", shortName(name))
 	}
+	for _, name := range r.onPurpose {
+		fmt.Fprintf(out, "removed on purpose: %s: %s\n", shortName(name), r.headList[shortName(name)])
+	}
 	for _, name := range r.removed {
-		fmt.Fprintf(out, "GONE, in the base and not in the head (fails): %s\n", shortName(name))
+		why := ""
+		if old, ok := r.baseList[shortName(name)]; ok && old == r.headList[shortName(name)] {
+			why = " (the base has the same line in its list)"
+		}
+		fmt.Fprintf(out, "GONE, in the base and not in the head (fails): %s%s\n", shortName(name), why)
 	}
 	for _, name := range r.notMeasured {
 		fmt.Fprintf(out, "NOT MEASURED in the head, skipped or no result (fails): %s\n", shortName(name))
 	}
+	for _, name := range r.wrongLines {
+		fmt.Fprintf(out, "WRONG LINE in the list, the head has this benchmark (fails): %s\n", shortName(name))
+	}
 	fmt.Fprintf(out, "Medians of %d runs of each commit. Limits: ns/op +%g%% with p < %g, B/op +%g%%, allocs/op +%g%%.\n",
 		r.samplesPerCommits, l.timePercent, l.alpha, l.bytesPercent, l.allocsPercent)
-	fmt.Fprintf(out, "Compared: %d. New: %d. Gone: %d. Regressions: %d. Not measured: %d.\n",
-		len(r.rows), len(r.added), len(r.removed), r.regressions(), len(r.notMeasured))
+	fmt.Fprintf(out, "Compared: %d. New: %d. Gone: %d. Regressions: %d. Not measured: %d. Removed on purpose: %d. Wrong lines: %d.\n",
+		len(r.rows), len(r.added), len(r.removed), r.regressions(), len(r.notMeasured), len(r.onPurpose), len(r.wrongLines))
 }

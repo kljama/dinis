@@ -110,7 +110,8 @@ func script(t *testing.T, base, head map[string]string, gateFlags string, script
 
 	newRepository(t, repo)
 	write("go.mod", "module fixture\n\ngo 1.24\n")
-	for _, path := range []string{"scripts/bench-compare.sh", "scripts/benchgate/main.go", "scripts/benchgate/gate.go"} {
+	for _, path := range []string{"scripts/bench-compare.sh", "scripts/benchgate/main.go", "scripts/benchgate/gate.go",
+		"scripts/benchgate/removals.go"} {
 		text, err := os.ReadFile(filepath.Join("..", "..", path))
 		if err != nil {
 			t.Fatal(err)

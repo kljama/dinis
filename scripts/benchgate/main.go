@@ -6,10 +6,12 @@
 // or CSV format and would add the modules of golang.org/x/perf. This program uses only the
 // standard library.
 //
-// Exit status: 0 if the head passes, 1 for a regression or a benchmark of the base that is
-// gone, or a benchmark of the head that skips or has no result, 2 if there is no valid
-// comparison (a file with no result, a failed benchmark, a missing sample, a value that is
-// no measurement, a limit that is no number).
+// Exit status: 0 if the head passes, 1 for a regression, a benchmark of the base that is
+// gone with no new line in the list of removed benchmarks, a benchmark of the head that
+// skips or has no result, or a line of the list for a benchmark that the head has, 2 if
+// there is no valid comparison (a file with no result, a failed benchmark, a missing
+// sample, a value that is no measurement, a limit that is no number, a list that cannot be
+// read).
 package main
 
 import (
@@ -33,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Float64Var(&l.alpha, "alpha", l.alpha, "an increase of ns/op counts only with a p-value below this")
 	flags.Float64Var(&l.bytesPercent, "bytes-percent", l.bytesPercent, "highest increase of B/op in percent")
 	flags.Float64Var(&l.allocsPercent, "allocs-percent", l.allocsPercent, "highest increase of allocs/op in percent")
+	headList := flags.String("removed", "", "list of benchmarks that are removed on purpose, of the head")
+	baseList := flags.String("removed-in-base", "", "the same list of the base: its lines do not count")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -51,22 +55,32 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	results := make([]results, 2)
-	for i, path := range flags.Args() {
-		f, err := os.Open(path)
-		if err != nil {
-			fmt.Fprintln(stderr, "benchgate:", err)
-			return 2
+	lists := make([]removals, 2)
+	for i, path := range []string{*headList, *baseList} {
+		if path == "" {
+			continue // the commit has no list
 		}
-		results[i], err = parse(f)
-		_ = f.Close()
-		if err != nil {
-			fmt.Fprintf(stderr, "benchgate: %s: %v\n", path, err)
+		if err := readFile(path, func(r io.Reader) (err error) {
+			lists[i], err = parseRemovals(r)
+			return err
+		}); err != nil {
+			fmt.Fprintln(stderr, "benchgate:", err)
 			return 2
 		}
 	}
 
-	report, err := compare(results[0], results[1], *count, l)
+	results := make([]results, 2)
+	for i, path := range flags.Args() {
+		if err := readFile(path, func(r io.Reader) (err error) {
+			results[i], err = parse(r)
+			return err
+		}); err != nil {
+			fmt.Fprintln(stderr, "benchgate:", err)
+			return 2
+		}
+	}
+
+	report, err := compare(results[0], results[1], *count, l, lists[0], lists[1])
 	if err != nil {
 		fmt.Fprintln(stderr, "benchgate:", err)
 		return 2
@@ -76,4 +90,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// readFile reads the file with read. An error of read gets the path.
+func readFile(path string, read func(io.Reader) error) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if err := read(f); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
