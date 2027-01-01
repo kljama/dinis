@@ -95,6 +95,13 @@ type envProblem struct {
 	err           error
 }
 
+// secretFlag is a flag whose value can be or have a secret, with the environment variable
+// that gives its value if the flag is not on the command line.
+type secretFlag struct {
+	name, key string
+	value     *string
+}
+
 // splitList returns the items of a list with commas, without the spaces around each item.
 // An empty item is not an item: a comma at the end of a list does not make one.
 func splitList(list string) []string {
@@ -162,15 +169,25 @@ func main() {
 		return flag.Int(name, value, usage)
 	}
 
+	// The flag package shows the default of each flag for -h and for a flag that it cannot
+	// read, and in a container this text goes to the log. So a flag for a secret has no
+	// default: main reads its environment variable after flag.Parse.
+	var secrets []secretFlag
+	secretStringFlag := func(name, key, usage string) *string {
+		value := flag.String(name, "", usage)
+		secrets = append(secrets, secretFlag{name: name, key: key, value: value})
+		return value
+	}
+
 	portFlag := intFlag("port", "DINIS_PORT", 8080, "HTTP Web UI and API listen port (DINIS_PORT)")
 	hostFlag := flag.String("host", envOrDefault("DINIS_HOST", "0.0.0.0"), "HTTP listen host address (DINIS_HOST)")
 	dataFlag := flag.String("data", envOrDefault("DINIS_DATA", "data/dinis.json"), "Path to persistent JSON database file (DINIS_DATA)")
 	staticFlag := flag.String("static", envOrDefault("DINIS_STATIC", ""), "Optional path to static web assets directory (DINIS_STATIC)")
-	influxURLFlag := flag.String("influxdb-url", envOrDefault("INFLUXDB3_URL", ""), "InfluxDB 3 Core URL (INFLUXDB3_URL). Empty disables InfluxDB export.")
+	influxURLFlag := secretStringFlag("influxdb-url", "INFLUXDB3_URL", "InfluxDB 3 Core URL (INFLUXDB3_URL). Empty disables InfluxDB export.")
 	influxBucketFlag := flag.String("influxdb-bucket", envOrDefault("INFLUXDB3_BUCKET", "dinis"), "InfluxDB bucket/database name (INFLUXDB3_BUCKET)")
-	influxTokenFlag := flag.String("influxdb-token", envOrDefault("INFLUXDB3_TOKEN", ""), "InfluxDB auth token (INFLUXDB3_TOKEN)")
+	influxTokenFlag := secretStringFlag("influxdb-token", "INFLUXDB3_TOKEN", "InfluxDB auth token (INFLUXDB3_TOKEN)")
 	influxRetentionFlag := intFlag("influxdb-retention-days", "INFLUXDB3_RETENTION_DAYS", 60, "Retention period in days that DINIS sets on the InfluxDB database before it writes; 0 leaves the database unchanged (INFLUXDB3_RETENTION_DAYS)")
-	apiTokenFlag := flag.String("api-token", os.Getenv("DINIS_API_TOKEN"), "Optional API authentication token for REST endpoints (DINIS_API_TOKEN)")
+	apiTokenFlag := secretStringFlag("api-token", "DINIS_API_TOKEN", "Optional API authentication token for REST endpoints (DINIS_API_TOKEN)")
 	allowedHostsFlag := flag.String("allowed-hosts", os.Getenv("DINIS_ALLOWED_HOSTS"), "Comma-separated list of allowed HTTP Host header values (DINIS_ALLOWED_HOSTS)")
 	allowedClientIPsFlag := flag.String("allowed-client-ips", os.Getenv("DINIS_ALLOWED_CLIENT_IPS"), "Comma-separated list of allowed client IPs/CIDRs for Web UI and API access (DINIS_ALLOWED_CLIENT_IPS)")
 	trustedProxiesFlag := flag.String("trusted-proxies", os.Getenv("DINIS_TRUSTED_PROXIES"), "Comma-separated list of trusted proxy IPs/CIDRs or preset ('docker'/'private') permitted to provide X-Forwarded-For/Host (DINIS_TRUSTED_PROXIES)")
@@ -192,6 +209,11 @@ func main() {
 	// DINIS refuses must not open or change the data file.
 	onCommandLine := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { onCommandLine[f.Name] = true })
+	for _, secret := range secrets {
+		if !onCommandLine[secret.name] {
+			*secret.value = os.Getenv(secret.key)
+		}
+	}
 	refused := false
 	for _, problem := range envProblems {
 		if !onCommandLine[problem.flagName] {

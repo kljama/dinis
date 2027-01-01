@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -33,10 +34,15 @@ func CheckURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return errors.New("it has a character that is not permitted at its place, or the port is not a number. In a user name or a password, write %25 for %")
+		return errors.New("it has a character that is not permitted at its place, or the port is not a number. In a user name or a password, write each special character as a percent code, for example %25 for %")
 	}
 	if u.Host == "" {
 		return errors.New("it has no host")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return errors.New("the port is not in the range 1 to 65535")
+		}
 	}
 	return nil
 }

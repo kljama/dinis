@@ -8,13 +8,14 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ### Before you update
 
-- **DINIS does not start if it cannot use `INFLUXDB3_URL` (`-influxdb-url`).** Before, it started, and it stored no probe results in InfluxDB. Examples are a URL with no `http://` at its start, and a password with a `#`, `/` or `?` that is not written as `%23`, `%2F` or `%3F`. The log gives the cause. The default URL `http://influxdb3:8181` is correct, and with an empty value the export is off, as before.
+- **DINIS does not start if the form of `INFLUXDB3_URL` (`-influxdb-url`) is not correct.** Before, it started, and it stored no probe results in InfluxDB. Examples are a URL with no `http://` at its start, a port above 65535, and a password with a `#`, `/` or `?` that is not written as `%23`, `%2F` or `%3F`. The log gives the cause. The default URL `http://influxdb3:8181` is correct. An empty value has the same effect as before.
 - **If the path of `INFLUXDB3_URL` has an `@`, write it as `%40`.** Such a URL worked before, and DINIS does not start with it now: it cannot know if the text before the `@` is a part of a password.
 - **If `INFLUXDB3_URL` has a password:** each start of an earlier version wrote it to the log. If other persons can read your old logs, change the password.
+- **If you started DINIS with `-h` or with a wrong flag (for example `-port 80a`):** an earlier version then showed the values of `INFLUXDB3_TOKEN`, `DINIS_API_TOKEN` and `INFLUXDB3_URL` on the screen, or in the log of the container. If other persons can read this output, change the tokens. The Compose stack starts DINIS with no flags.
 
 ### Changes
 
-- The log does not show the user name and the password of `INFLUXDB3_URL`.
+- The log does not show the user name and the password of `INFLUXDB3_URL`. The list of the flags (`-h`) does not show the values of `INFLUXDB3_URL`, `INFLUXDB3_TOKEN` and `DINIS_API_TOKEN`.
 - If the history of a host cannot come from InfluxDB, the API and the chart now give only a short text for the cause. Before, the text could have the address of InfluxDB, the user name of its URL (and the password, if the URL has a mistake), the address of the DNS server, and the answer of InfluxDB or of a proxy. In the chart, a long address could hide the cause. The details are now in the log of DINIS, which had no line for this error before. The status is still `502`. A script that compares the text of this error needs a change.
 
 ## 1.4.0
