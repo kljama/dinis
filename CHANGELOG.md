@@ -4,11 +4,14 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
-## Unreleased
+## 1.6.0
+
+With this version, two changes at the same time no longer undo each other. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
 
 ### Before you update
 
-- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. Before, it started with this example, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted.
+- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. It then does not monitor your hosts. Before, it started with this example, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted. In the Compose stack, a DINIS that cannot start tries again and again: `docker compose logs dinis` shows the cause.
+- The update from 1.5.0 does not change `docker-compose.yml`, `.env.example`, the Nginx files or the files of the dashboard. For an update from an older version, also read "Before you update" of each version after it.
 
 ### Fixed
 
