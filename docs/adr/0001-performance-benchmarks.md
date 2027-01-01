@@ -1,0 +1,121 @@
+# ADR 0001: Performance benchmarks in pull requests
+
+Date: 2027-01-01. Status: accepted.
+
+## Context
+
+DINIS monitors up to some ten thousand hosts. A change can make it much slower, or make it
+allocate much more memory, and all tests still pass. The tests of DINIS look at results,
+not at cost.
+
+The runners of GitHub are shared virtual machines with different CPUs. A time from one
+runner cannot be compared with a time from another one. So a stored baseline does not work.
+
+## Decision
+
+- Go `Benchmark...` functions measure the hot paths: the rebuild of the target list, CIDR
+  parser, index and exclusions, the check of an imported file, the save of the store, the
+  history (record, rollup, outliers, subnet matrix), the JSON answers of hosts, subnets and
+  outliers, the probe schedule with the result of a probe, the InfluxDB lines, the alerts
+  and the events. Most of them run with 1,000 and with 10,000 entries.
+- No benchmark sends a packet to another host. No benchmark needs a certain time of day.
+- The job `Performance Benchmarks` runs for each pull request. It runs
+  `scripts/bench-compare.sh HEAD^1 HEAD`: the base and the head of the pull request on the
+  same runner.
+- The script builds the test binaries of the two commits first. Then it runs them in turn,
+  8 times each, 100 ms for each benchmark and run, on one CPU (`-cpu=1`). The two commits
+  change places in each run. The files of the benchmarks are in memory (`/dev/shm`).
+- `scripts/benchgate` compares the medians of the 8 runs.
+- The job is not a required check.
+
+We did not use `benchstat` (golang.org/x/perf). It reports a comparison, but it has no limit
+and no exit status for a regression. A script would have to read its text, and `tools/go.mod`
+would get more modules. `scripts/benchgate` is small, uses only the standard library and has
+tests for each way to fail. It uses the same statistical test as `benchstat`
+(Mann-Whitney U), computed exactly.
+
+## Limits
+
+A benchmark fails if one of these is true:
+
+| Value | Fails if the median of the head is |
+|---|---|
+| ns/op | more than 30% above the base, **and** p < 0.01 (one-sided Mann-Whitney U test) |
+| B/op | more than 10% above the base, and 64 bytes or more above it |
+| allocs/op | more than 5% above the base, and 1 or more above it |
+
+With a base of 0 allocations, one allocation fails.
+
+The job also fails if there is no valid comparison: a build error, a failed benchmark, a
+missing sample, no result in the base or in the head, or no benchmark that is in the two.
+A new benchmark and a benchmark that is gone are in the report, and they do not fail.
+
+## Measurements
+
+All on `ubuntu-latest` runners of GitHub (4 CPUs; AMD EPYC 7763, 9V45 and 9V74, Intel Xeon
+6973P-C and 6975P-C), with 49 benchmarks.
+
+A/A: the same commit as base and head. Change of the median from base to head:
+
+| Run | Jobs | ns/op | B/op | allocs/op | Result |
+|---|---|---|---|---|---|
+| [1](https://github.com/kljama/dinis/actions/runs/53164930522) | 5 | -10.8% to +11.5% | -10.8% to +0.5% | -8.0% to 0% | 5 of 5 passed |
+| [2](https://github.com/kljama/dinis/actions/runs/53166016565) | 5 | -7.7% to +8.3% | -0.01% to +0.09% | 0% to +0.01% | 5 of 5 passed |
+
+Run 1 found a fault of a benchmark. The garbage collection emptied the buffer pool of
+`encoding/json` at random times, and `HostsJSON/hosts=10000` had 9.1 MB or 10.3 MB for each
+operation. In the other direction, this is +12%: a false failure. Since then, the benchmarks
+of the JSON answers run without garbage collection. Run 2 is the code with this correction.
+
+Code that is slower or allocates more on purpose fails the job:
+
+- [A pull request run](https://github.com/kljama/dinis/actions/runs/53166711891):
+  `StoreRecord` +139% ns/op, `GetActiveAlertsCleanupBaseline` +100% allocs/op.
+- [A run with all benchmarks](https://github.com/kljama/dinis/actions/runs/53166709180):
+  `CIDRIndexLookup` +215% ns/op, `ParseCIDR` +99% allocs/op, `RebuildTargetList` +55%
+  allocs/op.
+
+The job takes 2 to 4 minutes.
+
+## What the gate does not catch
+
+- A regression below the limits. Each pull request is compared only with its base, so many
+  small ones add up.
+- Problems that need more than one CPU: lock contention, and work in parallel.
+- The time of the garbage collection in the benchmarks of the JSON answers.
+- The network, ICMP sockets, the speed of a disk, InfluxDB and the code of the dashboard.
+- Code without a benchmark, for example the discovery sweep, the start of DINIS and the
+  reading of ICMP replies.
+- Memory that stays in use. Only allocations are measured.
+- A benchmark that a pull request removes or renames. The report says `GONE`.
+- A pull request that changes the gate. The script, the limits and the benchmarks come from
+  the head of the pull request. A review must look at these changes.
+
+A change of a benchmark itself also changes its numbers. If the old and the new numbers
+cannot be compared, give the benchmark a new name.
+
+## Accept an intended regression
+
+Some changes cost time or memory for a good reason. The job is not a required check, so the
+pull request can be merged with a red job. Write the benchmarks, the numbers and the reason
+in the description of the pull request first. After the merge, the next pull request is
+compared with the new base, and it passes.
+
+Do not raise a limit or remove a benchmark to pass one change.
+
+## Run it on your computer
+
+It needs Linux with Go, git, bash, tar and awk. It compares commits: changes that are not committed are
+not measured. Other programs that run at the same time make the times less exact.
+
+```sh
+git fetch origin
+scripts/bench-compare.sh origin/main          # the base against HEAD
+BENCH_COUNT=12 scripts/bench-compare.sh main  # more runs
+```
+
+The variables of the script are in its first lines. To run one benchmark alone:
+
+```sh
+go test -run '^$' -bench RebuildTargetList -benchmem -cpu=1 ./pkg/server
+```
