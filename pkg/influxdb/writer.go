@@ -336,7 +336,7 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 }
 
 func (w *Writer) configureDatabase(ctx context.Context, method string, body []byte) (int, string, error) {
-	req, err := http.NewRequestWithContext(ctx, method, w.url+"/api/v3/configure/database", bytes.NewReader(body))
+	req, err := newRequest(ctx, method, w.url, "/api/v3/configure/database", body)
 	if err != nil {
 		return 0, "", err
 	}
@@ -346,7 +346,7 @@ func (w *Writer) configureDatabase(ctx context.Context, method string, body []by
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return 0, "", err
+		return 0, "", withoutURL(err)
 	}
 	defer resp.Body.Close()
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -400,10 +400,10 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 		w.dbReady.Store(true)
 	}
 
-	endpoint := fmt.Sprintf("%s/api/v3/write_lp?db=%s", w.url, url.QueryEscape(w.bucket))
+	path := "/api/v3/write_lp?db=" + url.QueryEscape(w.bucket)
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(payload))
+		req, err := newRequest(ctx, http.MethodPost, w.url, path, payload)
 		if err != nil {
 			log.Printf("[INFLUXDB] Failed to create request: %v", err)
 			w.recordFailure()
@@ -421,7 +421,7 @@ func (w *Writer) flushWithContext(ctx context.Context, maxAttempts int) bool {
 				time.Sleep(time.Duration(50*(attempt+1)) * time.Millisecond)
 				continue
 			}
-			log.Printf("[INFLUXDB] Write failed after retries: %v", err)
+			log.Printf("[INFLUXDB] Write failed after retries: %v", withoutURL(err))
 			w.recordFailure()
 			w.retainFailedPayload(payload)
 			return false

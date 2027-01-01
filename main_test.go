@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +64,19 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 			"Invalid port (-port, DINIS_PORT): 65536 is not in the range 0 to 65535"},
 		{"negative port", []string{"-port", "-1"},
 			"Invalid port (-port, DINIS_PORT): -1 is not in the range 0 to 65535"},
+		// A URL of InfluxDB that DINIS cannot use. Before, DINIS started, wrote the URL with
+		// its password to the log, and stored no probe result. The message gives the cause and
+		// not the URL.
+		{"InfluxDB URL with no scheme", []string{"-influxdb-url", "dbuser:dbpass@influxdb3:8181"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it does not start with http:// or https://"},
+		{"InfluxDB URL of only a space", []string{"-influxdb-url", " "},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it does not start with http:// or https://"},
+		{"InfluxDB URL with a # in the password", []string{"-influxdb-url", "http://dbuser:12#dbpass@influxdb3:8181"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it has a ? or a #"},
+		{"InfluxDB URL with a / in the password", []string{"-influxdb-url", "http://dbuser:12/dbpass@influxdb3:8181"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it has an @ after a /"},
+		{"InfluxDB URL with a space in the port", []string{"-influxdb-url", "http://dbuser:dbpass@influxdb3:81 81"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it has a character"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
@@ -81,6 +95,9 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 			}
 			if !strings.Contains(string(out), tc.want) {
 				t.Errorf("expected the message %q, got: %s", tc.want, out)
+			}
+			if strings.Contains(string(out), "dbuser") || strings.Contains(string(out), "dbpass") {
+				t.Errorf("the log has the user name or the password of the InfluxDB URL: %s", out)
 			}
 			if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
 				entries, _ := os.ReadDir(dataDir)
@@ -489,6 +506,97 @@ func TestStartUsesTheNumbersOfTheEnvironment(t *testing.T) {
 			}
 			if strings.Contains(d.output(), "Invalid environment variable") {
 				t.Errorf("DINIS started, but its log has a line about a wrong environment variable: %s", d.output())
+			}
+			d.stop()
+		})
+	}
+}
+
+// The log line of the InfluxDB export gives the address, but not the user name and the
+// password of the URL. Before, each start wrote the password to the log.
+func TestStartDoesNotLogThePasswordOfTheInfluxDBURL(t *testing.T) {
+	dataPath := filepath.Join(t.TempDir(), "dinis.json")
+	if err := os.WriteFile(dataPath, []byte(noTargets), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := startDINISWithEnv(t, []string{"INFLUXDB3_URL=http://dbuser:dbpass%2F1@127.0.0.1:9/influx"},
+		"-host", "127.0.0.1", "-port", "0", "-data", dataPath)
+	d.stop()
+	if want := "InfluxDB export enabled -> http://127.0.0.1:9/influx (bucket: dinis"; !strings.Contains(d.output(), want) {
+		t.Errorf("expected the log to have %q, got: %s", want, d.output())
+	}
+	if strings.Contains(d.output(), "dbuser") || strings.Contains(d.output(), "dbpass") {
+		t.Errorf("the log has the user name or the password of the InfluxDB URL: %s", d.output())
+	}
+}
+
+// DINIS shows its flags with their defaults for -h and for a flag that it cannot read. The
+// defaults must not have the secrets of the environment: in a container, this text goes to
+// the log. Before, it had the two tokens and the InfluxDB URL.
+func TestTheListOfTheFlagsHasNoSecrets(t *testing.T) {
+	for _, args := range [][]string{{"-h"}, {"-port", "80a"}, {"-no-such-flag"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := mainCommand(ctx, args...)
+			cmd.Env = append(cmd.Env, "INFLUXDB3_URL=http://dbuser:secret-url@influxdb3:8181",
+				"INFLUXDB3_TOKEN=secret-influxdb", "DINIS_API_TOKEN=secret-api")
+			out, _ := cmd.CombinedOutput()
+			for _, name := range []string{"-influxdb-url", "-influxdb-token", "-api-token"} {
+				if !strings.Contains(string(out), name) {
+					t.Errorf("expected the list of the flags with %s, got: %s", name, out)
+				}
+			}
+			if i := strings.Index(string(out), "secret-"); i >= 0 {
+				t.Errorf("the list of the flags has a secret: %.60q", string(out)[i:])
+			}
+		})
+	}
+}
+
+// The secrets come from the environment, and a flag on the command line is first, also with
+// an empty value.
+func TestStartUsesTheSecretsOfTheEnvironment(t *testing.T) {
+	sent := make(chan string, 10)
+	influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent <- r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer influx.Close()
+	env := []string{"INFLUXDB3_URL=" + influx.URL, "INFLUXDB3_TOKEN=token-of-env", "DINIS_API_TOKEN=api-of-env"}
+	const history = "/api/hosts/192.0.2.9/history?window=24h"
+
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantStatus int
+		wantSent   string // the Authorization header of the request to InfluxDB
+	}{
+		{"environment", nil, http.StatusUnauthorized, ""},
+		{"no API token on the command line", []string{"-api-token", ""}, http.StatusOK, "Bearer token-of-env"},
+		{"InfluxDB token on the command line", []string{"-api-token", "", "-influxdb-token", "token-of-flag"},
+			http.StatusOK, "Bearer token-of-flag"},
+		{"no InfluxDB token on the command line", []string{"-influxdb-token", "", "-api-token", ""}, http.StatusOK, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataPath := filepath.Join(t.TempDir(), "dinis.json")
+			if err := os.WriteFile(dataPath, []byte(noTargets), 0600); err != nil {
+				t.Fatal(err)
+			}
+			d := startDINISWithEnv(t, env, append([]string{"-host", "127.0.0.1", "-port", "0", "-data", dataPath}, tc.args...)...)
+			status, body := d.get(history)
+			if status != tc.wantStatus {
+				t.Errorf("expected the status %d, got %d: %s", tc.wantStatus, status, body)
+			}
+			if status == http.StatusOK {
+				select {
+				case got := <-sent:
+					if got != tc.wantSent {
+						t.Errorf("expected DINIS to send %q to InfluxDB, got %q", tc.wantSent, got)
+					}
+				default:
+					t.Error("DINIS sent no request to InfluxDB")
+				}
 			}
 			d.stop()
 		})
