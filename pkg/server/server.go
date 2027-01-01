@@ -63,9 +63,11 @@ const (
 type Coordinator struct {
 	// rebuildMu is held for each change of the configuration, of the targets or of the
 	// metadata of the hosts while DINIS runs, from the first read of the store that the change
-	// depends on to the end of the change (see changeTargets). Only the times of the last
-	// replies are saved without it. Never read the body of a request while you hold it: a
-	// slow client would stop all changes.
+	// depends on to the end of the change (see changeTargets). There are two exceptions. The
+	// times of the last replies are saved without it. A sweep reads the CIDRs and probes
+	// without it, and looks for the CIDRs of its hosts again when it holds it (see
+	// saveSweep). Never read the body of a request while you hold it: a slow client would
+	// stop all changes.
 	rebuildMu   sync.Mutex
 	store       *store.Store
 	pinger      *pinger.Engine
@@ -1017,12 +1019,22 @@ var sweepDoneHook func()
 var sweepProbedHook func()
 
 // saveSweep saves the hosts that a sweep found, with one write of the data file, and
-// rebuilds the target list, so DINIS monitors new hosts immediately. The rebuild removes the
-// hosts of a CIDR that an operator deleted during the sweep. A sweep that the stop of DINIS
+// rebuilds the target list, so DINIS monitors new hosts immediately. The CIDRs can change
+// during the sweep, so saveSweep sets the CIDR of each host: the longest one that contains
+// it now. It does not save a host that no CIDR contains. A sweep that the stop of DINIS
 // ended saves its hosts too, but needs no rebuild.
-func (c *Coordinator) saveSweep(hosts []store.DiscoveredHost, aborted bool) {
+func (c *Coordinator) saveSweep(found []store.DiscoveredHost, aborted bool) {
 	c.rebuildMu.Lock()
 	defer c.rebuildMu.Unlock()
+
+	index := newCIDRIndexAll(c.store.GetCIDRs())
+	hosts := make([]store.DiscoveredHost, 0, len(found))
+	for _, h := range found {
+		if h.CIDR = index.lookup(h.IP); h.CIDR != "" {
+			hosts = append(hosts, h)
+		}
+	}
+
 	if len(hosts) > 0 {
 		if err := c.store.AddOrUpdateDiscoveredHostsBatch(hosts); err != nil {
 			log.Printf("[DINIS] Error persisting discovered hosts batch to disk: %v", err)
@@ -1067,13 +1079,8 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 		}
 	}
 
-	type candidate struct {
-		ip        string
-		cidr      string
-		prefixLen int
-	}
-	var targets []candidate
-	seenTarget := make(map[string]int)
+	var targets []string
+	seenTarget := make(map[string]bool)
 
 	for _, cfg := range cidrs {
 		if !cfg.Enabled {
@@ -1092,16 +1099,12 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 			if matched, _, _ := matcher.Matches(ip); matched {
 				continue
 			}
-			// Deduplicate overlapping CIDRs: probe each IP once and prefer the longest prefix.
-			if idx, dup := seenTarget[ip]; dup {
-				if info.PrefixLen > targets[idx].prefixLen {
-					targets[idx].cidr = cfg.CIDR
-					targets[idx].prefixLen = info.PrefixLen
-				}
-				continue
+			// Two CIDRs can contain the same address: probe it once. saveSweep finds the CIDR
+			// of each host.
+			if !seenTarget[ip] {
+				seenTarget[ip] = true
+				targets = append(targets, ip)
 			}
-			seenTarget[ip] = len(targets)
-			targets = append(targets, candidate{ip: ip, cidr: cfg.CIDR, prefixLen: info.PrefixLen})
 		}
 	}
 
@@ -1131,7 +1134,7 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 			}
 		}()
 
-		workChan := make(chan candidate, concurrency*2)
+		workChan := make(chan string, concurrency*2)
 		var discoveredMu sync.Mutex
 		discoveredOnline, newDiscovered = 0, 0
 		existingDiscovered := c.store.GetDiscoveredHosts()
@@ -1147,30 +1150,29 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 					select {
 					case <-ctx.Done():
 						return
-					case cand, ok := <-workChan:
+					case ip, ok := <-workChan:
 						if !ok {
 							return
 						}
-						res := prober.Probe(ctx, cand.ip, timeout)
+						res := prober.Probe(ctx, ip, timeout)
 						if !res.Success && ctx.Err() == nil {
 							// One more probe: a single lost packet would hide the host
 							// until the next sweep
-							res = prober.Probe(ctx, cand.ip, timeout)
+							res = prober.Probe(ctx, ip, timeout)
 						}
 						if res.Success {
 							now := time.Now()
 							discoveredMu.Lock()
 							discoveredOnline++
-							if _, exists := existingDiscovered[cand.ip]; !exists {
+							if _, exists := existingDiscovered[ip]; !exists {
 								newDiscovered++
 							}
 							// The store keeps IsStatic and DiscoveredAt of a host that it
 							// has. Do not take them from existingDiscovered: an operator can
-							// delete the host during the sweep, and a static host would then
-							// come back and stay.
+							// remove a static host during the sweep, and it would then come
+							// back as a static host.
 							discoveredBatch = append(discoveredBatch, store.DiscoveredHost{
-								IP:             cand.ip,
-								CIDR:           cand.cidr,
+								IP:             ip,
 								DiscoveredAt:   now,
 								LastDiscovered: now,
 							})

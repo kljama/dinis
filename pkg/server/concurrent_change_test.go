@@ -18,7 +18,7 @@ import (
 // rounds is the number of rounds of the tests that start two changes at the same time. They
 // find a fault only in some of the rounds. TestEachChangeUsesTheNewestData and
 // TestEachChangeWaitsForTheOneThatRuns find it in each run, except on a computer that needs
-// more than 150 ms to start the request. A slow computer does not make them fail.
+// more than 150 ms for a request and its save. A slow computer does not make them fail.
 const rounds = 50
 
 // setupWithoutTargets is setupTestServer without the default targets.
@@ -180,6 +180,89 @@ func TestSweepDoesNotBringADeletedHostBack(t *testing.T) {
 	}
 	if _, ok := coord.pinger.GetHost(ip); ok {
 		t.Error("DINIS monitors the host of the deleted CIDR again")
+	}
+}
+
+// A static host that an operator removes during a sweep can come back, because it answers,
+// but not as a static host. A static host that stays does not change.
+func TestSweepDoesNotMakeARemovedHostStatic(t *testing.T) {
+	srv, coord := setupWithoutTargets(t)
+	const removed, stays = "127.0.0.5", "127.0.0.6"
+	if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "127.0.0.4/30", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{removed, stays} {
+		if rec := serve(srv, http.MethodPost, "/api/hosts/"+ip+"/promote", ""); rec.Code != http.StatusOK {
+			t.Fatalf("promote: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	before, _ := coord.store.GetDiscoveredHost(stays)
+
+	sweepProbedHook = func() {
+		if rec := serve(srv, http.MethodDelete, "/api/hosts/"+removed+"/enrollment", ""); rec.Code != http.StatusOK {
+			t.Errorf("remove: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	defer func() { sweepProbedHook = nil }()
+	if online, _, err := coord.RunDiscovery(""); err != nil || online != 2 {
+		t.Fatalf("the test needs 2 hosts that answer the sweep, got %d (error: %v)", online, err)
+	}
+	if h, ok := coord.store.GetDiscoveredHost(removed); !ok || h.IsStatic {
+		t.Errorf("expected the removed host to be there and not static, got %v %+v", ok, h)
+	}
+	if h, ok := coord.store.GetDiscoveredHost(stays); !ok || !h.IsStatic || !h.DiscoveredAt.Equal(before.DiscoveredAt) {
+		t.Errorf("expected the other host to stay static, discovered at %v, got %v %+v", before.DiscoveredAt, ok, h)
+	}
+}
+
+// The CIDRs can change during a sweep. The sweep saves its hosts with the CIDRs that DINIS
+// has at the end, and it does not give a host a CIDR that an operator deleted.
+func TestSweepUsesTheCIDRsAtItsEnd(t *testing.T) {
+	const swept, larger, static, other = "127.0.0.4/30", "127.0.0.0/24", "127.0.0.5", "127.0.0.6"
+	for _, tt := range []struct {
+		name   string
+		during func(t *testing.T, srv *Server, c *Coordinator)
+		want   map[string]string // the CIDR of each host after the sweep
+	}{
+		{"no change", func(*testing.T, *Server, *Coordinator) {}, map[string]string{static: swept, other: swept}},
+		{"the CIDR is deleted and a host is made static", func(t *testing.T, srv *Server, c *Coordinator) {
+			if err := c.DeleteCIDR(swept); err != nil {
+				t.Error(err)
+			}
+			if rec := serve(srv, http.MethodPost, "/api/hosts/"+static+"/promote", ""); rec.Code != http.StatusOK {
+				t.Errorf("promote: %d %s", rec.Code, rec.Body.String())
+			}
+		}, map[string]string{static: static + "/32"}},
+		{"a different CIDR has the hosts", func(t *testing.T, _ *Server, c *Coordinator) {
+			if err := errors.Join(c.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: larger, Enabled: true}), c.DeleteCIDR(swept)); err != nil {
+				t.Error(err)
+			}
+		}, map[string]string{static: larger, other: larger}},
+		{"the CIDR is disabled", func(t *testing.T, _ *Server, c *Coordinator) {
+			if err := c.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: swept, Enabled: false}); err != nil {
+				t.Error(err)
+			}
+		}, map[string]string{static: swept, other: swept}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, coord := setupWithoutTargets(t)
+			if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: swept, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			sweepProbedHook = func() { tt.during(t, srv, coord) }
+			defer func() { sweepProbedHook = nil }()
+			online, _, err := coord.RunDiscovery("")
+			if err != nil || online != 2 {
+				t.Fatalf("the test needs 2 hosts that answer the sweep, got %d (error: %v)", online, err)
+			}
+			got := map[string]string{}
+			for ip, h := range coord.store.GetDiscoveredHosts() {
+				got[ip] = h.CIDR
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("expected the hosts %v, got %v", tt.want, got)
+			}
+		})
 	}
 }
 
