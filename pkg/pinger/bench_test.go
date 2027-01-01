@@ -22,7 +22,7 @@ func benchHosts(n int) (map[string]*HostState, []string) {
 		ips[i] = ip
 		hosts[ip] = &HostState{
 			IP: ip, Alias: fmt.Sprintf("host-%d", i), CIDR: fmt.Sprintf("10.%d.%d.0/24", i>>16&255, i>>8&255),
-			Status: StatusUp, LatencyMs: 1.5, LatencyHistory: []float64{1, 2, 3, 4, 5},
+			Status: StatusUp, LatencyMs: 1.5, LatencyHistory: make([]float64, DefaultConfig().HistorySize),
 		}
 	}
 	return hosts, ips

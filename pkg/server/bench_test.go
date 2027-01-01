@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"dinis/pkg/pinger"
 	"dinis/pkg/store"
 )
 
@@ -29,9 +30,10 @@ func benchIP(i int) string {
 }
 
 // benchCoordinator makes a Coordinator with n discovered hosts in /24 networks, with 20
-// exclusion rules, with metadata for each 10th host and with 20 latency samples for each
-// host.
-func benchCoordinator(b *testing.B, n int) *Coordinator {
+// exclusion rules and with metadata for each 10th host. The hosts are as after some time
+// of operation: UP, or DOWN with an active alert (each 20th), with a full latency history.
+// The excluded hosts have no probe result.
+func benchCoordinator(b testing.TB, n int) *Coordinator {
 	b.Helper()
 	oldLog := log.Writer()
 	log.SetOutput(io.Discard)
@@ -71,14 +73,53 @@ func benchCoordinator(b *testing.B, n int) *Coordinator {
 
 	c := NewCoordinator(st)
 	b.Cleanup(c.Stop)
-	if got := len(c.pinger.GetStatusMap()); got != n {
-		b.Fatalf("%d hosts, expected %d", got, n)
+	states := make(map[string]*pinger.HostState, n)
+	for _, h := range c.pinger.GetAllHosts() {
+		states[h.IP] = h
 	}
-	ts := c.pinger.GetTimeseriesStore()
+	if len(states) != n {
+		b.Fatalf("%d hosts, expected %d", len(states), n)
+	}
+
+	// The engine takes the state of a new host as it is. So remove all hosts and add them
+	// again, with the state that their probes would give.
+	size := engineConfig(st.GetSettings()).HistorySize
 	for i := range n {
-		ip := benchIP(i)
-		for j := range 20 {
-			ts.Record(ip, benchTime.Add(time.Duration(j)*time.Second), float64(1+(i+j)%50), i%20 != 0 || j%4 != 0)
+		h := states[benchIP(i)]
+		if h.IsExcluded {
+			continue
+		}
+		down := i%20 == 0
+		h.Status, h.SentPackets = pinger.StatusUp, uint64(size)
+		h.LatencyHistory = make([]float64, size)
+		for j := range size {
+			// A DOWN host has replies only at the start, and each 20th host loses each 4th
+			// probe
+			if down && j >= 5 || i%20 == 1 && j%4 == 0 {
+				h.LatencyHistory[j] = -1
+				continue
+			}
+			v := float64(1+(i+j)%50) + 0.25
+			h.LatencyHistory[j] = v
+			h.RecvPackets++
+			h.LatencyMs, h.AvgLatencyMs, h.MinLatencyMs, h.MaxLatencyMs = v, v, 1.25, 50.25
+		}
+		h.PacketLoss = float64(h.SentPackets-h.RecvPackets) / float64(h.SentPackets) * 100
+		checked := benchTime
+		h.LastChecked, h.LastSeen, h.LastStateChange = &checked, &checked, &checked
+		if down {
+			h.Status, h.LastError, h.ConsecutiveFails = pinger.StatusDown, "request timed out", size-5
+			c.handleBeforeStateChange(h, pinger.StatusUp, pinger.StatusDown)
+			h.AlertStartedAt = &checked
+		}
+	}
+	c.pinger.SetHosts(nil)
+	c.pinger.SetHosts(states)
+
+	ts := c.pinger.GetTimeseriesStore()
+	for ip, h := range states {
+		for j, v := range h.LatencyHistory {
+			ts.Record(ip, benchTime.Add(time.Duration(j)*time.Second), max(v, 0), v >= 0)
 		}
 	}
 	return c
