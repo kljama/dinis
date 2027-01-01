@@ -8,7 +8,25 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ### Before you update
 
+- **DINIS has no alerting now. This is a breaking change, for version 2.0.0.** If you use the alerts of DINIS, first make alert rules outside DINIS. The README has the queries for Grafana in [Alerts with Grafana](README.md#alerts-with-grafana). They need the InfluxDB export.
+- **Removed endpoints:** `GET /api/alerts`, `GET /api/alerts/history`, `POST /api/alerts/acknowledge`, `POST /api/alerts/acknowledge-all`. They answer `404`, as each unknown path.
+- **Removed events of `/api/stream`:** `alert_fired`, `alert_acknowledged`, `alert_resolved`. Use `host_state_change`.
+- **Removed fields of a host** (`/api/hosts`, `/api/hosts/{ip}` and the `host` of `host_state_change`): `alertActive`, `alertId`, `alertAcknowledged`, `alertAckBy`, `alertAckNote`, `alertAckAt`, `alertStartedAt`. In place of `alertStartedAt`, a `DOWN` host has `downSince`.
+- **Removed fields of `/api/summary`** and of the event `summary_update`: `ackCount`, `alertsActive`, `alertsUnack`. `downCount` is the number of all `DOWN` hosts.
+- **Removed fields of the cells of `/api/subnets/matrix`:** `alertActive`, `alertAck`.
+- **Removed value of the status filter** of `/api/hosts`: `ack`. As each unknown value, it gives no hosts. `down` now gives all `DOWN` hosts, also those that were acknowledged.
+- **Removed metric:** `dinis_alerts{state}`. `dinis_hosts{status="down"}` has the number of `DOWN` hosts.
+- **Removed from the dashboard:** the alert center, the alert banner, the button "Acknowledge All", the card "Active Alerts", the filter "Acknowledged", and the amber colour of acknowledged hosts. A `DOWN` host shows "Down since".
+- **Files:** DINIS does not write `<data>.alerts.json` now, for example `data/dinis.alerts.json`. It writes `<data>.state.json` with the start time of each `DOWN` host. At the first start, it takes the start times of the active alerts from the old file. It does not change or delete the old file, so you can go back to 1.x. Acknowledgements and the history of alerts are not moved. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
 - **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. Before, it started with this example, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted.
+
+### Changed
+
+- The API of a `DOWN` host has the field `downSince`.
+
+### Removed
+
+- Alerting. Refer to "Before you update".
 
 ### Fixed
 
