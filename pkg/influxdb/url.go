@@ -26,7 +26,7 @@ func CheckURL(raw string) error {
 	if !found || (!strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https")) {
 		return errors.New("it does not start with http:// or https://")
 	}
-	// A typing error: the host is then "http", and the real host is a part of the path
+	// A typing error: the host is then "http" or "https", and the real host is in the path
 	if lower := strings.ToLower(rest); strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		return errors.New("it has http:// or https:// two times at its start")
 	}

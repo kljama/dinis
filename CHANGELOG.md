@@ -8,7 +8,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ### Before you update
 
-- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. Before, it started, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted.
+- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. Before, it started with this example, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted.
 
 ### Fixed
 
