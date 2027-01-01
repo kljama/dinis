@@ -18,7 +18,12 @@ runner cannot be compared with a time from another one. So a stored baseline doe
   history (record, rollup, outliers, subnet matrix), the JSON answers of hosts, subnets and
   outliers, the probe schedule with the result of a probe, the InfluxDB lines, the alerts
   and the events. Most of them run with 1,000 and with 10,000 entries.
+- The hosts of the server benchmarks are UP or DOWN, with a full latency history. The DOWN
+  hosts have an active alert.
+- For an outage there are benchmarks of failed probes and of a host that goes DOWN and
+  comes back. The rebuild runs with active alerts.
 - No benchmark sends a packet to another host. No benchmark needs a certain time of day.
+- No benchmark skips, also not for one platform. A skip fails the job.
 - The job `Performance Benchmarks` runs for each pull request. It runs
   `scripts/bench-compare.sh HEAD^1 HEAD`: the base and the head of the pull request on the
   same runner.
@@ -46,14 +51,23 @@ A benchmark fails if one of these is true:
 
 With a base of 0 allocations, one allocation fails.
 
-The job also fails if there is no valid comparison: a build error, a failed benchmark, a
-missing sample, no result in the base or in the head, or no benchmark that is in the two.
-A new benchmark and a benchmark that is gone are in the report, and they do not fail.
+The job also fails (exit status 1 of the script) if:
+
+- a benchmark of the base is not in the head (`GONE`), also after a new name;
+- a benchmark of the head skips, or starts and gives no result (`NOT MEASURED`), also if
+  the base does the same.
+
+There is no valid comparison (exit status 2) after a build error, a failed benchmark, a
+process that ends before its last benchmark, a missing sample, a value that is no
+measurement (`NaN`, `Inf`, a negative number, 0 ns/op), no result in the base or in the
+head, or no benchmark that is in the two.
+
+A new benchmark is in the report, and it does not fail.
 
 ## Measurements
 
 All on `ubuntu-latest` runners of GitHub (4 CPUs; AMD EPYC 7763, 9V45 and 9V74, Intel Xeon
-6973P-C and 6975P-C), with 49 benchmarks.
+6973P-C and 6975P-C).
 
 A/A: the same commit as base and head. Change of the median from base to head:
 
@@ -62,12 +76,21 @@ A/A: the same commit as base and head. Change of the median from base to head:
 | [1](https://github.com/kljama/dinis/actions/runs/53164930522) | 5 | -10.8% to +11.5% | -10.8% to +0.5% | -8.0% to 0% | 5 of 5 passed |
 | [2](https://github.com/kljama/dinis/actions/runs/53166016565) | 5 | -7.7% to +8.3% | -0.01% to +0.09% | 0% to +0.01% | 5 of 5 passed |
 
-Run 1 found a fault of a benchmark. The garbage collection emptied the buffer pool of
-`encoding/json` at random times, and `HostsJSON/hosts=10000` had 9.1 MB or 10.3 MB for each
-operation. In the other direction, this is +12%: a false failure. Since then, the benchmarks
-of the JSON answers run without garbage collection. Run 2 is the code with this correction.
+**These two runs are older than the current benchmarks and the current gate.** They had 49
+results. Now there are 53, and the fixtures of the server benchmarks have more data. There
+is no A/A run of the current code yet. Do one before the job counts for a decision: a
+temporary branch whose workflow runs `scripts/bench-compare.sh HEAD HEAD` in several jobs.
 
-Code that is slower or allocates more on purpose fails the job:
+Run 1 found a fault of a benchmark. The garbage collection emptied the buffer pool of
+`encoding/json` at random times, and `HostsJSON/hosts=10000` had 9.1, 10.3 or 11.9 MB for
+each operation. From 9.1 to 11.9 MB is +30%: a false failure. Since then, the benchmarks of
+the JSON answers run without garbage collection. Run 2 is the code with this correction.
+
+[One run of the current code](https://github.com/kljama/dinis/actions/runs/53172370284)
+compares it with `main`, which has 5 of the benchmarks. It passed. This is not an A/A run.
+
+Code that is slower or allocates more on purpose fails the job (runs with the older
+benchmarks, same limits):
 
 - [A pull request run](https://github.com/kljama/dinis/actions/runs/53166711891):
   `StoreRecord` +139% ns/op, `GetActiveAlertsCleanupBaseline` +100% allocs/op.
@@ -75,38 +98,45 @@ Code that is slower or allocates more on purpose fails the job:
   `CIDRIndexLookup` +215% ns/op, `ParseCIDR` +99% allocs/op, `RebuildTargetList` +55%
   allocs/op.
 
-The job takes 2 to 4 minutes.
+The job took 2 to 4 minutes.
 
 ## What the gate does not catch
 
 - A regression below the limits. Each pull request is compared only with its base, so many
   small ones add up.
 - Problems that need more than one CPU: lock contention, and work in parallel.
+  `BenchmarkWriteProbe` writes from several goroutines only with more than one CPU, so not
+  in the job.
 - The time of the garbage collection in the benchmarks of the JSON answers.
+- Parts of an outage: the events of the alert manager, the save of the alert state and of
+  the last reply times, real timeouts and ICMP errors, and InfluxDB writes that fail.
 - The network, ICMP sockets, the speed of a disk, InfluxDB and the code of the dashboard.
 - Code without a benchmark, for example the discovery sweep, the start of DINIS and the
   reading of ICMP replies.
 - Memory that stays in use. Only allocations are measured.
-- A benchmark that a pull request removes or renames. The report says `GONE`.
+- A benchmark that returns before its loop, without a skip. It has a result and looks
+  faster.
 - A pull request that changes the gate. The script, the limits and the benchmarks come from
   the head of the pull request. A review must look at these changes.
 
 A change of a benchmark itself also changes its numbers. If the old and the new numbers
-cannot be compared, give the benchmark a new name.
+cannot be compared, give the benchmark a new name. The job then fails one time, see below.
 
-## Accept an intended regression
+## Accept an intended regression or removal
 
-Some changes cost time or memory for a good reason. The job is not a required check, so the
-pull request can be merged with a red job. Write the benchmarks, the numbers and the reason
-in the description of the pull request first. After the merge, the next pull request is
+Some changes cost time or memory for a good reason. Some remove or rename a benchmark. The
+job is not a required check, so the pull request can be merged with a red job. Write the
+benchmarks, the numbers and the reason in the description of the pull request first. Read
+the whole report: it must have no other failure. After the merge, the next pull request is
 compared with the new base, and it passes.
 
 Do not raise a limit or remove a benchmark to pass one change.
 
 ## Run it on your computer
 
-It needs Linux with Go, git, bash, tar and awk. It compares commits: changes that are not committed are
-not measured. Other programs that run at the same time make the times less exact.
+It needs Linux with Go, git, bash, tar and awk. It compares commits: changes that are not
+committed are not measured. Other programs that run at the same time make the times less
+exact.
 
 ```sh
 git fetch origin
