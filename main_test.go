@@ -63,6 +63,19 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 			"Invalid port (-port, DINIS_PORT): 65536 is not in the range 0 to 65535"},
 		{"negative port", []string{"-port", "-1"},
 			"Invalid port (-port, DINIS_PORT): -1 is not in the range 0 to 65535"},
+		// A URL of InfluxDB that DINIS cannot use. Before, DINIS started, wrote the URL with
+		// its password to the log, and stored no probe result. The message gives the cause and
+		// not the URL.
+		{"InfluxDB URL with no scheme", []string{"-influxdb-url", "dbuser:dbpass@influxdb3:8181"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it does not start with http:// or https://"},
+		{"InfluxDB URL of only a space", []string{"-influxdb-url", " "},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it does not start with http:// or https://"},
+		{"InfluxDB URL with a # in the password", []string{"-influxdb-url", "http://dbuser:12#dbpass@influxdb3:8181"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it has a ? or a #"},
+		{"InfluxDB URL with a / in the password", []string{"-influxdb-url", "http://dbuser:12/dbpass@influxdb3:8181"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it has an @ after a /"},
+		{"InfluxDB URL with a space in the port", []string{"-influxdb-url", "http://dbuser:dbpass@influxdb3:81 81"},
+			"Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): it has a character"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
@@ -81,6 +94,9 @@ func TestRefusedStartDoesNotMakeTheDataFile(t *testing.T) {
 			}
 			if !strings.Contains(string(out), tc.want) {
 				t.Errorf("expected the message %q, got: %s", tc.want, out)
+			}
+			if strings.Contains(string(out), "dbuser") || strings.Contains(string(out), "dbpass") {
+				t.Errorf("the log has the user name or the password of the InfluxDB URL: %s", out)
 			}
 			if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
 				entries, _ := os.ReadDir(dataDir)
@@ -492,6 +508,24 @@ func TestStartUsesTheNumbersOfTheEnvironment(t *testing.T) {
 			}
 			d.stop()
 		})
+	}
+}
+
+// The log line of the InfluxDB export gives the address, but not the user name and the
+// password of the URL. Before, each start wrote the password to the log.
+func TestStartDoesNotLogThePasswordOfTheInfluxDBURL(t *testing.T) {
+	dataPath := filepath.Join(t.TempDir(), "dinis.json")
+	if err := os.WriteFile(dataPath, []byte(noTargets), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := startDINISWithEnv(t, []string{"INFLUXDB3_URL=http://dbuser:dbpass%2F1@127.0.0.1:9/influx"},
+		"-host", "127.0.0.1", "-port", "0", "-data", dataPath)
+	d.stop()
+	if want := "InfluxDB export enabled -> http://127.0.0.1:9/influx (bucket: dinis"; !strings.Contains(d.output(), want) {
+		t.Errorf("expected the log to have %q, got: %s", want, d.output())
+	}
+	if strings.Contains(d.output(), "dbuser") || strings.Contains(d.output(), "dbpass") {
+		t.Errorf("the log has the user name or the password of the InfluxDB URL: %s", d.output())
 	}
 }
 

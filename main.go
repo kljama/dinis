@@ -228,6 +228,14 @@ func main() {
 		log.Fatalf("[DINIS] Invalid trusted proxies (-trusted-proxies, DINIS_TRUSTED_PROXIES): %v", err)
 	}
 
+	// With a URL of InfluxDB that it cannot use, DINIS would start and store no probe result.
+	// The error does not have the URL, because the URL can have a password.
+	if *influxURLFlag != "" {
+		if err := influxdb.CheckURL(*influxURLFlag); err != nil {
+			log.Fatalf("[DINIS] Invalid InfluxDB URL (-influxdb-url, INFLUXDB3_URL): %v", err)
+		}
+	}
+
 	// Resolve data directory
 	dataPath, err := filepath.Abs(*dataFlag)
 	if err != nil {
@@ -270,7 +278,7 @@ func main() {
 		coord.SetProbeExporter(func(ip, alias, subnet string, latencyMs float64, success bool, ts time.Time) {
 			influxWriter.WriteProbe(ip, alias, subnet, latencyMs, success, ts)
 		})
-		log.Printf("[DINIS] InfluxDB export enabled -> %s (bucket: %s, retention: %d days)", *influxURLFlag, *influxBucketFlag, *influxRetentionFlag)
+		log.Printf("[DINIS] InfluxDB export enabled -> %s (bucket: %s, retention: %d days)", influxdb.URLForLog(*influxURLFlag), *influxBucketFlag, *influxRetentionFlag)
 	}
 
 	// Initialize HTTP server
