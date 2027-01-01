@@ -26,6 +26,12 @@ fi
 count=${BENCH_COUNT:-8}
 benchtime=${BENCH_TIME:-100ms}
 
+# A git hook and "git rebase --exec" set GIT_DIR, GIT_INDEX_FILE and more. The script is
+# for the repository of the current directory, and no process that it starts gets these
+# variables.
+# shellcheck disable=SC2046 # a list of names of variables
+unset $(git rev-parse --local-env-vars)
+
 cd "$(git rev-parse --show-toplevel)"
 base=$(git rev-parse --verify "$1^{commit}")
 head=$(git rev-parse --verify "${2:-HEAD}^{commit}")

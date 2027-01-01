@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,24 +37,55 @@ func benchmarkFile(rounds, size string) string {
 	return strings.NewReplacer("ROUNDS", rounds, "SIZE", size).Replace(fixtureBenchmark)
 }
 
-// script makes a repository with one commit for the base and one for the head, runs
-// bench-compare.sh and gives its exit status and output. A file with no text is deleted.
-func script(t *testing.T, base, head map[string]string, gateFlags string) (int, string) {
-	t.Helper()
-	repo := t.TempDir()
-	env := append(os.Environ(),
+// fixtureEnv is the environment of the git and script processes of the tests: the one of
+// the developer without each GIT_ variable. A hook or "git rebase --exec" sets GIT_DIR or
+// GIT_INDEX_FILE, and git would then change the repository of the developer. Other GIT_
+// variables give settings, templates and hooks. The global and the system configuration
+// are off too.
+func fixtureEnv() []string {
+	env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "GIT_") })
+	return append(env,
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-		// The other packages of "go test ./..." run at the same time
-		"GOFLAGS=-p=1 -buildvcs=false", "GOWORK=off",
-		"BENCH_COUNT=5", "BENCH_TIME=200x", "BENCH_GATE_FLAGS="+gateFlags, "GITHUB_STEP_SUMMARY=")
-	command := func(name string, args ...string) (string, error) {
-		cmd := exec.Command(name, args...)
-		cmd.Dir, cmd.Env = repo, env
-		out, err := cmd.CombinedOutput()
-		return string(out), err
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+}
+
+func command(dir string, env []string, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := command(dir, fixtureEnv(), "git", args...); err != nil {
+		t.Fatalf("git %s: %v\n%s", args, err, out)
 	}
+}
+
+// newRepository makes an empty repository in dir, with no hooks and with no list of
+// ignored files or of attributes of the developer.
+func newRepository(t *testing.T, dir string) {
+	t.Helper()
+	git(t, dir, "init", "-q", "-b", "main", "--template=")
+	for _, setting := range []string{"core.hooksPath", "core.excludesFile", "core.attributesFile"} {
+		git(t, dir, "config", setting, os.DevNull)
+	}
+}
+
+func commitAll(t *testing.T, dir string) {
+	t.Helper()
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "--allow-empty", "-m", "x")
+}
+
+// script makes a repository with one commit for the base and one for the head, runs
+// bench-compare.sh and gives its exit status and output. A file with no text is deleted.
+// scriptEnv has more variables for the script.
+func script(t *testing.T, base, head map[string]string, gateFlags string, scriptEnv ...string) (int, string) {
+	t.Helper()
+	repo := t.TempDir()
 	write := func(path, text string) {
 		path = filepath.Join(repo, path)
 		if text == "" {
@@ -73,16 +105,10 @@ func script(t *testing.T, base, head map[string]string, gateFlags string) (int, 
 		for path, text := range files {
 			write(path, text)
 		}
-		for _, args := range [][]string{{"add", "-A"}, {"commit", "--allow-empty", "-m", "x"}} {
-			if out, err := command("git", args...); err != nil {
-				t.Fatalf("git %s: %v\n%s", args, err, out)
-			}
-		}
+		commitAll(t, repo)
 	}
 
-	if out, err := command("git", "init", "-q"); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
-	}
+	newRepository(t, repo)
 	write("go.mod", "module fixture\n\ngo 1.24\n")
 	for _, path := range []string{"scripts/bench-compare.sh", "scripts/benchgate/main.go", "scripts/benchgate/gate.go"} {
 		text, err := os.ReadFile(filepath.Join("..", "..", path))
@@ -94,7 +120,11 @@ func script(t *testing.T, base, head map[string]string, gateFlags string) (int, 
 	commit(base)
 	commit(head)
 
-	out, err := command("bash", "scripts/bench-compare.sh", "HEAD^", "HEAD")
+	env := append(fixtureEnv(),
+		// The other packages of "go test ./..." run at the same time
+		"GOFLAGS=-p=1 -buildvcs=false", "GOWORK=off",
+		"BENCH_COUNT=5", "BENCH_TIME=200x", "BENCH_GATE_FLAGS="+gateFlags, "GITHUB_STEP_SUMMARY=")
+	out, err := command(repo, append(env, scriptEnv...), "bash", "scripts/bench-compare.sh", "HEAD^", "HEAD")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exit.ExitCode(), out
