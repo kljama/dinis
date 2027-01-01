@@ -417,8 +417,13 @@ func TestStateFileThatCannotBeMadeAtTheStartIsMadeLater(t *testing.T) {
 // The state file changes only when the DOWN hosts change.
 func TestDownStateIsSavedOnlyWhenItChanges(t *testing.T) {
 	dataPath := downDir(t)
-	writeState(t, dataPath, map[string]time.Time{"192.0.2.5": firstDown})
+	// Not the format in which DINIS writes: a write shows
+	const found = `{"downSince": {"192.0.2.5": "2026-12-30T08:15:00.123456789Z"}}`
+	writeTestFile(t, statePath(dataPath), found)
 	_, coord, stop := startOn(t, dataPath)
+	if raw, err := os.ReadFile(statePath(dataPath)); err != nil || string(raw) != found {
+		t.Errorf("the start wrote the state file with no change: %s %v", raw, err)
+	}
 	const mark = "not written again"
 	writeTestFile(t, statePath(dataPath), mark)
 	unchanged := func() {

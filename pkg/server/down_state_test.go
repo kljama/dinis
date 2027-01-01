@@ -172,6 +172,9 @@ func TestDownHostKeepsDownSinceAfterRestart(t *testing.T) {
 	srv2, coord2, stop2 := startOn(t, dataPath)
 	expectHost(t, srv2, "192.0.2.5", pinger.StatusDown, since)
 	expectHost(t, srv2, "192.0.2.6", pinger.StatusPending, time.Time{})
+	if h := hostJSON(t, srv2, "192.0.2.5"); h["consecutiveFails"] != 2.0 {
+		t.Errorf("consecutiveFails of the restored host: %v, expected the fail threshold", h["consecutiveFails"])
+	}
 	if h := hostJSON(t, srv2, "192.0.2.5"); h["lastStateChange"] != h["downSince"] {
 		t.Errorf("lastStateChange %v is not downSince %v", h["lastStateChange"], h["downSince"])
 	}
