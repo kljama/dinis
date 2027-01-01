@@ -317,7 +317,6 @@ func (m *Manager) GetActiveAlerts() []*Alert {
 	for _, a := range m.activeAlerts {
 		cpy := *a
 		cpy.DurationSec = durationSec(now, a.StartedAt)
-		cpy.LastError = strings.Clone(a.LastError) // TEMPORARY: one allocation more
 		res = append(res, &cpy)
 	}
 	m.mu.RUnlock()
