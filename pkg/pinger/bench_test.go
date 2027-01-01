@@ -40,9 +40,20 @@ func benchEngine(b *testing.B, n int) *Engine {
 // One operation is one scheduled probe: the scheduler takes the next job, and the engine
 // applies the result. The benchmark moves the clock of the schedule, so it does not wait.
 func BenchmarkScheduleAndApplyProbe(b *testing.B) {
+	benchProbes(b, PingResult{Success: true, LatencyMs: 1.25}, StatusUp)
+}
+
+// The same during an outage: no host answers, and all hosts are DOWN.
+func BenchmarkScheduleAndApplyLostProbe(b *testing.B) {
+	benchProbes(b, PingResult{Error: "request timed out"}, StatusDown)
+}
+
+func benchProbes(b *testing.B, res PingResult, status HostStatus) {
 	for _, n := range benchSizes {
 		b.Run(fmt.Sprintf("hosts=%d", n), func(b *testing.B) {
 			e := benchEngine(b, n)
+			res.Sent = time.Unix(1700000000, 0)
+			e.prober = &fakeProber{res: res}
 			for _, h := range e.hosts {
 				e.schedAddUnsafe(h, true)
 			}
@@ -69,6 +80,9 @@ func BenchmarkScheduleAndApplyProbe(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				probe()
+			}
+			if up := e.GetSummary(); status == StatusUp && up.UpCount != n || status == StatusDown && up.DownCount != n {
+				b.Fatalf("expected %d hosts that are %s: %+v", n, status, up)
 			}
 		})
 	}

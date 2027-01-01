@@ -33,6 +33,30 @@ func (acceptAll) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: r}, nil
 }
 
+// Several probe workers add lines at the same time. With one CPU, as in
+// scripts/bench-compare.sh, they do not run in parallel: run it with -cpu to see the cost
+// of the lock.
+func BenchmarkWriteProbe(b *testing.B) {
+	w := benchWriter()
+	ts := time.Unix(1700000000, 0)
+	w.buf.Grow(4 << 20)
+	b.ResetTimer()
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for i := 1; pb.Next(); i++ {
+			w.WriteProbe("192.168.1.100", "core-switch-01", "192.168.1.0/24", 1.452, true, ts)
+			if i%1000 == 0 {
+				w.mu.Lock()
+				w.buf.Reset()
+				w.mu.Unlock()
+			}
+		}
+	})
+	if w.droppedLines.Load() != 0 {
+		b.Fatal("the buffer was full, and lines were dropped")
+	}
+}
+
 // One operation adds the line of one probe result to the buffer.
 func BenchmarkWriteProbeLine(b *testing.B) {
 	w := benchWriter()

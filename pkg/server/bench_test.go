@@ -315,6 +315,39 @@ func BenchmarkOutliersJSON(b *testing.B) {
 	benchRequest(b, "/api/metrics/outliers", func(s *Server) http.HandlerFunc { return s.handleOutliers })
 }
 
+// An outage: one operation is a host that goes DOWN and comes back UP. The engine calls
+// these functions for the two changes: the alert, the alert fields of the host and the
+// event to one open stream. The events of the alert manager are off: a goroutine of its own
+// sends them, and its allocations depend on the scheduler.
+func BenchmarkStateChange(b *testing.B) {
+	c := benchCoordinator(b, 1000)
+	c.alerts.OnAlertTriggered, c.alerts.OnAlertResolved = nil, nil
+	stream := make(chan []byte, 1)
+	c.sseClients[stream] = true
+	defer clear(c.sseClients)
+	h, ok := c.pinger.GetHost(benchIP(1))
+	if !ok || h.Status != pinger.StatusUp {
+		b.Fatal("expected a host that is UP")
+	}
+	h.LastError = "request timed out"
+	change := func(from, to pinger.HostStatus) {
+		c.handleBeforeStateChange(h, from, to)
+		c.handleEngineStateChange(h, from, to)
+		<-stream
+	}
+	outage := func() {
+		change(pinger.StatusUp, pinger.StatusDown)
+		change(pinger.StatusDown, pinger.StatusUp)
+	}
+	for range 600 {
+		outage() // fill the history of the alerts
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		outage()
+	}
+}
+
 // One event to all open streams.
 func BenchmarkBroadcastEvent(b *testing.B) {
 	for _, clients := range []int{1, 100} {
