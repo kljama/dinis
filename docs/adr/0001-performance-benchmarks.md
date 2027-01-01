@@ -53,14 +53,16 @@ With a base of 0 allocations, one allocation fails.
 
 The job also fails (exit status 1 of the script) if:
 
-- a benchmark of the base is not in the head (`GONE`), also after a new name;
+- a benchmark of the base is not in the head (`GONE`), also after a new name, and the pull
+  request adds no line for it to `scripts/bench-removed.txt` (see below);
 - a benchmark of the head skips, or starts and gives no result (`NOT MEASURED`), also if
-  the base does the same.
+  the base does the same;
+- `scripts/bench-removed.txt` names a benchmark that the head has (`WRONG LINE`).
 
 There is no valid comparison (exit status 2) after a build error, a failed benchmark, a
 process that ends before its last benchmark, a missing sample, a value that is no
-measurement (`NaN`, `Inf`, a negative number, 0 ns/op), no result in the base or in the
-head, or no benchmark that is in the two.
+measurement (`NaN`, `Inf`, a negative number, 0 ns/op), a list of removed benchmarks that
+cannot be read, no result in the base or in the head, or no benchmark that is in the two.
 
 A new benchmark is in the report, and it does not fail.
 
@@ -120,17 +122,43 @@ The job took 2 to 4 minutes.
   the head of the pull request. A review must look at these changes.
 
 A change of a benchmark itself also changes its numbers. If the old and the new numbers
-cannot be compared, give the benchmark a new name. The job then fails one time, see below.
+cannot be compared, give the benchmark a new name, and add a line for the old one.
 
-## Accept an intended regression or removal
+## Remove or rename a benchmark on purpose
 
-Some changes cost time or memory for a good reason. Some remove or rename a benchmark. The
-job is not a required check, so the pull request can be merged with a red job. Write the
-benchmarks, the numbers and the reason in the description of the pull request first. Read
-the whole report: it must have no other failure. After the merge, the next pull request is
-compared with the new base, and it passes.
+A change can remove code with its benchmarks. The pull request then adds one line for each
+benchmark name to `scripts/bench-removed.txt`, with the package, the name and the reason:
 
-Do not raise a limit or remove a benchmark to pass one change.
+```text
+pkg/example SomeWork/hosts=1000 the package example is removed in 9.0.0
+```
+
+The package and the name are the ones of the report: run the job or the script, and copy
+them from the `GONE` lines. A review reads each new line. The job passes, and its report
+has the line and the reason. For a new name, add a line for the old name.
+
+The list permits only this:
+
+- The head does not have the benchmark at all. A line for a benchmark that runs, skips or
+  gives no result fails the job. A line never permits a failed benchmark, an early end of
+  the process or a regression.
+- The pull request adds the line. A line that the base has too does not count. So an old
+  line cannot hide that a benchmark with the same name is lost later. Delete old lines when
+  you add new ones.
+- A line names one benchmark. It has no patterns, and a line for a parent does not cover
+  its sub-benchmarks. If the parent has a result of its own in the head, and had none in
+  the base, it returned before its sub-benchmarks: their lines do not count.
+
+We did not make the removal pass in another way, for example with a label of the pull
+request or a variable of the workflow. The list is a change of a file: a review sees it,
+and it stays in the history with its reason.
+
+## An intended regression
+
+Some changes cost time or memory for a good reason. **The gate has no way to accept this.**
+The list above is for removed benchmarks only. If a pull request may only be merged with
+a green CI, such a change needs a decision of the project first. Do not raise a limit or
+remove a benchmark to pass one change.
 
 ## Run it on your computer
 
