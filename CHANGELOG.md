@@ -6,7 +6,14 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+### Before you update
+
+- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. Before, it started, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted.
+
+### Fixed
+
+- If the setup of the database fails or InfluxDB refuses it, the log shows the answer in quotes, in one line, and not more than 300 bytes of it. Before, a line break in the answer started a new line, which could look like a line of DINIS.
+- The README has the steps to change the token of your own InfluxDB, which is not a part of the Compose stack.
 
 ## 1.5.0
 

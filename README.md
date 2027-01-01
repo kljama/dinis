@@ -262,6 +262,8 @@ Do not omit `--force-recreate` if the stack runs. Without it, Docker Compose sho
 
 #### Change the InfluxDB token
 
+These steps are for the InfluxDB of the Compose stack. For your own InfluxDB, refer to the end of this section.
+
 InfluxDB keeps its first token: it reads `INFLUXDB3_TOKEN` only if it has no token with the name `admin`. **If you only change the value in `.env` later, InfluxDB keeps the old token and refuses the new one. DINIS then loses its probe results.** To change the token and keep the data:
 
 1. If you already changed `.env` and started the containers again, put the old token back in `.env` first, and run `docker compose up -d`. Without the old token, these steps do not work. If you never set your own token, it is the one of `.env.example`. If the token was always empty, refer to the end of this section.
@@ -280,6 +282,24 @@ InfluxDB keeps its first token: it reads `INFLUXDB3_TOKEN` only if it has no tok
 DINIS can lose the probe results between step 3 and step 4.
 
 If InfluxDB never had a token (`INFLUXDB3_TOKEN` was always empty), there is no old token to delete: set the token in `.env` and run `docker compose up -d`.
+
+**If you use your own InfluxDB 3 Core and not the one of the Compose stack**, the steps are different. The old token stays valid until step 3:
+
+1. Make a second admin token with a new name. InfluxDB shows it only one time:
+   ```bash
+   influxdb3 create token --admin --name <new_name> --token "<old_token>"
+   ```
+2. Set the new token in `INFLUXDB3_TOKEN` or `-influxdb-token`, and start DINIS again. Set it also in Grafana and in your other clients that use the old token. Make sure that new probe results arrive in InfluxDB.
+3. Stop the old token. Type `yes` to confirm. If its name is `_admin`, InfluxDB cannot delete it. Make a new value for it, which you must also keep secret:
+   ```bash
+   influxdb3 create token --admin --regenerate --token "<new_token>"
+   ```
+   If it has a different name, delete it:
+   ```bash
+   influxdb3 delete token --token-name <old_name> --token "<new_token>"
+   ```
+
+To see the names of the tokens, run `influxdb3 show tokens --token "<new_token>"`.
 
 #### HTTPS certificate
 

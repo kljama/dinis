@@ -329,9 +329,9 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 		}
 	}
 	if status >= 500 || status == http.StatusTooManyRequests {
-		return fmt.Errorf("status %d: %s", status, msg)
+		return fmt.Errorf("status %d: %q", status, shortText(msg))
 	}
-	log.Printf("[INFLUXDB] Warning: could not set retention period %s on database %q (status %d: %s); writing without it", w.retention, w.bucket, status, msg)
+	log.Printf("[INFLUXDB] Warning: could not set retention period %s on database %q (status %d: %q); writing without it", w.retention, w.bucket, status, shortText(msg))
 	return nil
 }
 
