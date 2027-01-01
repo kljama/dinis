@@ -228,33 +228,6 @@ func TestWriterGracefulShutdownDrain(t *testing.T) {
 	}
 }
 
-func BenchmarkWriteProbe(b *testing.B) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer srv.Close()
-
-	cfg := Config{
-		URL:           srv.URL,
-		Bucket:        "benchdb",
-		FlushInterval: 100 * time.Millisecond,
-		BatchSize:     1000,
-	}
-	w := NewWriter(cfg)
-	defer w.Stop()
-
-	ts := time.Now()
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	b.RunParallel(func(pb *testing.PB) {
-		for pb.Next() {
-			w.WriteProbe("192.168.1.100", "core-switch-01", "192.168.1.0/24", 1.452, true, ts)
-		}
-	})
-}
-
 func TestWriterRetainFailedPayload(t *testing.T) {
 	var shouldFail int32 = 1
 	receivedCh := make(chan string, 10)
