@@ -41,7 +41,8 @@ tests for each way to fail. It uses the same statistical test as `benchstat`
 
 ## Limits
 
-A benchmark fails if one of these is true:
+A benchmark fails if one of these is true, and the change does not accept this value (see
+below):
 
 | Value | Fails if the median of the head is |
 |---|---|
@@ -61,38 +62,39 @@ The job also fails (exit status 1 of the script) if:
 
 There is no valid comparison (exit status 2) after a build error, a failed benchmark, a
 process that ends before its last benchmark, a missing sample, a value that is no
-measurement (`NaN`, `Inf`, a negative number, 0 ns/op), a list of removed benchmarks that
-cannot be read, no result in the base or in the head, or no benchmark that is in the two.
+measurement (`NaN`, `Inf`, a negative number, 0 ns/op), a list that cannot be read, no
+result in the base or in the head, or no benchmark that is in the two.
 
 A new benchmark is in the report, and it does not fail.
 
 ## Measurements
 
-All on `ubuntu-latest` runners of GitHub (4 CPUs; AMD EPYC 7763, 9V45 and 9V74, Intel Xeon
-6973P-C and 6975P-C).
+All on `ubuntu-latest` runners of GitHub.
 
-A/A: the same commit as base and head. Change of the median from base to head:
+A/A: the same commit as base and head,
+[5 jobs of one run](https://github.com/kljama/dinis/actions/runs/53175967641), 53 results in
+each job (265 comparisons). It is the run of commit `d56fd7f`, with the benchmarks and the
+fixtures of this decision. All 5 jobs passed.
 
-| Run | Jobs | ns/op | B/op | allocs/op | Result |
-|---|---|---|---|---|---|
-| [1](https://github.com/kljama/dinis/actions/runs/53164930522) | 5 | -10.8% to +11.5% | -10.8% to +0.5% | -8.0% to 0% | 5 of 5 passed |
-| [2](https://github.com/kljama/dinis/actions/runs/53166016565) | 5 | -7.7% to +8.3% | -0.01% to +0.09% | 0% to +0.01% | 5 of 5 passed |
+| Value | Change of the median from base to head | Limit |
+|---|---|---|
+| ns/op | -23.1% (`GetAllHosts/hosts=10000`) to +17.3% (`BroadcastEvent/clients=100`) | +30% with p < 0.01 |
+| B/op | -0.1% to +0.2% | +10% and 64 bytes |
+| allocs/op | 0% (0.01% at most) | +5% and 1 |
 
-**These two runs are older than the current benchmarks and the current gate.** They had 49
-results. Now there are 53, and the fixtures of the server benchmarks have more data. There
-is no A/A run of the current code yet. Do one before the job counts for a decision: a
-temporary branch whose workflow runs `scripts/bench-compare.sh HEAD HEAD` in several jobs.
+Three comparisons had more than 5% in ns/op with p < 0.01: `PlanHostImport` +6.8% and +8.0%,
+and `BroadcastEvent/clients=100` +17.3%. So the same code can differ in time with a small p.
+The limit of 30% keeps this noise out, not the p-value alone. The highest of these values is
+13 points below the limit. These are the numbers of one day.
 
-Run 1 found a fault of a benchmark. The garbage collection emptied the buffer pool of
-`encoding/json` at random times, and `HostsJSON/hosts=10000` had 9.1, 10.3 or 11.9 MB for
-each operation. From 9.1 to 11.9 MB is +30%: a false failure. Since then, the benchmarks of
-the JSON answers run without garbage collection. Run 2 is the code with this correction.
+The benchmarks of the JSON answers run without garbage collection. An
+[earlier A/A run](https://github.com/kljama/dinis/actions/runs/53164930522) showed why: the
+collection emptied the buffer pool of `encoding/json` at random times, and
+`HostsJSON/hosts=10000` had 9.1, 10.3 or 11.9 MB for each operation. From 9.1 to 11.9 MB is
++30%: a false failure.
 
-[One run of the current code](https://github.com/kljama/dinis/actions/runs/53172370284)
-compares it with `main`, which has 5 of the benchmarks. It passed. This is not an A/A run.
-
-Code that is slower or allocates more on purpose fails the job (runs with the older
-benchmarks, same limits):
+Code that is slower or allocates more on purpose fails the job (runs with older benchmarks,
+same limits):
 
 - [A pull request run](https://github.com/kljama/dinis/actions/runs/53166711891):
   `StoreRecord` +139% ns/op, `GetActiveAlertsCleanupBaseline` +100% allocs/op.
@@ -118,8 +120,8 @@ The job took 2 to 4 minutes.
 - Memory that stays in use. Only allocations are measured.
 - A benchmark that returns before its loop, without a skip. It has a result and looks
   faster.
-- A pull request that changes the gate. The script, the limits and the benchmarks come from
-  the head of the pull request. A review must look at these changes.
+- A pull request that changes the gate. The script, the limits, the benchmarks and the two
+  lists come from the head of the pull request. A review must look at these changes.
 
 A change of a benchmark itself also changes its numbers. If the old and the new numbers
 cannot be compared, give the benchmark a new name, and add a line for the old one.
@@ -149,16 +151,38 @@ The list permits only this:
   its sub-benchmarks. If the parent has a result of its own in the head, and had none in
   the base, it returned before its sub-benchmarks: their lines do not count.
 
-We did not make the removal pass in another way, for example with a label of the pull
-request or a variable of the workflow. The list is a change of a file: a review sees it,
-and it stays in the history with its reason.
+## Accept an intended regression
 
-## An intended regression
+Some changes cost time or memory for a good reason. The pull request then adds one line for
+each benchmark and value to `scripts/bench-accepted.txt`, with the package, the name, the
+value and the reason:
 
-Some changes cost time or memory for a good reason. **The gate has no way to accept this.**
-The list above is for removed benchmarks only. If a pull request may only be merged with
-a green CI, such a change needs a decision of the project first. Do not raise a limit or
-remove a benchmark to pass one change.
+```text
+pkg/example SomeWork/hosts=1000 allocs/op each host has one more field in 9.0.0
+```
+
+The value is `ns/op`, `B/op` or `allocs/op`. Copy the package and the name from the report.
+The job passes, and its report and its summary show each accepted regression with the change
+in percent and the reason.
+
+The list permits only this:
+
+- A measured regression of this value of this benchmark. Another value that is over its
+  limit still fails.
+- Never a benchmark that skips, fails, is gone or has no result, and never a value that is
+  no measurement.
+- The pull request adds the line. A line that the base has too does not count, so old lines
+  have no effect. A line with a new reason is a new line. Delete old lines when you add new
+  ones.
+- A new line that nothing needs does not fail the job, because ns/op is noisy and one run
+  can be below the limit. The report names the line.
+
+A line does not say how large the increase may be. A review must read the number in the
+report.
+
+For the two lists: we did not use a label of the pull request or a variable of the workflow.
+A list is a change of a file: a review sees it, and it stays in the history with its reason.
+Do not raise a limit for one change.
 
 ## Run it on your computer
 
