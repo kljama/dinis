@@ -4,6 +4,10 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
+## Unreleased
+
+No changes yet.
+
 ## 1.6.0
 
 With this version, DINIS makes changes one after the other. A save in a dialog of the dashboard can still overwrite what a different user saved. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
