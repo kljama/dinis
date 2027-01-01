@@ -378,7 +378,6 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 
 	allConfiguredCIDRs := make(map[string]bool)
 	validCIDRs := make(map[string]bool)
-	cidrMap := make(map[string]*network.CIDRInfo)
 	totalCapacity := 0
 	var newStaticHosts []store.DiscoveredHost
 
@@ -388,7 +387,7 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 
 	for _, cfg := range cidrs {
 		allConfiguredCIDRs[cfg.CIDR] = true
-		info, err := network.ParseCIDR(cfg.CIDR, cfg.IncludeNetAndBcast)
+		info, err := network.DescribeCIDR(cfg.CIDR, cfg.IncludeNetAndBcast)
 		if err != nil {
 			continue
 		}
@@ -399,7 +398,6 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 			continue
 		}
 		validCIDRs[cfg.CIDR] = true
-		cidrMap[cfg.CIDR] = info
 		totalCapacity += info.TotalHosts
 
 		// Single IP targets (/32 or 1 host) are automatically treated as static targets
@@ -844,7 +842,7 @@ func (c *Coordinator) singleIPTargetCIDR(ip string) string {
 		if !cfg.Enabled {
 			continue
 		}
-		if info, err := network.ParseCIDR(cfg.CIDR, cfg.IncludeNetAndBcast); err == nil && info.TotalHosts == 1 && info.IPs[0] == ip {
+		if info, err := network.DescribeCIDR(cfg.CIDR, cfg.IncludeNetAndBcast); err == nil && info.TotalHosts == 1 && info.IPs[0] == ip {
 			return cfg.CIDR
 		}
 	}
@@ -866,7 +864,7 @@ func (c *Coordinator) deleteCIDRUnsafe(cidr string) error {
 	targetCIDR := strings.TrimSpace(cidr)
 	singleIP := ""
 	canonical := ""
-	if info, err := network.ParseCIDR(targetCIDR, false); err == nil {
+	if info, err := network.DescribeCIDR(targetCIDR, false); err == nil {
 		canonical = info.CIDR
 		if info.TotalHosts == 1 {
 			singleIP = info.IPs[0]
@@ -3183,7 +3181,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Validate CIDR
-		info, err := network.ParseCIDR(req.CIDR, req.IncludeNetAndBcast)
+		info, err := network.DescribeCIDR(req.CIDR, req.IncludeNetAndBcast)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid CIDR: %v", err))
 			return
