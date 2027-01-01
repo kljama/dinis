@@ -107,6 +107,4 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     exit 2
   }
 fi
-# 1 is for a failed gate only
-if [ "$status" -gt 1 ]; then status=2; fi
 exit "$status"
