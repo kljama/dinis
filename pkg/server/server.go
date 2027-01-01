@@ -64,10 +64,10 @@ type Coordinator struct {
 	// rebuildMu is held for each change of the configuration, of the targets or of the
 	// metadata of the hosts while DINIS runs, from the first read of the store that the change
 	// depends on to the end of the change (see changeTargets). There are two exceptions. The
-	// times of the last replies are saved without it. A sweep reads the CIDRs and probes
-	// without it, and looks for the CIDRs of its hosts again when it holds it (see
-	// saveSweep). Never read the body of a request while you hold it: a slow client would
-	// stop all changes.
+	// times of the last replies are saved without it. A sweep reads the CIDRs, the exclusion
+	// rules and the settings and probes without it, and looks for the CIDRs of its hosts again
+	// when it holds it (see saveSweep). Never read the body of a request while you hold it: a
+	// slow client would stop all changes.
 	rebuildMu   sync.Mutex
 	store       *store.Store
 	pinger      *pinger.Engine
@@ -701,14 +701,12 @@ func singleHostCIDR(ip string) string {
 	return ip + "/32"
 }
 
-// cidrIndex finds the longest CIDR that contains an IP. IPv4 CIDRs are kept in one
-// map per prefix length, so a lookup costs one map access per prefix length in use instead
-// of one test per CIDR.
+// cidrIndex finds the longest CIDR that contains an IPv4 address. It has one map for each
+// prefix length, so a lookup costs one map access per prefix length in use instead of one
+// test per CIDR.
 type cidrIndex struct {
-	prefixes []int                     // IPv4 prefix lengths in use, longest first
+	prefixes []int                     // prefix lengths in use, longest first
 	v4       map[int]map[uint32]string // prefix length -> network address -> CIDR
-	other    []*net.IPNet              // CIDRs in the IPv6 form (::ffff:192.0.2.1/128), tested one by one
-	otherStr []string
 }
 
 func newCIDRIndex(cidrs []store.CIDRConfig) *cidrIndex {
@@ -725,15 +723,8 @@ func buildCIDRIndex(cidrs []store.CIDRConfig, enabledOnly bool) *cidrIndex {
 		if enabledOnly && !cfg.Enabled {
 			continue
 		}
-		_, ipNet, err := net.ParseCIDR(cfg.CIDR)
-		if err != nil || ipNet == nil {
-			continue
-		}
-		ones, bits := ipNet.Mask.Size()
-		v4 := ipNet.IP.To4()
-		if bits != 32 || v4 == nil {
-			idx.other = append(idx.other, ipNet)
-			idx.otherStr = append(idx.otherStr, cfg.CIDR)
+		addr, ones, ok := ipv4Network(cfg.CIDR)
+		if !ok {
 			continue
 		}
 		m, ok := idx.v4[ones]
@@ -742,39 +733,54 @@ func buildCIDRIndex(cidrs []store.CIDRConfig, enabledOnly bool) *cidrIndex {
 			idx.v4[ones] = m
 			idx.prefixes = append(idx.prefixes, ones)
 		}
-		if _, dup := m[binary.BigEndian.Uint32(v4)]; !dup {
-			m[binary.BigEndian.Uint32(v4)] = cfg.CIDR
+		if _, dup := m[addr]; !dup {
+			m[addr] = cfg.CIDR
 		}
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(idx.prefixes)))
 	return idx
 }
 
-// lookup returns the longest enabled CIDR that contains ip, or "".
+// ipv4Network returns the network address and the prefix length of an IPv4 CIDR. It reads
+// each form that network.ParseCIDR reads: with spaces around it, an address without a prefix
+// length, and an address in the IPv6 form (::ffff:192.0.2.1/128, which is 192.0.2.1/32).
+func ipv4Network(cidr string) (addr uint32, prefixLen int, ok bool) {
+	cidr = strings.TrimSpace(cidr)
+	if !strings.Contains(cidr, "/") {
+		cidr += "/32"
+	}
+	_, ipNet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return 0, 0, false
+	}
+	v4 := ipNet.IP.To4()
+	ones, bits := ipNet.Mask.Size()
+	if bits == 128 {
+		ones -= 96
+	}
+	if v4 == nil || ones < 0 {
+		return 0, 0, false
+	}
+	return binary.BigEndian.Uint32(v4), ones, true
+}
+
+// lookup returns the longest CIDR of the index that contains ip, or "".
 func (idx *cidrIndex) lookup(ip string) string {
-	parsed := net.ParseIP(ip)
-	if parsed == nil {
+	v4 := net.ParseIP(ip).To4()
+	if v4 == nil {
 		return ""
 	}
-	if v4 := parsed.To4(); v4 != nil {
-		n := binary.BigEndian.Uint32(v4)
-		for _, pl := range idx.prefixes {
-			var mask uint32
-			if pl > 0 {
-				mask = ^uint32(0) << (32 - pl)
-			}
-			if cidr, ok := idx.v4[pl][n&mask]; ok {
-				return cidr
-			}
+	n := binary.BigEndian.Uint32(v4)
+	for _, pl := range idx.prefixes {
+		var mask uint32
+		if pl > 0 {
+			mask = ^uint32(0) << (32 - pl)
+		}
+		if cidr, ok := idx.v4[pl][n&mask]; ok {
+			return cidr
 		}
 	}
-	best, bestLen := "", -1
-	for i, n := range idx.other {
-		if ones, _ := n.Mask.Size(); ones > bestLen && n.Contains(parsed) {
-			best, bestLen = idx.otherStr[i], ones
-		}
-	}
-	return best
+	return ""
 }
 
 // errHostNotMonitored is the error for a host that DINIS does not monitor.
@@ -3100,22 +3106,8 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 				if !existing.DiscoveredAt.IsZero() {
 					discAt = existing.DiscoveredAt
 				}
-			} else {
-				cidrs := s.coord.store.GetCIDRs()
-				maxPrefix := -1
-				for _, c := range cidrs {
-					if !c.Enabled {
-						continue
-					}
-					_, ipNet, err := net.ParseCIDR(c.CIDR)
-					if err == nil && ipNet.Contains(parsedIP) {
-						ones, _ := ipNet.Mask.Size()
-						if ones > maxPrefix {
-							maxPrefix = ones
-							cidr = c.CIDR
-						}
-					}
-				}
+			} else if found := newCIDRIndex(s.coord.store.GetCIDRs()).lookup(ip); found != "" {
+				cidr = found
 			}
 
 			return s.coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{

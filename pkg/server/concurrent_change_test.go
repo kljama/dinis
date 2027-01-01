@@ -184,7 +184,7 @@ func TestSweepDoesNotBringADeletedHostBack(t *testing.T) {
 }
 
 // A static host that an operator removes during a sweep can come back, because it answers,
-// but not as a static host. A static host that stays does not change.
+// but not as a static host. A static host that stays is still static.
 func TestSweepDoesNotMakeARemovedHostStatic(t *testing.T) {
 	srv, coord := setupWithoutTargets(t)
 	const removed, stays = "127.0.0.5", "127.0.0.6"
@@ -261,6 +261,54 @@ func TestSweepUsesTheCIDRsAtItsEnd(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("expected the hosts %v, got %v", tt.want, got)
+			}
+		})
+	}
+}
+
+// A sweep gives each host the longest CIDR that contains it, for each form of a CIDR that
+// DINIS can monitor. The API saves a CIDR without spaces and with a prefix length, but
+// somebody can write the other forms in the data file.
+func TestSweepFindsTheLongestCIDR(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		cidrs  []string
+		only   string // the CIDR of the sweep, or "" for all
+		online int
+		want   map[string]string
+	}{
+		{"spaces", []string{" 127.0.0.4/30 "}, "", 2, map[string]string{"127.0.0.5": " 127.0.0.4/30 ", "127.0.0.6": " 127.0.0.4/30 "}},
+		{"no prefix length", []string{"127.0.0.5"}, "", 1, map[string]string{"127.0.0.5": "127.0.0.5"}},
+		{"IPv6 form", []string{"127.0.0.4/30", "::ffff:127.0.0.5/128"}, "", 2,
+			map[string]string{"127.0.0.5": "::ffff:127.0.0.5/128", "127.0.0.6": "127.0.0.4/30"}},
+		{"the larger CIDR is first", []string{"127.0.0.0/30", "127.0.0.2/32"}, "", 2,
+			map[string]string{"127.0.0.1": "127.0.0.0/30", "127.0.0.2": "127.0.0.2/32"}},
+		{"the larger CIDR is last", []string{"127.0.0.2/32", "127.0.0.0/30"}, "", 2,
+			map[string]string{"127.0.0.1": "127.0.0.0/30", "127.0.0.2": "127.0.0.2/32"}},
+		{"a sweep of only the larger CIDR", []string{"127.0.0.2/32", "127.0.0.0/30"}, "127.0.0.0/30", 2,
+			map[string]string{"127.0.0.1": "127.0.0.0/30", "127.0.0.2": "127.0.0.2/32"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, coord := setupWithoutTargets(t)
+			for _, cidr := range tt.cidrs {
+				if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: cidr, Enabled: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The number of probes that got a reply: each address counts one time
+			online, _, err := coord.RunDiscovery(tt.only)
+			if err != nil || online != tt.online {
+				t.Fatalf("expected %d replies, got %d (error: %v)", tt.online, online, err)
+			}
+			got := map[string]string{}
+			for ip, h := range coord.store.GetDiscoveredHosts() {
+				got[ip] = h.CIDR
+				if _, ok := coord.pinger.GetHost(ip); !ok {
+					t.Errorf("DINIS does not monitor %s", ip)
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("expected the hosts %q, got %q", tt.want, got)
 			}
 		})
 	}
