@@ -18,6 +18,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 - The import of a configuration file that removes a single-IP CIDR keeps its host if a different CIDR of the file contains the host. Before, DINIS removed the host, and a host that was DOWN did not come back with the next sweep. The deletion of a CIDR in the dashboard already kept the host.
 - If the setup of the database fails or InfluxDB refuses it, the log shows the answer in quotes, in one line, and not more than 300 bytes of it. Before, a line break in the answer started a new line, which could look like a line of DINIS.
 - The README has the steps to change the token of your own InfluxDB, which is not a part of the Compose stack.
+- A configuration with large CIDR blocks needs much less memory and time. Before, DINIS made the list of all addresses of each block at each change of the targets and at each import, also where it needed only the number of addresses.
 
 ## 1.5.0
 

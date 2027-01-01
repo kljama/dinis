@@ -22,6 +22,19 @@ type CIDRInfo struct {
 // and returns the list of host IP strings and metadata. It returns an error for an IPv6
 // address, because DINIS cannot probe it.
 func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
+	return parseCIDR(input, includeNetAndBcast, true)
+}
+
+// DescribeCIDR is ParseCIDR without the address list of a block: IPs has the address only if
+// TotalHosts is 1, and it is nil for a larger block. All other fields and all errors are the
+// same. Use it if the addresses are not necessary, because a /16 has 65,534 of them.
+func DescribeCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
+	return parseCIDR(input, includeNetAndBcast, false)
+}
+
+// parseCIDR is ParseCIDR. It makes the address list of a block with more than one host only
+// if expand is true.
+func parseCIDR(input string, includeNetAndBcast, expand bool) (*CIDRInfo, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return nil, fmt.Errorf("empty CIDR or IP input")
@@ -78,26 +91,21 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 		return nil, fmt.Errorf("CIDR range contains %d hosts; maximum allowed in a single block is 65,536 (/16)", total)
 	}
 
+	// The first host and the number of hosts. A /30 or larger block has a network and a
+	// broadcast address, which are hosts only if includeNetAndBcast is set.
+	first, count := start, int(total)
+	if ones <= 30 && !includeNetAndBcast {
+		first, count = start+1, count-2
+	}
+
 	var ips []string
-	switch ones {
-	case 32:
-		ips = append(ips, ip.String())
-	case 31:
-		ips = append(ips, intToIP(start).String(), intToIP(broadcast).String())
-	default:
-		// For /30 or larger
-		first := start
-		last := broadcast
-		if !includeNetAndBcast {
-			first = start + 1
-			last = broadcast - 1
-		}
-		if first <= last {
-			count := int(last - first + 1)
-			ips = make([]string, 0, count)
-			for i := 0; i < count; i++ {
-				ips = append(ips, intToIP(first+uint32(i)).String())
-			}
+	switch {
+	case ones == 32:
+		ips = []string{ip.String()}
+	case expand:
+		ips = make([]string, 0, count)
+		for i := 0; i < count; i++ {
+			ips = append(ips, intToIP(first+uint32(i)).String())
 		}
 	}
 
@@ -106,7 +114,7 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 		Network:    ipNet.IP.String(),
 		Mask:       net.IP(ipNet.Mask).String(),
 		PrefixLen:  ones,
-		TotalHosts: len(ips),
+		TotalHosts: count,
 		IPs:        ips,
 	}, nil
 }
