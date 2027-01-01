@@ -96,19 +96,39 @@ func (s *Server) handleHostsImport(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	res, metas, err := s.coord.planHostImport(data)
-	if err != nil {
+	res, badFile, err := s.coord.importHosts(data, r.URL.Query().Get("dryRun") == "true")
+	if badFile {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res.DryRun = r.URL.Query().Get("dryRun") == "true"
-	if !res.DryRun && len(metas) > 0 {
-		if err := s.coord.ImportHostMeta(metas); err != nil {
-			s.writeSaveError(w, r, err)
-			return
-		}
+	if err != nil {
+		s.writeSaveError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// importHosts sets the alias and notes of monitored hosts from a CSV file, with one write of
+// the data file, and applies them like UpdateHostMeta. With dryRun, it changes nothing.
+// badFile tells that the error is from the file, and not from the save.
+func (c *Coordinator) importHosts(data []byte, dryRun bool) (res HostImportResult, badFile bool, err error) {
+	// A column that the file does not have keeps its current value, so no other change can
+	// come between the plan and the save
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	res, metas, err := c.planHostImport(data)
+	if err != nil {
+		return res, true, err
+	}
+	res.DryRun = dryRun
+	if dryRun || len(metas) == 0 {
+		return res, false, nil
+	}
+	if err := c.store.SetHostMetaBatch(metas); err != nil {
+		return res, false, err
+	}
+	c.applyHostMetaUnsafe(metas)
+	return res, false, nil
 }
 
 // planHostImport reads a host CSV and returns the result and the metadata to save.
@@ -319,20 +339,21 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(append(body, '\n'))
 
 	case http.MethodPut, http.MethodPost:
-		plan, status, err := s.readConfigPlan(r)
+		file, status, err := readConfigFile(r)
 		if err != nil {
 			writeError(w, status, err.Error())
 			return
 		}
-		if !plan.changes.Valid {
-			writeJSON(w, http.StatusBadRequest, plan.changes)
-			return
-		}
-		if err := s.coord.ApplyConfig(plan); err != nil {
+		changes, err := s.coord.ImportConfig(file)
+		if err != nil {
 			s.writeSaveError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, plan.changes)
+		if !changes.Valid {
+			writeJSON(w, http.StatusBadRequest, changes)
+			return
+		}
+		writeJSON(w, http.StatusOK, changes)
 
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -345,24 +366,26 @@ func (s *Server) handleConfigPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	plan, status, err := s.readConfigPlan(r)
+	file, status, err := readConfigFile(r)
 	if err != nil {
 		writeError(w, status, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, plan.changes)
+	writeJSON(w, http.StatusOK, s.coord.planConfig(file).changes)
 }
 
-func (s *Server) readConfigPlan(r *http.Request) (configPlan, int, error) {
+// readConfigFile reads the configuration file in the body of a request. If it returns an
+// error, it also returns the status of the answer.
+func readConfigFile(r *http.Request) (ConfigFile, int, error) {
 	var file ConfigFile
 	if err := decodeJSON(r, &file); err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			return configPlan{}, http.StatusRequestEntityTooLarge, fmt.Errorf("the file exceeds %d bytes", maxImportBodyBytes)
+			return ConfigFile{}, http.StatusRequestEntityTooLarge, fmt.Errorf("the file exceeds %d bytes", maxImportBodyBytes)
 		}
-		return configPlan{}, http.StatusBadRequest, fmt.Errorf("invalid configuration file: %v", err)
+		return ConfigFile{}, http.StatusBadRequest, fmt.Errorf("invalid configuration file: %v", err)
 	}
-	return s.coord.planConfig(file), http.StatusOK, nil
+	return file, http.StatusOK, nil
 }
 
 // migrateFileSettings applies store.MigrateSettings to the settings that the file holds, so
@@ -471,13 +494,15 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 			newCIDRs = append(newCIDRs, cfg)
 		}
 	}
+	newIndex := newCIDRIndexAll(newCIDRs)
 	for cidr, cur := range curCIDRs {
 		if seen[cidr] {
 			continue
 		}
 		ch.CIDRs.Removed = append(ch.CIDRs.Removed, cidr)
-		// A removed single-IP CIDR also removes its static host entry (as DeleteCIDR does)
-		if info, err := network.ParseCIDR(cur.CIDR, false); err == nil && info.TotalHosts == 1 {
+		// A removed single-IP CIDR also removes its static host entry, if no CIDR of the file
+		// has the host (as DeleteCIDR does)
+		if info, err := network.ParseCIDR(cur.CIDR, false); err == nil && info.TotalHosts == 1 && newIndex.lookup(info.IPs[0]) == "" {
 			if h, ok := c.store.GetDiscoveredHost(info.IPs[0]); ok && h.IsStatic {
 				plan.replacement.RemoveHosts = append(plan.replacement.RemoveHosts, info.IPs[0])
 			}
@@ -543,22 +568,38 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 	return plan
 }
 
-// ApplyConfig replaces the configuration with a validated plan and applies it: the engine
-// settings, the target list, and a discovery sweep of new CIDRs (if autoDiscovery is on).
-func (c *Coordinator) ApplyConfig(plan configPlan) error {
-	previousMaxHosts := c.store.GetSettings().MaxMetricHosts
-	if err := c.store.ReplaceConfig(plan.replacement); err != nil {
-		return err
+// ImportConfig replaces the configuration with the one of file and applies it: the engine
+// settings, the target list, and a discovery sweep of new CIDRs (if autoDiscovery is on). It
+// returns the changes. If they are not valid, it changes nothing.
+func (c *Coordinator) ImportConfig(file ConfigFile) (ConfigChanges, error) {
+	var plan configPlan
+	errInvalid := errors.New("the file is not valid")
+	err := c.changeTargets(func() error {
+		// The plan compares the file with the current configuration, so no other change can
+		// come between the plan and the save
+		if plan = c.planConfig(file); !plan.changes.Valid {
+			return errInvalid
+		}
+		previousMaxHosts := c.store.GetSettings().MaxMetricHosts
+		if err := c.store.ReplaceConfig(plan.replacement); err != nil {
+			return err
+		}
+		c.applyEngineSettings(plan.replacement.Settings, previousMaxHosts)
+		return nil
+	})
+	if errors.Is(err, errInvalid) {
+		return plan.changes, nil
 	}
-	c.applyEngineSettings(plan.replacement.Settings, previousMaxHosts)
-	c.RebuildTargetList()
+	if err != nil {
+		return plan.changes, err
+	}
 	if plan.replacement.Settings.AutoDiscovery {
 		for _, cidr := range plan.addedCIDRs {
 			c.TriggerDiscovery(cidr)
 		}
 	}
 	log.Printf("[DINIS] Configuration replaced from file: %d changes", plan.changes.Total)
-	return nil
+	return plan.changes, nil
 }
 
 func clampCIDRInterval(iv float64) float64 {
