@@ -4,6 +4,10 @@ The changes of each version of DINIS. Read the part "Before you update" first: i
 
 The version is in the log at the start, in the metric `dinis_build_info`, and in the output of `dinis -version`. A version with `-dev` at the end is a state of the branch `main` between two versions.
 
+## Unreleased
+
+No changes yet.
+
 ## 1.5.0
 
 This version keeps the two tokens and the password of `INFLUXDB3_URL` out of the log, and it finds a wrong URL at the start.
