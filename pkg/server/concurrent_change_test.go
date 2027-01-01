@@ -17,7 +17,8 @@ import (
 
 // rounds is the number of rounds of the tests that start two changes at the same time. They
 // find a fault only in some of the rounds. TestEachChangeUsesTheNewestData and
-// TestEachChangeWaitsForTheOneThatRuns do not depend on the time.
+// TestEachChangeWaitsForTheOneThatRuns find it in each run, except on a computer that needs
+// more than 150 ms to start the request. A slow computer does not make them fail.
 const rounds = 50
 
 // setupWithoutTargets is setupTestServer without the default targets.
@@ -155,37 +156,61 @@ func TestRebuildMakesNoHostForADeletedCIDR(t *testing.T) {
 func TestSweepDoesNotBringADeletedHostBack(t *testing.T) {
 	srv, coord := setupWithoutTargets(t)
 	const ip = "127.0.0.5"
-	// The addresses of 192.0.2.0/28 do not answer, so the sweep takes more than one second
-	for _, cidr := range []string{ip + "/32", "192.0.2.0/28"} {
-		if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: cidr, Enabled: true}); err != nil {
-			t.Fatal(err)
-		}
+	if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: ip + "/32", Enabled: true}); err != nil {
+		t.Fatal(err)
 	}
 	coord.RebuildTargetList()
 
-	done := make(chan error, 1)
-	go func() {
-		_, _, err := coord.RunDiscovery("")
-		done <- err
-	}()
-	time.Sleep(400 * time.Millisecond)
-	rec := serve(srv, http.MethodDelete, "/api/cidrs?cidr="+ip+"/32", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("DELETE: %d %s", rec.Code, rec.Body.String())
+	sweepProbedHook = func() {
+		rec := serve(srv, http.MethodDelete, "/api/cidrs?cidr="+ip+"/32", "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("DELETE: %d %s", rec.Code, rec.Body.String())
+		}
 	}
-	select {
-	case err := <-done:
-		t.Fatalf("the sweep ended before the CIDR was deleted (error: %v)", err)
-	default:
-	}
-	if err := <-done; err != nil {
+	defer func() { sweepProbedHook = nil }()
+	online, _, err := coord.RunDiscovery("")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if online != 1 {
+		t.Fatalf("the test needs a host that answers the sweep, got %d", online)
 	}
 	if h, ok := coord.store.GetDiscoveredHost(ip); ok {
 		t.Errorf("the sweep made the host of the deleted CIDR again: %+v", h)
 	}
 	if _, ok := coord.pinger.GetHost(ip); ok {
 		t.Error("DINIS monitors the host of the deleted CIDR again")
+	}
+}
+
+// A sweep waits for the change that runs before it saves its hosts.
+func TestSweepWaitsForTheChangeThatRuns(t *testing.T) {
+	_, coord := setupWithoutTargets(t)
+	if err := coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "127.0.0.0/30", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	probed := make(chan struct{})
+	sweepProbedHook = func() { close(probed) }
+	defer func() { sweepProbedHook = nil }()
+
+	coord.rebuildMu.Lock()
+	done := make(chan int, 1)
+	go func() {
+		online, _, _ := coord.RunDiscovery("")
+		done <- online
+	}()
+	<-probed
+	time.Sleep(150 * time.Millisecond)
+	during := len(coord.store.GetDiscoveredHosts())
+	coord.rebuildMu.Unlock()
+	if online := <-done; online != 2 {
+		t.Fatalf("the test needs 2 hosts that answer the sweep, got %d", online)
+	}
+	if during != 0 {
+		t.Errorf("the sweep saved %d hosts during a different change", during)
+	}
+	if got := len(coord.store.GetDiscoveredHosts()); got != 2 {
+		t.Errorf("expected 2 hosts after the sweep, got %d", got)
 	}
 }
 
@@ -234,6 +259,7 @@ func TestEachChangeWaitsForTheOneThatRuns(t *testing.T) {
 		exclusions []store.ExclusionConfig
 		hosts      map[string]store.DiscoveredHost
 		settings   store.AppSettings
+		meta       map[string]store.HostMeta
 	}
 	for _, tt := range []struct{ name, method, url, body string }{
 		{"add a CIDR", http.MethodPost, "/api/cidrs", `{"cidr":"198.51.100.0/24","enabled":false}`},
@@ -244,6 +270,8 @@ func TestEachChangeWaitsForTheOneThatRuns(t *testing.T) {
 		{"make a host static", http.MethodPost, "/api/hosts/192.0.2.7/promote", ""},
 		{"remove a host", http.MethodDelete, "/api/hosts/192.0.2.7/enrollment", ""},
 		{"settings", http.MethodPut, "/api/settings", `{"failThreshold":7}`},
+		{"edit the alias of a host", http.MethodPut, "/api/hosts/192.0.2.7/meta", `{"alias":"printer"}`},
+		{"import hosts", http.MethodPost, "/api/hosts/import", "ip,alias\n192.0.2.7,printer\n"},
 		{"import", http.MethodPut, "/api/config", fmt.Sprintf(`{"version":%d,"cidrs":[],"exclusions":[]}`, configFileVersion)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -261,9 +289,10 @@ func TestEachChangeWaitsForTheOneThatRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			read := func() state {
-				return state{coord.store.GetCIDRs(), coord.store.GetExclusions(), coord.store.GetDiscoveredHosts(), coord.store.GetSettings()}
+				return state{coord.store.GetCIDRs(), coord.store.GetExclusions(), coord.store.GetDiscoveredHosts(), coord.store.GetSettings(), coord.store.GetAllHostMeta()}
 			}
 			before := read()
+			coord.RebuildTargetList() // DINIS monitors the host
 
 			coord.rebuildMu.Lock()
 			done := make(chan *httptest.ResponseRecorder, 1)
@@ -377,6 +406,18 @@ func TestEachChangeUsesTheNewestData(t *testing.T) {
 				s := c.store.GetSettings()
 				return s.TimeoutMs == 1234 && s.FailThreshold == 7
 			}},
+		{"import of hosts without the column notes",
+			func(c *Coordinator) error {
+				err := errors.Join(add(c, single), c.store.SetHostMeta(store.HostMeta{IP: ip, Notes: "old"}))
+				c.RebuildTargetList()
+				return err
+			},
+			func(c *Coordinator) error { return c.store.SetHostMeta(store.HostMeta{IP: ip, Notes: "new"}) },
+			http.MethodPost, "/api/hosts/import", "ip,alias\n" + ip + ",printer\n", http.StatusOK,
+			func(c *Coordinator) bool {
+				m, _ := c.store.GetHostMeta(ip)
+				return m.Alias == "printer" && m.Notes == "new"
+			}},
 		{"import that removes a new CIDR",
 			func(*Coordinator) error { return nil },
 			func(c *Coordinator) error { return errors.Join(add(c, single), addHost(c)) },
@@ -402,7 +443,7 @@ func TestEachChangeUsesTheNewestData(t *testing.T) {
 				t.Errorf("expected the status %d, got %d: %s", tt.status, rec.Code, rec.Body.String())
 			}
 			if !tt.good(coord) {
-				t.Errorf("the request used old data: CIDRs %+v, hosts %+v", coord.store.GetCIDRs(), coord.store.GetDiscoveredHosts())
+				t.Errorf("the request used old data: CIDRs %+v, hosts %+v, metadata %+v", coord.store.GetCIDRs(), coord.store.GetDiscoveredHosts(), coord.store.GetAllHostMeta())
 			}
 		})
 	}

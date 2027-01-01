@@ -96,19 +96,39 @@ func (s *Server) handleHostsImport(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	res, metas, err := s.coord.planHostImport(data)
-	if err != nil {
+	res, badFile, err := s.coord.importHosts(data, r.URL.Query().Get("dryRun") == "true")
+	if badFile {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res.DryRun = r.URL.Query().Get("dryRun") == "true"
-	if !res.DryRun && len(metas) > 0 {
-		if err := s.coord.ImportHostMeta(metas); err != nil {
-			s.writeSaveError(w, r, err)
-			return
-		}
+	if err != nil {
+		s.writeSaveError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// importHosts sets the alias and notes of monitored hosts from a CSV file, with one write of
+// the data file, and applies them like UpdateHostMeta. With dryRun, it changes nothing.
+// badFile tells that the error is from the file, and not from the save.
+func (c *Coordinator) importHosts(data []byte, dryRun bool) (res HostImportResult, badFile bool, err error) {
+	// A column that the file does not have keeps its current value, so no other change can
+	// come between the plan and the save
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	res, metas, err := c.planHostImport(data)
+	if err != nil {
+		return res, true, err
+	}
+	res.DryRun = dryRun
+	if dryRun || len(metas) == 0 {
+		return res, false, nil
+	}
+	if err := c.store.SetHostMetaBatch(metas); err != nil {
+		return res, false, err
+	}
+	c.applyHostMetaUnsafe(metas)
+	return res, false, nil
 }
 
 // planHostImport reads a host CSV and returns the result and the metadata to save.

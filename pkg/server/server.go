@@ -62,9 +62,10 @@ const (
 // Coordinator orchestrates between Storage, CIDR Engine, ICMP Engine, and Alert Manager.
 type Coordinator struct {
 	// rebuildMu is held for each change of the configuration, of the targets or of the
-	// metadata of the hosts, from the first read of the store to the end of the rebuild (see
-	// changeTargets). Never read the body of a request while you hold it: a slow client would
-	// stop all changes.
+	// metadata of the hosts while DINIS runs, from the first read of the store that the change
+	// depends on to the end of the change (see changeTargets). Only the times of the last
+	// replies are saved without it. Never read the body of a request while you hold it: a
+	// slow client would stop all changes.
 	rebuildMu   sync.Mutex
 	store       *store.Store
 	pinger      *pinger.Engine
@@ -343,9 +344,9 @@ func (c *Coordinator) RebuildTargetList() {
 
 // changeTargets runs change, which reads and changes the CIDRs, the exclusion rules or the
 // enrolled hosts in the store, and then rebuilds the target list. No other change and no
-// rebuild runs at the same time, so the data that change reads stays valid until it saves.
-// If change returns an error, there is no rebuild. change must not call a function that
-// takes rebuildMu.
+// rebuild runs at the same time (see rebuildMu), so the data that change reads stays valid
+// until it saves. Only the time of the last reply of a host can change. If change returns an
+// error, there is no rebuild. change must not call a function that takes rebuildMu.
 func (c *Coordinator) changeTargets(change func() error) error {
 	c.rebuildMu.Lock()
 	defer c.rebuildMu.Unlock()
@@ -801,18 +802,6 @@ func (c *Coordinator) UpdateHostMeta(ip, alias, notes string) (*pinger.HostState
 	return h, nil
 }
 
-// ImportHostMeta saves the alias and notes of several hosts at once (one write of the data file)
-// and applies them like UpdateHostMeta.
-func (c *Coordinator) ImportHostMeta(metas []store.HostMeta) error {
-	c.rebuildMu.Lock()
-	defer c.rebuildMu.Unlock()
-	if err := c.store.SetHostMetaBatch(metas); err != nil {
-		return err
-	}
-	c.applyHostMetaUnsafe(metas)
-	return nil
-}
-
 // applyHostMetaUnsafe applies saved metadata to the monitored hosts and their active alerts.
 // A host without an alias shows the description of its CIDR. The caller holds rebuildMu.
 func (c *Coordinator) applyHostMetaUnsafe(metas []store.HostMeta) {
@@ -1023,6 +1012,27 @@ func (c *Coordinator) endDiscovery() {
 // to change settings while a sweep runs.
 var sweepDoneHook func()
 
+// sweepProbedHook runs after the last probe of a sweep and before DINIS saves the hosts.
+// Tests use it.
+var sweepProbedHook func()
+
+// saveSweep saves the hosts that a sweep found, with one write of the data file, and
+// rebuilds the target list, so DINIS monitors new hosts immediately. The rebuild removes the
+// hosts of a CIDR that an operator deleted during the sweep. A sweep that the stop of DINIS
+// ended saves its hosts too, but needs no rebuild.
+func (c *Coordinator) saveSweep(hosts []store.DiscoveredHost, aborted bool) {
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	if len(hosts) > 0 {
+		if err := c.store.AddOrUpdateDiscoveredHostsBatch(hosts); err != nil {
+			log.Printf("[DINIS] Error persisting discovered hosts batch to disk: %v", err)
+		}
+	}
+	if !aborted {
+		c.rebuildTargetListUnsafe()
+	}
+}
+
 // updateNextRunUnsafe sets NextRun from the last full sweep. Caller holds discMu.
 func (c *Coordinator) updateNextRunUnsafe(intervalMin int) {
 	if intervalMin <= 0 || c.lastFullSweep.IsZero() {
@@ -1217,20 +1227,14 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 
 		wg.Wait()
 
-		// Batch-write all discovered hosts to disk in a single atomic operation,
-		// ensuring any partially-discovered hosts are persisted even during shutdown.
-		if len(discoveredBatch) > 0 {
-			if err := c.store.AddOrUpdateDiscoveredHostsBatch(discoveredBatch); err != nil {
-				log.Printf("[DINIS] Error persisting discovered hosts batch to disk: %v", err)
-			}
+		if sweepProbedHook != nil {
+			sweepProbedHook()
 		}
 
+		c.saveSweep(discoveredBatch, aborted)
 		if aborted {
 			return discoveredOnline, newDiscovered, true
 		}
-
-		// Rebuild target list so newly discovered hosts are monitored right away
-		c.RebuildTargetList()
 		c.pinger.TriggerSweep()
 	}
 
@@ -3203,14 +3207,7 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 
 		var intervalSec float64
 		if req.IntervalSec != nil {
-			intervalSec = *req.IntervalSec
-			if intervalSec < 0 {
-				intervalSec = 0
-			} else if intervalSec > 0 && intervalSec < 0.5 {
-				intervalSec = 0.5
-			} else if intervalSec > 3600 {
-				intervalSec = 3600
-			}
+			intervalSec = clampCIDRInterval(*req.IntervalSec)
 		}
 
 		cidrCfg := store.CIDRConfig{
