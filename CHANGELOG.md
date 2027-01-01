@@ -6,7 +6,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## 1.6.0
 
-With this version, two requests that DINIS receives at the same time no longer undo each other. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
+With this version, DINIS makes changes one after the other. A save in a dialog of the dashboard can still overwrite what a different user saved. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
 
 ### Before you update
 
