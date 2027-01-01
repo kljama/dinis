@@ -24,8 +24,6 @@
     },
     cidrs: [],
     exclusions: [],
-    activeAlerts: [],
-    alertHistory: [],
     settings: {
       intervalSec: 60.0,
       timeoutMs: 1000,
@@ -76,23 +74,12 @@
     kpiUp: document.getElementById('kpiUp'),
     kpiHealthRate: document.getElementById('kpiHealthRate'),
     kpiDown: document.getElementById('kpiDown'),
-    kpiUnackCount: document.getElementById('kpiUnackCount'),
-    kpiAlerts: document.getElementById('kpiAlerts'),
     kpiAvgLatency: document.getElementById('kpiAvgLatency'),
     kpiPacingContainer: document.getElementById('kpiPacingContainer'),
     kpiPacingRate: document.getElementById('kpiPacingRate'),
     kpiExcluded: document.getElementById('kpiExcluded'),
     kpiExclRuleCount: document.getElementById('kpiExclRuleCount'),
     cardKpiDown: document.getElementById('cardKpiDown'),
-    cardKpiAlerts: document.getElementById('cardKpiAlerts'),
-    btnQuickAckAll: document.getElementById('btnQuickAckAll'),
-    navAlertBadge: document.getElementById('navAlertBadge'),
-    unackAlertBanner: document.getElementById('unackAlertBanner'),
-    bannerAlertTitle: document.getElementById('bannerAlertTitle'),
-    bannerAlertDesc: document.getElementById('bannerAlertDesc'),
-    btnBannerViewAlerts: document.getElementById('btnBannerViewAlerts'),
-    btnBannerAckAll: document.getElementById('btnBannerAckAll'),
-
     // Master Navigation Tabs
     tabViewMatrix: document.getElementById('tabViewMatrix'),
     tabViewOutliers: document.getElementById('tabViewOutliers'),
@@ -116,7 +103,6 @@
     filterChips: document.querySelectorAll('.filter-chips .chip'),
     countAll: document.getElementById('countAll'),
     countDown: document.getElementById('countDown'),
-    countAck: document.getElementById('countAck'),
     countUp: document.getElementById('countUp'),
     countExcluded: document.getElementById('countExcluded'),
     sortSelect: document.getElementById('sortSelect'),
@@ -140,22 +126,9 @@
     btnNextPage: document.getElementById('btnNextPage'),
 
     // Header buttons
-    btnOpenAlerts: document.getElementById('btnOpenAlerts'),
     btnOpenCIDR: document.getElementById('btnOpenCIDR'),
     btnOpenExclusions: document.getElementById('btnOpenExclusions'),
     btnOpenSettings: document.getElementById('btnOpenSettings'),
-
-    // Alerts Drawer
-    alertsDrawer: document.getElementById('alertsDrawer'),
-    btnCloseAlertsDrawer: document.getElementById('btnCloseAlertsDrawer'),
-    drawerAlertCount: document.getElementById('drawerAlertCount'),
-    alertsSummaryCount: document.getElementById('alertsSummaryCount'),
-    btnDrawerAckAll: document.getElementById('btnDrawerAckAll'),
-    activeAlertsList: document.getElementById('activeAlertsList'),
-    alertHistoryList: document.getElementById('alertHistoryList'),
-    drawerTabs: document.querySelectorAll('.drawer-tab'),
-    tabActiveAlerts: document.getElementById('tabActiveAlerts'),
-    tabAlertHistory: document.getElementById('tabAlertHistory'),
 
     // CIDR Modal
     cidrModal: document.getElementById('cidrModal'),
@@ -194,17 +167,6 @@
     inputExclReason: document.getElementById('inputExclReason'),
     exclusionTableBody: document.getElementById('exclusionTableBody'),
 
-    // Acknowledge Modal
-    ackModal: document.getElementById('ackModal'),
-    btnCloseAckModal: document.getElementById('btnCloseAckModal'),
-    btnCancelAck: document.getElementById('btnCancelAck'),
-    formAcknowledgeAlert: document.getElementById('formAcknowledgeAlert'),
-    ackTargetIP: document.getElementById('ackTargetIP'),
-    ackTargetID: document.getElementById('ackTargetID'),
-    ackModalTargetInfo: document.getElementById('ackModalTargetInfo'),
-    inputAckBy: document.getElementById('inputAckBy'),
-    inputAckNote: document.getElementById('inputAckNote'),
-
     // Host Detail Modal
     hostDetailModal: document.getElementById('hostDetailModal'),
     btnCloseHostDetailModal: document.getElementById('btnCloseHostDetailModal'),
@@ -225,12 +187,9 @@
     detailJitter: document.getElementById('detailJitter'),
     detailPackets: document.getElementById('detailPackets'),
     detailLastSeen: document.getElementById('detailLastSeen'),
-    detailAlertSection: document.getElementById('detailAlertSection'),
-    detailAlertTitle: document.getElementById('detailAlertTitle'),
-    detailAlertBadge: document.getElementById('detailAlertBadge'),
-    detailAlertMsg: document.getElementById('detailAlertMsg'),
-    detailAckInfo: document.getElementById('detailAckInfo'),
-    btnDetailAck: document.getElementById('btnDetailAck'),
+    detailDownSection: document.getElementById('detailDownSection'),
+    detailDownSince: document.getElementById('detailDownSince'),
+    detailDownReason: document.getElementById('detailDownReason'),
     btnDetailPingNow: document.getElementById('btnDetailPingNow'),
     btnDetailToggleExclude: document.getElementById('btnDetailToggleExclude'),
     btnDetailUnenroll: document.getElementById('btnDetailUnenroll'),
@@ -296,18 +255,17 @@
     // Refresh the visible view as soon as a backgrounded tab becomes visible again
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        scheduleRefresh('summary', currentViewKind(), 'alerts', ...failedKinds());
+        scheduleRefresh('summary', currentViewKind(), ...failedKinds());
       }
     });
 
     // Periodic auto-sync (every 3 seconds) of the active view only, paused while the tab is hidden.
-    // The summary and the events of alerts come over SSE. While SSE is down, the summary and the
-    // alert list are polled.
+    // The summary comes over SSE. While SSE is down, it is polled.
     // Data that did not load is requested again until it loads.
     setInterval(() => {
       if (document.hidden) return;
       const kinds = [currentViewKind(), ...failedKinds()];
-      if (!state.sseConnected) kinds.push('summary', 'alerts');
+      if (!state.sseConnected) kinds.push('summary');
       scheduleRefresh(...kinds);
       if (state.selectedHostIP && el.hostDetailModal && el.hostDetailModal.style.display !== 'none') {
         const requestedIP = state.selectedHostIP;
@@ -325,7 +283,6 @@
         });
       }
     }, 3000);
-    setInterval(updateAlertDurations, 1000);
 
     // After the start of the refresh: one slow answer must not stop the refresh of the other data
     connectSSE();
@@ -334,7 +291,7 @@
 
   // Coalesced data refresh. SSE events and polling request refreshes by kind; requests are
   // batched into at most one round per second, and a fetch never overlaps itself. Without
-  // this, every host state change or alert event triggered several full-snapshot fetches,
+  // this, every host state change triggered several full-snapshot fetches,
   // flooding the server during mass outages.
   const REFRESH_INTERVAL_MS = 1000;
   const refreshFetchers = {
@@ -342,8 +299,6 @@
     matrix: () => fetchSubnetsMatrix(),
     outliers: () => fetchOutliers(),
     hosts: () => fetchHosts(state.currentPage),
-    alerts: () => fetchAlerts(),
-    alertHistory: () => fetchAlertHistory(),
     settings: () => fetchSettings(),
     discovery: () => fetchDiscoveryStatus(),
     cidrs: () => fetchCIDRs(),
@@ -518,33 +473,6 @@
     // Discovery Button
     el.btnRunDiscovery.addEventListener('click', () => triggerDiscovery());
 
-    // Alerts Drawer
-    el.btnOpenAlerts.addEventListener('click', openAlertsDrawer);
-    el.btnCloseAlertsDrawer.addEventListener('click', closeAlertsDrawer);
-    if (el.btnBannerViewAlerts) el.btnBannerViewAlerts.addEventListener('click', openAlertsDrawer);
-
-    el.drawerTabs.forEach(tab => {
-      tab.addEventListener('click', () => {
-        el.drawerTabs.forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        const tabName = tab.dataset.tab;
-        if (tabName === 'activeAlerts') {
-          if (el.tabActiveAlerts) el.tabActiveAlerts.style.display = 'block';
-          if (el.tabAlertHistory) el.tabAlertHistory.style.display = 'none';
-          fetchAlerts();
-        } else {
-          if (el.tabActiveAlerts) el.tabActiveAlerts.style.display = 'none';
-          if (el.tabAlertHistory) el.tabAlertHistory.style.display = 'block';
-          fetchAlertHistory();
-        }
-      });
-    });
-
-    // Quick Acknowledge All
-    if (el.btnQuickAckAll) el.btnQuickAckAll.addEventListener('click', handleAcknowledgeAll);
-    if (el.btnBannerAckAll) el.btnBannerAckAll.addEventListener('click', handleAcknowledgeAll);
-    if (el.btnDrawerAckAll) el.btnDrawerAckAll.addEventListener('click', handleAcknowledgeAll);
-
     // CIDR Modal
     el.btnOpenCIDR.addEventListener('click', openCIDRModal);
     el.btnCloseCidrModal.addEventListener('click', closeCIDRModal);
@@ -619,13 +547,6 @@
     el.btnDetailPingNow.addEventListener('click', handleDetailManualPing);
     el.btnDetailToggleExclude.addEventListener('click', handleDetailToggleExclude);
     el.btnDetailUnenroll.addEventListener('click', handleDetailUnenroll);
-    el.btnDetailAck.addEventListener('click', () => {
-      if (state.selectedHostIP) {
-        const alt = state.activeAlerts.find(a => a.ip === state.selectedHostIP);
-        openAcknowledgeModal(state.selectedHostIP, alt ? alt.id : '');
-      }
-    });
-
     // Historical Time Window Selector Tabs
     if (el.detailWindowTabs) {
       el.detailWindowTabs.querySelectorAll('.chart-tab').forEach(tab => {
@@ -639,11 +560,6 @@
         });
       });
     }
-
-    // Acknowledge Modal
-    el.btnCloseAckModal.addEventListener('click', closeAckModal);
-    el.btnCancelAck.addEventListener('click', closeAckModal);
-    el.formAcknowledgeAlert.addEventListener('submit', handleConfirmAcknowledge);
 
     // Auth Modal
     if (el.btnOpenAuth) el.btnOpenAuth.addEventListener('click', openAuthModal);
@@ -732,7 +648,6 @@
       state.sseConnected = true;
       el.liveStatusBadge.classList.remove('disconnected');
       el.liveStatusText.textContent = 'LIVE PROBING';
-      scheduleRefresh('alerts'); // an alert can have changed before the stream was open
     };
 
     sse.onerror = () => {
@@ -743,12 +658,18 @@
 
     sse.addEventListener('desync', () => {
       console.warn('SSE desync event received, performing full state refresh');
-      scheduleRefresh('summary', currentViewKind(), 'alerts');
+      scheduleRefresh('summary', currentViewKind());
     });
 
     sse.addEventListener('summary_update', (e) => {
       try {
+        const before = state.summary;
         state.summary = JSON.parse(e.data);
+        // A removed or excluded host sends no event. The number on the outlier tab can
+        // change with it.
+        if (before && (before.totalTargets !== state.summary.totalTargets || before.excludedCount !== state.summary.excludedCount)) {
+          scheduleRefresh('outliers');
+        }
         markLoaded('summary');
         renderKPIs();
       } catch (err) {
@@ -768,7 +689,7 @@
 
         scheduleRender();
         // Summary arrives via summary_update; refetch the rest at most once per second
-        const kinds = ['alerts'];
+        const kinds = ['outliers']; // also for the number on the outlier tab
         if (state.currentView === 'matrix' || state.currentView === 'outliers') {
           kinds.push(currentViewKind());
         }
@@ -801,18 +722,6 @@
       } catch (err) {
         console.error('Failed to parse discovery_completed:', err);
       }
-    });
-
-    sse.addEventListener('alert_fired', () => {
-      scheduleRefresh('alerts', 'outliers');
-    });
-
-    sse.addEventListener('alert_acknowledged', () => {
-      scheduleRefresh('alerts', 'outliers', currentViewKind());
-    });
-
-    sse.addEventListener('alert_resolved', () => {
-      scheduleRefresh('alerts', 'alertHistory', 'outliers');
     });
   }
 
@@ -895,8 +804,6 @@
     matrix: newDataKind('subnet heatmap', () => renderSubnetMatrix()),
     outliers: newDataKind('outliers', () => renderOutliers()),
     hosts: newDataKind('hosts', () => renderHosts()),
-    alerts: newDataKind('alerts', () => renderAlertsDrawer()),
-    alertHistory: newDataKind('alert history', () => renderAlertHistory()),
     settings: newDataKind('settings', () => {}),
     discovery: newDataKind('discovery', () => {}),
     cidrs: newDataKind('subnets', () => { renderCIDRTable(); renderSettingsSubnetsList(); renderKPIs(); }),
@@ -960,7 +867,7 @@
     return Object.keys(dataKinds).filter(kind => dataKinds[kind].error);
   }
 
-  // An empty list has a meaning (for example "no alerts") only if the last request worked. If
+  // An empty list has a meaning (for example "no outliers") only if the last request worked. If
   // not, this gives the text to show in its place.
   function missingDataText(kind) {
     const load = dataKinds[kind];
@@ -992,8 +899,7 @@
       fetchSummary(),
       fetchSubnetsMatrix(),
       fetchOutliers(),
-      fetchHosts(1),
-      fetchAlerts()
+      fetchHosts(1)
     ]);
     renderAll(); // some parts show two kinds of data
   }
@@ -1085,22 +991,6 @@
     });
   }
 
-  function fetchAlerts() {
-    return loadData('alerts', '/api/alerts', data => {
-      state.activeAlerts = data || [];
-      updateAlertStarts();
-      renderAlertsDrawer();
-      renderKPIs();
-    });
-  }
-
-  function fetchAlertHistory() {
-    return loadData('alertHistory', '/api/alerts/history', data => {
-      state.alertHistory = data || [];
-      renderAlertHistory();
-    });
-  }
-
   // -------------------------------------------------------------
   // RENDERING FUNCTIONS
   // -------------------------------------------------------------
@@ -1127,9 +1017,6 @@
     el.kpiHealthRate.textContent = `${healthRate}% Reachability`;
 
     el.kpiDown.textContent = s.downCount.toLocaleString();
-    el.kpiUnackCount.textContent = `${s.alertsUnack} Unacknowledged`;
-
-    el.kpiAlerts.textContent = s.alertsActive.toLocaleString();
     el.kpiAvgLatency.textContent = s.avgLatencyMs > 0 ? `${s.avgLatencyMs.toFixed(2)} ms` : '--';
 
     if (s.packetsPerSec > 0) {
@@ -1143,24 +1030,9 @@
 
     // Filter Chip Badge Counts
     if (el.countAll) el.countAll.textContent = (s.totalTargets || 0).toLocaleString();
-    // The "down" filter lists unacknowledged DOWN hosts; acknowledged ones have their own chip
-    if (el.countDown) el.countDown.textContent = Math.max(0, (s.downCount || 0) - (s.ackCount || 0)).toLocaleString();
-    if (el.countAck) el.countAck.textContent = (s.ackCount ?? (s.alertsActive - s.alertsUnack) ?? 0).toLocaleString();
+    if (el.countDown) el.countDown.textContent = (s.downCount || 0).toLocaleString();
     if (el.countUp) el.countUp.textContent = (s.upCount || 0).toLocaleString();
     if (el.countExcluded) el.countExcluded.textContent = (s.excludedCount || 0).toLocaleString();
-
-    // Alert Banner & Badges
-    if (s.alertsUnack > 0) {
-      el.unackAlertBanner.style.display = 'flex';
-      el.bannerAlertTitle.textContent = `${s.alertsUnack} Unacknowledged Host Outage${s.alertsUnack === 1 ? '' : 's'} Detected!`;
-      el.btnQuickAckAll.style.display = 'inline-block';
-      el.navAlertBadge.style.display = 'inline-block';
-      el.navAlertBadge.textContent = s.alertsUnack;
-    } else {
-      el.unackAlertBanner.style.display = 'none';
-      el.btnQuickAckAll.style.display = 'none';
-      el.navAlertBadge.style.display = 'none';
-    }
 
     // Outlier Tab Badge
     if (state.outliers.length > 0) {
@@ -1175,8 +1047,7 @@
   // VIEW 1: Subnet Heatmap Matrix (/24 256-Grid)
   // -------------------------------------------------------------
 
-  // With more red cells in the heatmap than this, they do not pulse. Acknowledged hosts do not
-  // count: their cells are amber and never pulse.
+  // With more red cells in the heatmap than this, they do not pulse.
   const MAX_PULSING_CELLS = 100;
 
   function renderSubnetMatrix() {
@@ -1250,10 +1121,9 @@
   function getCellClass(cellData) {
     const status = cellData.status ?? cellData.Status ?? 'PENDING';
     const latencyMs = cellData.latencyMs ?? cellData.LatencyMs ?? 0;
-    const alertAck = cellData.alertAck ?? cellData.AlertAck ?? false;
 
     if (status === 'DOWN') {
-      return alertAck ? 'cell-ack' : 'cell-down';
+      return 'cell-down';
     } else if (status === 'EXCLUDED') {
       return 'cell-excl';
     } else if (status === 'PENDING') {
@@ -1607,17 +1477,10 @@
       pillClass = 'pill-excl';
       statusText = 'EXCLUDED';
     } else if (h.status === 'DOWN') {
-      if (h.alertAcknowledged) {
-        statusClass = 'status-ack';
-        dotClass = 'dot-ack';
-        pillClass = 'pill-ack';
-        statusText = 'ACKNOWLEDGED';
-      } else {
-        statusClass = 'status-down';
-        dotClass = 'dot-down';
-        pillClass = 'pill-down';
-        statusText = 'DOWN';
-      }
+      statusClass = 'status-down';
+      dotClass = 'dot-down';
+      pillClass = 'pill-down';
+      statusText = 'DOWN';
     } else if (h.status === 'UP') {
       statusClass = 'status-up';
       dotClass = 'dot-up';
@@ -1632,8 +1495,8 @@
       ? `<span class="latency-value">${h.latencyMs.toFixed(2)} ms</span>`
       : `<span class="latency-value down-val">${h.isExcluded ? 'Excluded' : escapeHtml(h.lastError || 'Unreachable')}</span>`;
 
-    const ackNoteHtml = (h.alertAcknowledged && h.alertAckBy)
-      ? `<div class="ack-box" style="margin-top: 4px;">Acked by ${escapeHtml(h.alertAckBy)}</div>`
+    const downSinceHtml = h.downSince
+      ? `<div class="text-xs text-muted">Down since ${escapeHtml(formatTime(h.downSince))}</div>`
       : '';
 
     card.innerHTML = `
@@ -1654,7 +1517,7 @@
           ${latencyDisplay}
         </div>
         <canvas class="sparkline-canvas" width="260" height="36"></canvas>
-        ${ackNoteHtml}
+        ${downSinceHtml}
       </div>
 
       <div class="host-card-stats">
@@ -1692,8 +1555,8 @@
       pillClass = 'pill-excl';
       statusText = 'EXCLUDED';
     } else if (h.status === 'DOWN') {
-      pillClass = h.alertAcknowledged ? 'pill-ack' : 'pill-down';
-      statusText = h.alertAcknowledged ? 'ACKNOWLEDGED' : 'DOWN';
+      pillClass = 'pill-down';
+      statusText = 'DOWN';
     } else if (h.status === 'UP') {
       pillClass = 'pill-up';
       statusText = 'UP';
@@ -1704,7 +1567,10 @@
     const lastSeenText = lastCheckAt ? formatTimeAgo(new Date(lastCheckAt)) : 'Never';
 
     tr.innerHTML = `
-      <td><span class="status-pill ${pillClass}">${statusText}</span></td>
+      <td>
+        <span class="status-pill ${pillClass}">${statusText}</span>
+        ${h.downSince ? `<div class="text-xs text-muted">since ${escapeHtml(formatTime(h.downSince))}</div>` : ''}
+      </td>
       <td>
         <div class="d-flex flex-column">
           <strong class="font-mono">${escapeHtml(h.ip)}</strong>
@@ -2107,7 +1973,7 @@
     // Status dot
     el.detailStatusDot.className = 'status-indicator-lg';
     if (h.isExcluded) el.detailStatusDot.classList.add('dot-excl');
-    else if (h.status === 'DOWN') el.detailStatusDot.classList.add(h.alertAcknowledged ? 'dot-ack' : 'dot-down');
+    else if (h.status === 'DOWN') el.detailStatusDot.classList.add('dot-down');
     else if (h.status === 'UP') el.detailStatusDot.classList.add('dot-up');
 
     // Metrics
@@ -2127,23 +1993,13 @@
       setHostMetaForm(h.alias || '', h.notes || '', false);
     }
 
-    // Alert Section
-    if (h.alertActive && h.status === 'DOWN') {
-      el.detailAlertSection.style.display = 'flex';
-      el.detailAlertBadge.textContent = h.alertAcknowledged ? 'ACKNOWLEDGED' : 'FIRING';
-      el.detailAlertBadge.className = `badge ${h.alertAcknowledged ? 'badge-ack' : 'badge-alert'}`;
-      el.detailAlertMsg.textContent = h.lastError ? `Outage reason: ${h.lastError}` : 'Host unreachable via ICMP echo requests.';
-
-      if (h.alertAcknowledged && h.alertAckBy) {
-        el.detailAckInfo.style.display = 'block';
-        el.detailAckInfo.innerHTML = `Acknowledged by <strong>${escapeHtml(h.alertAckBy)}</strong>: ${escapeHtml(h.alertAckNote || 'No notes')}`;
-        el.btnDetailAck.textContent = 'Update Acknowledgement';
-      } else {
-        el.detailAckInfo.style.display = 'none';
-        el.btnDetailAck.textContent = 'Acknowledge Alert';
-      }
+    // Outage of a DOWN host
+    if (h.downSince) {
+      el.detailDownSection.style.display = 'flex';
+      el.detailDownSince.textContent = `Down since ${formatTime(h.downSince)}`;
+      el.detailDownReason.textContent = h.lastError ? `Outage reason: ${h.lastError}` : 'Host unreachable via ICMP echo requests.';
     } else {
-      el.detailAlertSection.style.display = 'none';
+      el.detailDownSection.style.display = 'none';
     }
 
     // Exclusion Button
@@ -2230,7 +2086,6 @@
         fetchSubnetsMatrix(),
         fetchOutliers(),
         fetchHosts(state.currentPage),
-        fetchAlerts(),
         fetchSummary(),
         state.selectedHostIP === ip ? openHostDetailModal(ip) : null
       ]);
@@ -2254,7 +2109,6 @@
           fetchSubnetsMatrix(),
           fetchOutliers(),
           fetchHosts(state.currentPage),
-          fetchAlerts(),
           fetchSummary()
         ]);
       } else {
@@ -2293,289 +2147,6 @@
       }
     } catch (err) {
       showToast(`Failed to save metadata: ${err.message}`, 'error');
-    }
-  }
-
-  // -------------------------------------------------------------
-  // ALERTS & INCIDENT DRAWER
-  // -------------------------------------------------------------
-
-  // Each alert is about 13 elements of the page, and an outage can have thousands of alerts
-  const ALERTS_PER_STEP = 200;
-  let alertsShown = ALERTS_PER_STEP;
-
-  function openAlertsDrawer() {
-    el.alertsDrawer.style.display = 'flex';
-    alertsShown = ALERTS_PER_STEP;
-    const activeTab = document.querySelector('.drawer-tab.active');
-    const tabName = activeTab ? activeTab.dataset.tab : 'activeAlerts';
-    if (tabName === 'alertHistory') {
-      if (el.tabActiveAlerts) el.tabActiveAlerts.style.display = 'none';
-      if (el.tabAlertHistory) el.tabAlertHistory.style.display = 'block';
-      fetchAlertHistory();
-    } else {
-      if (el.tabActiveAlerts) el.tabActiveAlerts.style.display = 'block';
-      if (el.tabAlertHistory) el.tabAlertHistory.style.display = 'none';
-    }
-    renderAlertsDrawer(); // also for the history tab: the user can change the tab
-  }
-
-  // What the list shows now, without the durations. Empty: the list has no alerts.
-  let alertsInList = '';
-  let alertsDay = ''; // the day for the dates in the two lists (formatTime)
-
-  function closeAlertsDrawer() {
-    el.alertsDrawer.style.display = 'none';
-    el.activeAlertsList.innerHTML = '';
-    alertsInList = '';
-  }
-
-  function renderAlertsDrawer() {
-    el.drawerAlertCount.textContent = state.activeAlerts.length;
-    el.alertsSummaryCount.textContent = `${state.activeAlerts.length} active alert${state.activeAlerts.length === 1 ? '' : 's'}`;
-
-    const missing = missingDataText('alerts');
-    if (missing) el.alertsSummaryCount.textContent = missing;
-    if (state.activeAlerts.length === 0) {
-      alertsInList = '';
-      if (missing) el.drawerAlertCount.textContent = '--';
-      el.activeAlertsList.innerHTML = `
-        <div class="empty-state" style="padding: 2rem 0;">
-          <p>${escapeHtml(missing) || '🎉 All monitored hosts are online and reachable.'}</p>
-        </div>
-      `;
-      return;
-    }
-
-    if (el.alertsDrawer.style.display === 'none') { // openAlertsDrawer shows the list
-      el.activeAlertsList.innerHTML = '';
-      alertsInList = '';
-      return;
-    }
-
-    // The same alerts keep their elements: a click or the keyboard focus is not lost
-    const shown = state.activeAlerts.slice(0, alertsShown);
-    const list = JSON.stringify([new Date().toDateString(), state.activeAlerts.length, shown.map(alt => ({ ...alt, durationSec: 0 }))]);
-    if (list === alertsInList) {
-      updateAlertDurations();
-      return;
-    }
-    el.activeAlertsList.innerHTML = '';
-
-    shown.forEach(alt => {
-      const item = document.createElement('div');
-      item.className = `alert-item ${alt.acknowledged ? 'acknowledged' : 'firing'}`;
-
-      const statusBadge = alt.acknowledged 
-        ? `<span class="status-pill pill-ack">ACKNOWLEDGED</span>`
-        : `<span class="status-pill pill-down">FIRING</span>`;
-
-      const ackInfo = alt.acknowledged
-        ? `<div class="ack-box">Acknowledged by <strong>${escapeHtml(alt.acknowledgedBy || 'Operator')}</strong>: ${escapeHtml(alt.ackNote || 'No notes provided')}</div>`
-        : `<button class="btn btn-sm btn-warning btn-ack-single" data-ip="${escapeHtml(alt.ip)}">Acknowledge Outage</button>`;
-
-      item.innerHTML = `
-        <div class="alert-item-header">
-          <div class="alert-item-ip">${escapeHtml(alt.ip)}</div>
-          ${statusBadge}
-        </div>
-        <div class="alert-meta">
-          <span>Target: <strong>${escapeHtml(alt.alias || alt.cidr || 'Single IP')}</strong></span>
-          <span>Outage Started: <strong>${formatTime(alt.startedAt)}</strong> (<span class="alert-duration">${alertDuration(alt)}</span>)</span>
-          <span>Reason: <span class="text-down">${escapeHtml(alt.lastError || 'ICMP Request timeout')}</span></span>
-        </div>
-        ${ackInfo}
-      `;
-
-      const btnAck = item.querySelector('.btn-ack-single');
-      if (btnAck) {
-        btnAck.addEventListener('click', () => {
-          closeAlertsDrawer();
-          openAcknowledgeModal(alt.ip, alt.id);
-        });
-      }
-
-      el.activeAlertsList.appendChild(item);
-    });
-
-    const more = state.activeAlerts.length - alertsShown;
-    if (more > 0) {
-      const btnMore = document.createElement('button');
-      btnMore.className = 'btn btn-secondary';
-      btnMore.textContent = `Show ${Math.min(more, ALERTS_PER_STEP)} more (${more} not shown)`;
-      btnMore.addEventListener('click', () => {
-        const firstNew = alertsShown;
-        alertsShown += ALERTS_PER_STEP;
-        renderAlertsDrawer();
-        // This button is gone. Continue with the keyboard at the first new alert.
-        const item = el.activeAlertsList.children[firstNew];
-        if (item) {
-          item.tabIndex = -1;
-          item.focus({ preventScroll: true });
-        }
-      });
-      el.activeAlertsList.appendChild(btnMore);
-    }
-    alertsInList = list;
-  }
-
-  // The start of each alert on the clock performance.now(), from the duration in the answers of
-  // DINIS. This does not use startedAt, because the clock of the browser can be different.
-  let alertStarts = new Map(); // ID of the alert -> ms
-
-  // A duration in an answer is up to about 2 seconds too short: DINIS sends full seconds, and the
-  // answer can come from its cache. So the earliest start is the best one, and the duration does
-  // not go back after an answer. A larger difference is a change of the clock of DINIS.
-  function updateAlertStarts() {
-    const now = performance.now();
-    alertStarts = new Map(state.activeAlerts.map(alt => {
-      const start = now - (Number(alt.durationSec) || 0) * 1000;
-      const known = alertStarts.get(alt.id);
-      return [alt.id, known < start && start - known < 5000 ? known : start];
-    }));
-  }
-
-  function alertDuration(alt) {
-    return formatDuration((performance.now() - alertStarts.get(alt.id)) / 1000);
-  }
-
-  function updateAlertDurations() {
-    if (document.hidden || el.alertsDrawer.style.display === 'none') return;
-    const day = new Date().toDateString();
-    if (day !== alertsDay) { // after midnight, the times of the day before need their date
-      alertsDay = day;
-      renderAlertsDrawer();
-      renderAlertHistory();
-    }
-    // The list shows the first alerts of state.activeAlerts, in the same order
-    el.activeAlertsList.querySelectorAll('.alert-duration').forEach((span, i) => {
-      const text = alertDuration(state.activeAlerts[i]);
-      if (span.textContent !== text) span.textContent = text;
-    });
-  }
-
-  function renderAlertHistory() {
-    el.alertHistoryList.innerHTML = '';
-    if (!state.alertHistory || state.alertHistory.length === 0) {
-      el.alertHistoryList.innerHTML = `
-        <div class="empty-state" style="padding: 2rem 0;">
-          <p>${escapeHtml(missingDataText('alertHistory')) || 'No past incident history recorded yet.'}</p>
-        </div>
-      `;
-      return;
-    }
-
-    // Why an alert was closed: the host recovered, or monitoring stopped (configuration change)
-    const resolvePills = {
-      recovered: '<span class="status-pill pill-up">RECOVERED</span>',
-      excluded: '<span class="status-pill pill-excl" title="Closed because an exclusion rule now covers the host">CLOSED: EXCLUDED</span>',
-      removed: '<span class="status-pill pill-excl" title="Closed because the host is no longer monitored">CLOSED: REMOVED</span>'
-    };
-
-    state.alertHistory.forEach(alt => {
-      const item = document.createElement('div');
-      item.className = 'alert-item resolved';
-      const pill = resolvePills[alt.resolveReason] || '<span class="status-pill pill-up">RESOLVED</span>';
-
-      item.innerHTML = `
-        <div class="alert-item-header">
-          <div class="alert-item-ip">${escapeHtml(alt.ip)}</div>
-          ${pill}
-        </div>
-        <div class="alert-meta">
-          <span>Target: <strong>${escapeHtml(alt.alias || alt.cidr || 'Single IP')}</strong></span>
-          <span>Outage Duration: <strong>${formatDuration(alt.durationSec)}</strong></span>
-          <span>Resolved At: <strong>${alt.resolvedAt ? formatTime(alt.resolvedAt) : 'Recently'}</strong></span>
-          <span>Reason: <span class="text-down">${escapeHtml(alt.lastError || 'ICMP Request timeout')}</span></span>
-        </div>
-      `;
-      el.alertHistoryList.appendChild(item);
-    });
-  }
-
-  // -------------------------------------------------------------
-  // ACKNOWLEDGEMENT MODAL
-  // -------------------------------------------------------------
-
-  function openAcknowledgeModal(ip, alertId) {
-    el.ackTargetIP.value = ip;
-    el.ackTargetID.value = alertId;
-    el.ackModalTargetInfo.textContent = `Acknowledge outage incident for host ${ip}`;
-    el.inputAckBy.value = localStorage.getItem('dinis_operator_name') || '';
-    el.inputAckNote.value = '';
-    el.ackModal.style.display = 'flex';
-    el.inputAckNote.focus();
-  }
-
-  function closeAckModal() {
-    el.ackModal.style.display = 'none';
-  }
-
-  async function handleConfirmAcknowledge(e) {
-    e.preventDefault();
-    const ip = el.ackTargetIP.value;
-    const alertId = el.ackTargetID.value;
-    const operator = el.inputAckBy.value.trim() || 'NOC Operator';
-    const note = el.inputAckNote.value.trim() || 'Acknowledged via Dashboard';
-
-    localStorage.setItem('dinis_operator_name', operator);
-
-    try {
-      const res = await apiFetch('/api/alerts/acknowledge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ip: ip,
-          id: alertId,
-          ackBy: operator,
-          note: note
-        })
-      });
-
-      if (res.ok) {
-        showToast(`Outage acknowledged for ${ip}`, 'success');
-        closeAckModal();
-        await Promise.all([fetchAlerts(), fetchHosts(state.currentPage)]);
-        if (state.selectedHostIP === ip) {
-          await openHostDetailModal(ip);
-        }
-      } else {
-        showToast(`Failed to acknowledge alert: ${await errorText(res)}`, 'error');
-      }
-    } catch (err) {
-      showToast(`Failed to acknowledge alert: ${err.message}`, 'error');
-    }
-  }
-
-  async function handleAcknowledgeAll() {
-    if (state.activeAlerts.length === 0) {
-      showToast('No active alerts to acknowledge', 'info');
-      return;
-    }
-
-    const operator = prompt('Enter Operator Name to acknowledge ALL active outages:', localStorage.getItem('dinis_operator_name') || 'NOC Operator');
-    if (!operator) return;
-
-    localStorage.setItem('dinis_operator_name', operator);
-
-    try {
-      const res = await apiFetch('/api/alerts/acknowledge-all', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ackBy: operator,
-          note: 'Bulk acknowledged via dashboard'
-        })
-      });
-
-      if (res.ok) {
-        showToast('All active outages acknowledged', 'success');
-        await Promise.all([fetchAlerts(), fetchHosts(state.currentPage)]);
-      } else {
-        showToast(`Failed to bulk acknowledge: ${await errorText(res)}`, 'error');
-      }
-    } catch (e) {
-      showToast(`Failed to bulk acknowledge: ${e.message}`, 'error');
     }
   }
 
@@ -2652,7 +2223,6 @@
             fetchSubnetsMatrix(),
             fetchOutliers(),
             fetchHosts(state.currentPage),
-            fetchAlerts(),
             fetchSummary()
           ]);
         }
@@ -2901,7 +2471,6 @@
           fetchSubnetsMatrix(),
           fetchOutliers(),
           fetchHosts(state.currentPage),
-          fetchAlerts(),
           fetchSummary()
         ]);
       });
@@ -2937,7 +2506,6 @@
           fetchSubnetsMatrix(),
           fetchOutliers(),
           fetchHosts(state.currentPage),
-          fetchAlerts(),
           fetchSummary()
         ]);
       } else {
@@ -3300,13 +2868,6 @@
   function formatTime(value) {
     const date = new Date(value);
     return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString() : date.toLocaleString();
-  }
-
-  function formatDuration(sec) {
-    if (!sec || sec < 0) return '0s';
-    if (sec < 60) return `${Math.floor(sec)}s`;
-    if (sec < 3600) return `${Math.floor(sec / 60)}m ${Math.floor(sec % 60)}s`;
-    return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
   }
 
   // Start app on DOMContentLoaded

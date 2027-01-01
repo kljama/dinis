@@ -257,9 +257,7 @@ func TestDashboardChecksFailedRequests(t *testing.T) {
 		}
 	}
 	for _, text := range []string{
-		"All monitored hosts are online and reachable.",
 		"Zero outliers or degraded hosts detected!",
-		"No past incident history recorded yet.",
 		"No CIDRs configured. Add a subnet above.",
 		"No subnets configured yet. Click",
 		"No IP exclusion rules defined.",
