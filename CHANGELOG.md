@@ -6,7 +6,7 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## 1.6.0
 
-With this version, two changes at the same time no longer undo each other. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
+With this version, two requests that DINIS receives at the same time no longer undo each other. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
 
 ### Before you update
 
@@ -16,9 +16,9 @@ With this version, two changes at the same time no longer undo each other. A cha
 ### Fixed
 
 - A single-IP CIDR (for example `192.0.2.7/32`) that you delete during a discovery sweep stays deleted. Before, if the host answered the sweep, DINIS monitored it again after the sweep, until you removed the host itself.
-- DINIS makes changes of CIDRs, exclusion rules, hosts and settings one after the other. Before, with two changes at the same time, an edit of a CIDR could bring back the CIDR that a different user deleted at that moment, one of two edits of the settings or of a CIDR could be lost, the import of a host file could take back an edit of the alias or the notes of a host, and DINIS could continue to monitor the host of a single-IP CIDR that was deleted.
+- DINIS makes changes of CIDRs, exclusion rules, hosts and settings one after the other. Before, with two changes at the same time, an edit of a CIDR could bring back the CIDR that a different user deleted at that moment, one of two edits of the settings or of a CIDR could be lost, the import of a host file could take back an edit of the alias or the notes of a host, and DINIS could continue to monitor the host of a single-IP CIDR that was deleted. The dashboard has not changed: its dialogs for the settings, for a CIDR, and for the alias and notes of a host send all their fields. So a save can still overwrite what a different user saved after you opened the dialog. The dialog for a CIDR uses the list that the page loaded before, so its save can also overwrite an older change. Load the page again before you edit a CIDR.
 - If you delete a CIDR during a discovery sweep, the sweep does not give this CIDR to a host again. Before, a host that you made static at that time could show the deleted CIDR.
-- The import of a configuration file that removes a single-IP CIDR keeps its host if a different CIDR of the file contains the host. Before, DINIS removed the host, and a host that was DOWN did not come back with the next sweep. The deletion of a CIDR in the dashboard already kept the host.
+- The import of a configuration file that removes a single-IP CIDR keeps its host if a different CIDR of the file contains the host. It also keeps the host if that CIDR is disabled, and DINIS then continues to monitor the host. Before, DINIS removed the host, and a host that was DOWN did not come back with the next sweep. The deletion of a CIDR in the dashboard already did the same as the import does now.
 - If the setup of the database fails or InfluxDB refuses it, the log shows the answer in quotes, in one line, and not more than 300 bytes of it. Before, a line break in the answer started a new line, which could look like a line of DINIS.
 - The README has the steps to change the token of your own InfluxDB, which is not a part of the Compose stack.
 - With large CIDR blocks that have few hosts, a change of the targets and an import are much faster. Before, they made the list of all addresses of each block, also where DINIS needed only the number of addresses. A discovery sweep still makes this list. So with `autoDiscovery` (the default), DINIS can still need as much memory as before.
