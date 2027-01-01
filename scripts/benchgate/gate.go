@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,15 +33,30 @@ const minCount = 5
 // samples are the results of one benchmark, one value for each run.
 type samples struct {
 	ns, bytes, allocs []float64
+	// skipped is true if a "--- SKIP" line names the benchmark, in one run or more.
+	skipped bool
 }
 
-// results has the samples of each benchmark. The key is the package and the name.
+// measured reports whether the benchmark has results to compare.
+func (s *samples) measured() bool { return !s.skipped && len(s.ns) > 0 }
+
+// results has the samples of each benchmark that started. The key is the package and the
+// name.
 type results map[string]*samples
 
-// parse reads the output of "go test -bench -benchmem".
+// parse reads the output of "go test -v -bench -benchmem" with one CPU. With -v, each
+// benchmark that starts prints its name, and a benchmark that skips prints "--- SKIP".
+// Without -v, a skip prints nothing.
 func parse(r io.Reader) (results, error) {
 	res := results{}
 	pkg := ""
+	get := func(name string) *samples {
+		key := pkg + " " + name
+		if res[key] == nil {
+			res[key] = &samples{}
+		}
+		return res[key]
+	}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(nil, 1<<20)
 	for scanner.Scan() {
@@ -49,13 +65,22 @@ func parse(r io.Reader) (results, error) {
 			pkg = name
 			continue
 		}
-		if strings.HasPrefix(line, "FAIL") || strings.HasPrefix(strings.TrimSpace(line), "--- FAIL") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(line, "FAIL") || strings.HasPrefix(trimmed, "--- FAIL") {
 			return nil, fmt.Errorf("a benchmark failed: %q", line)
+		}
+		if name, ok := strings.CutPrefix(trimmed, "--- SKIP: "); ok {
+			get(name).skipped = true
+			continue
 		}
 		if !strings.HasPrefix(line, "Benchmark") {
 			continue
 		}
 		fields := strings.Fields(line)
+		if len(fields) == 1 && line == fields[0] { // it started
+			get(line)
+			continue
+		}
 		if len(fields) < 4 || len(fields)%2 != 0 {
 			return nil, fmt.Errorf("cannot read the result %q", line)
 		}
@@ -68,21 +93,52 @@ func parse(r io.Reader) (results, error) {
 			values[fields[i+1]] = v
 		}
 		for _, unit := range []string{"ns/op", "B/op", "allocs/op"} {
-			if _, ok := values[unit]; !ok {
+			v, ok := values[unit]
+			if !ok {
 				return nil, fmt.Errorf("the result %q has no %s", line, unit)
 			}
+			// Each comparison with NaN is false, so it would pass. A benchmark can have 0
+			// B/op and 0 allocs/op, but it cannot take no time.
+			if !isNumberFromZero(v) || (unit == "ns/op" && v == 0) {
+				return nil, fmt.Errorf("the result %q has a value that is no measurement", line)
+			}
 		}
-		key := pkg + " " + fields[0]
-		s := res[key]
-		if s == nil {
-			s = &samples{}
-			res[key] = s
-		}
+		s := get(fields[0])
 		s.ns = append(s.ns, values["ns/op"])
 		s.bytes = append(s.bytes, values["B/op"])
 		s.allocs = append(s.allocs, values["allocs/op"])
 	}
+	// A benchmark with sub-benchmarks starts and has no result of its own
+	for name, s := range res {
+		if len(s.ns) == 0 && !s.skipped && hasSubBenchmarks(res, name) {
+			delete(res, name)
+		}
+	}
 	return res, scanner.Err()
+}
+
+func isNumberFromZero(v float64) bool { return v >= 0 && !math.IsInf(v, 1) }
+
+func hasSubBenchmarks(res results, name string) bool {
+	for other := range res {
+		if strings.HasPrefix(other, name+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// unmeasured gives the names of the benchmarks that started and have nothing to compare,
+// sorted.
+func (r results) unmeasured() []string {
+	var names []string
+	for name, s := range r {
+		if !s.measured() {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // row is the comparison of one benchmark.
@@ -97,6 +153,7 @@ type row struct {
 type report struct {
 	rows              []row
 	added, removed    []string
+	notMeasured       []string // in the head
 	samplesPerCommits int
 }
 
@@ -110,29 +167,43 @@ func (r report) regressions() int {
 	return n
 }
 
-// compare compares the results of the base with the results of the head. Each benchmark
-// must have count samples. It returns an error if there is nothing to compare.
+// passes reports whether the head has no regression and no benchmark that is gone or not
+// measured.
+func (r report) passes() bool {
+	return r.regressions() == 0 && len(r.removed) == 0 && len(r.notMeasured) == 0
+}
+
+// compare compares the results of the base with the results of the head. Each measured
+// benchmark must have count samples. It returns an error if there is nothing to compare.
 func compare(base, head results, count int, l limits) (report, error) {
-	rep := report{samplesPerCommits: count}
+	rep := report{samplesPerCommits: count, notMeasured: head.unmeasured()}
 	if count < minCount {
 		return rep, fmt.Errorf("a comparison needs %d or more samples of each benchmark, not %d", minCount, count)
 	}
-	if len(base) == 0 {
-		return rep, errors.New("the base has no benchmark result")
-	}
-	if len(head) == 0 {
-		return rep, errors.New("the head has no benchmark result")
-	}
-	for side, res := range map[string]results{"base": base, "head": head} {
-		for name, s := range res {
-			if len(s.ns) != count {
-				return rep, fmt.Errorf("the %s has %d samples of %s, expected %d", side, len(s.ns), name, count)
+	for _, side := range []struct {
+		name string
+		res  results
+	}{{"base", base}, {"head", head}} {
+		unmeasured := side.res.unmeasured()
+		if len(unmeasured) == len(side.res) {
+			why := ""
+			if len(unmeasured) > 0 {
+				why = " (skipped or no result: " + shortNames(unmeasured) + ")"
+			}
+			return rep, fmt.Errorf("the %s has no benchmark result%s", side.name, why)
+		}
+		for name, s := range side.res {
+			if s.measured() && len(s.ns) != count {
+				return rep, fmt.Errorf("the %s has %d samples of %s, expected %d", side.name, len(s.ns), name, count)
 			}
 		}
 	}
 	for name, h := range head {
+		if !h.measured() {
+			continue
+		}
 		b, ok := base[name]
-		if !ok {
+		if !ok || !b.measured() {
 			rep.added = append(rep.added, name)
 			continue
 		}
@@ -147,8 +218,8 @@ func compare(base, head results, count int, l limits) (report, error) {
 		w.moreAllocs = above(w.baseAllocs, w.headAllocs, l.allocsPercent) && w.headAllocs-w.baseAllocs >= 1
 		rep.rows = append(rep.rows, w)
 	}
-	for name := range base {
-		if _, ok := head[name]; !ok {
+	for name, b := range base {
+		if _, ok := head[name]; !ok && b.measured() {
 			rep.removed = append(rep.removed, name)
 		}
 	}
@@ -231,6 +302,14 @@ func shortName(name string) string {
 	return strings.Replace(strings.TrimPrefix(name, "dinis/"), " Benchmark", " ", 1)
 }
 
+func shortNames(names []string) string {
+	short := make([]string, len(names))
+	for i, name := range names {
+		short[i] = shortName(name)
+	}
+	return strings.Join(short, ", ")
+}
+
 func (r report) write(out io.Writer, l limits) {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "benchmark\tns/op base\thead\tchange\tp\tB/op base\thead\tchange\tallocs/op base\thead\tchange\tresult")
@@ -259,10 +338,13 @@ func (r report) write(out io.Writer, l limits) {
 		fmt.Fprintf(out, "new, only in the head (not compared): %s\n", shortName(name))
 	}
 	for _, name := range r.removed {
-		fmt.Fprintf(out, "GONE, only in the base (not compared): %s\n", shortName(name))
+		fmt.Fprintf(out, "GONE, in the base and not in the head (fails): %s\n", shortName(name))
+	}
+	for _, name := range r.notMeasured {
+		fmt.Fprintf(out, "NOT MEASURED in the head, skipped or no result (fails): %s\n", shortName(name))
 	}
 	fmt.Fprintf(out, "Medians of %d runs of each commit. Limits: ns/op +%g%% with p < %g, B/op +%g%%, allocs/op +%g%%.\n",
 		r.samplesPerCommits, l.timePercent, l.alpha, l.bytesPercent, l.allocsPercent)
-	fmt.Fprintf(out, "Compared: %d. New: %d. Gone: %d. Regressions: %d.\n",
-		len(r.rows), len(r.added), len(r.removed), r.regressions())
+	fmt.Fprintf(out, "Compared: %d. New: %d. Gone: %d. Regressions: %d. Not measured: %d.\n",
+		len(r.rows), len(r.added), len(r.removed), r.regressions(), len(r.notMeasured))
 }

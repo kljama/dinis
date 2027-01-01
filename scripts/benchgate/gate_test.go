@@ -48,6 +48,16 @@ func gate(t *testing.T, base, head string, flags ...string) (status int, stdout,
 func TestGate(t *testing.T) {
 	a := output("BenchmarkA", 1000, 10, steady...)
 	other := output("BenchmarkB", 0, 0, steady...)
+	const notMeasured = "NOT MEASURED in the head, skipped or no result (fails): "
+	// skip is the output of a benchmark that skips.
+	skip := func(name string) string {
+		return name + "\n    x_test.go:1: why\n--- SKIP: " + name + "\n"
+	}
+	verbose := "pkg: dinis/pkg/x\n"
+	for _, v := range steady {
+		verbose += fmt.Sprintf("BenchmarkA\nBenchmarkA 	 1	 %g ns/op	 0 B/op	 0 allocs/op\n"+
+			"BenchmarkP\nBenchmarkP/n=1\nBenchmarkP/n=1 	 1	 %g ns/op	 0 B/op	 0 allocs/op\n", v, v)
+	}
 	for _, c := range []struct {
 		name, base, head string
 		status           int
@@ -67,9 +77,19 @@ func TestGate(t *testing.T) {
 		{"allocations below the limit", output("BenchmarkA", 1000, 100, steady...), output("BenchmarkA", 1000, 105, steady...), 0, "Regressions: 0."},
 		{"one of two is worse", a + other, a + output("BenchmarkB", 0, 2, steady...), 1, "Compared: 2. New: 0. Gone: 0. Regressions: 1."},
 		{"a new benchmark is reported", a, a + other, 0, "new, only in the head (not compared): pkg/x B"},
-		{"a benchmark that is gone is reported", a + other, a, 0, "GONE, only in the base (not compared): pkg/x B"},
+		{"a benchmark that is gone fails", a + other, a, 1, "GONE, in the base and not in the head (fails): pkg/x B"},
 		{"the same name in another package is another benchmark", a + other,
-			a + strings.ReplaceAll(other, "pkg/x", "pkg/y"), 0, "Compared: 1. New: 1. Gone: 1."},
+			a + strings.ReplaceAll(other, "pkg/x", "pkg/y"), 1, "Compared: 1. New: 1. Gone: 1."},
+		// With -test.v, each benchmark that starts prints its name, also a parent.
+		{"names of the benchmarks that started", verbose, verbose, 0, "Compared: 2. New: 0. Gone: 0. Regressions: 0. Not measured: 0."},
+		{"a skip in the head", a + other, a + skip("BenchmarkB"), 1, notMeasured + "pkg/x B"},
+		{"a skip in the base and in the head", a + skip("BenchmarkB"), a + skip("BenchmarkB"), 1, notMeasured + "pkg/x B"},
+		{"a new benchmark that skips", a, a + skip("BenchmarkB"), 1, notMeasured + "pkg/x B"},
+		{"a skip in one run of five", a + other, a + output("BenchmarkB", 0, 0, steady[1:]...) + skip("BenchmarkB"), 1, notMeasured + "pkg/x B"},
+		{"a skipped sub-benchmark, indented", a, a + "BenchmarkB\nBenchmarkB/n=1\n    --- SKIP: BenchmarkB/n=1\n", 1, notMeasured + "pkg/x B/n=1"},
+		{"a parent that skips after its sub-benchmarks", verbose, verbose + "--- SKIP: BenchmarkP\n", 1, notMeasured + "pkg/x P"},
+		{"a start with no result", a, a + "BenchmarkB\n", 1, notMeasured + "pkg/x B"},
+		{"a skip only in the base", a + skip("BenchmarkB"), a + other, 0, "new, only in the head (not compared): pkg/x B"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			status, out, errs := gate(t, c.base, c.head)
@@ -99,6 +119,7 @@ func TestGateWithoutValidData(t *testing.T) {
 		{"a line that is cut", a, a + "BenchmarkC \t\n", "cannot read the result"},
 		{"a value that is not a number", a, a + "BenchmarkC 1 x ns/op\n", "cannot read the result"},
 		{"no -benchmem", a, a + "BenchmarkC 1 5 ns/op\n", "has no B/op"},
+		{"all benchmarks of the head skip", a, "pkg: dinis/pkg/x\nBenchmarkA\n--- SKIP: BenchmarkA\n", "the head has no benchmark result (skipped or no result: pkg/x A)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			status, out, errs := gate(t, c.base, c.head)
@@ -122,6 +143,38 @@ func TestGateArguments(t *testing.T) {
 	}
 	if status, _, _ := gate(t, a, output("BenchmarkA", 1000, 10, slower...), "-time-percent", "60"); status != 0 {
 		t.Errorf("-time-percent 60: status %d, expected 0", status)
+	}
+	// A limit that is no number would let each regression pass
+	for _, flags := range [][]string{
+		{"-time-percent", "NaN"}, {"-bytes-percent", "Inf"}, {"-allocs-percent", "-1"},
+		{"-alpha", "NaN"}, {"-alpha", "0"}, {"-alpha", "2"},
+	} {
+		if status, _, errs := gate(t, a, a, flags...); status != 2 || !strings.Contains(errs, "is not a limit") {
+			t.Errorf("%q: status %d, expected 2\n%s", flags, status, errs)
+		}
+	}
+}
+
+// A value that is no measurement must not pass: each comparison with NaN is false, so the
+// gate would find no regression. 0 allocs/op and 0 B/op are measurements, 0 ns/op is not.
+func TestGateRefusesValuesThatAreNoMeasurement(t *testing.T) {
+	a := output("BenchmarkA", 1000, 10, steady...)
+	line := func(ns, bytes, allocs string) string {
+		return "pkg: dinis/pkg/x\n" + strings.Repeat(
+			"BenchmarkA 1 "+ns+" ns/op "+bytes+" B/op "+allocs+" allocs/op\n", 5)
+	}
+	var values []string
+	for _, v := range []string{"NaN", "+Inf", "-Inf", "-1"} {
+		values = append(values, line(v, "1000", "10"), line("100", v, "10"), line("100", "1000", v))
+	}
+	values = append(values, line("0", "1000", "10"))
+	for _, bad := range values {
+		for _, sides := range [][2]string{{bad, a}, {a, bad}} {
+			status, out, errs := gate(t, sides[0], sides[1])
+			if status != 2 || !strings.Contains(errs, "has a value that is no measurement") {
+				t.Errorf("%q: status %d, expected 2\n%s%s", strings.Split(bad, "\n")[1], status, out, errs)
+			}
+		}
 	}
 }
 

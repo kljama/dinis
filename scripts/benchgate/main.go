@@ -6,14 +6,17 @@
 // or CSV format and would add the modules of golang.org/x/perf. This program uses only the
 // standard library.
 //
-// Exit status: 0 for no regression, 1 for a regression, 2 if there is no valid comparison
-// (a file with no result, a failed benchmark, a missing sample).
+// Exit status: 0 if the head passes, 1 for a regression or a benchmark of the base that is
+// gone, or a benchmark of the head that skips or has no result, 2 if there is no valid
+// comparison (a file with no result, a failed benchmark, a missing sample, a value that is
+// no measurement, a limit that is no number).
 package main
 
 import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 )
 
@@ -31,6 +34,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Float64Var(&l.bytesPercent, "bytes-percent", l.bytesPercent, "highest increase of B/op in percent")
 	flags.Float64Var(&l.allocsPercent, "allocs-percent", l.allocsPercent, "highest increase of allocs/op in percent")
 	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	for _, v := range []float64{l.timePercent, l.bytesPercent, l.allocsPercent} {
+		if !isNumberFromZero(v) {
+			fmt.Fprintf(stderr, "benchgate: %v is not a limit in percent\n", v)
+			return 2
+		}
+	}
+	if math.IsNaN(l.alpha) || l.alpha <= 0 || l.alpha > 1 {
+		fmt.Fprintf(stderr, "benchgate: %v is not a limit for p\n", l.alpha)
 		return 2
 	}
 	if flags.NArg() != 2 {
@@ -59,7 +72,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	report.write(stdout, l)
-	if report.regressions() > 0 {
+	if !report.passes() {
 		return 1
 	}
 	return 0

@@ -7,8 +7,9 @@
 # committed files only. It builds the test binaries of the two commits, then runs them in
 # turn, BENCH_COUNT times, and gives the results to scripts/benchgate, which has the limits.
 #
-# Exit status: 0 for no regression, 1 for a regression, 2 if there is no valid comparison
-# (an error of the build, a failed benchmark, no result).
+# Exit status: 0 if the head passes, 1 for a failed gate (a regression, a benchmark that is
+# gone, skipped or has no result), 2 if there is no valid comparison (an error of the
+# build, a failed benchmark, no result, a wrong value of a variable).
 #
 # Variables: BENCH_COUNT (runs of each commit, default 8), BENCH_TIME (time or number of
 # operations of one run of one benchmark, default 100ms), BENCH_GATE_FLAGS (more flags for
@@ -25,6 +26,10 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
 fi
 count=${BENCH_COUNT:-8}
 benchtime=${BENCH_TIME:-100ms}
+if ! [[ $count =~ ^[1-9][0-9]*$ ]]; then
+  echo "BENCH_COUNT must be a whole number above 0, not: $count" >&2
+  exit 2
+fi
 
 # A git hook and "git rebase --exec" set GIT_DIR, GIT_INDEX_FILE and more. The script is
 # for the repository of the current directory, and no process that it starts gets these
@@ -52,14 +57,15 @@ for side in base head; do
   mkdir -p "$work/$side/src" "$work/$side/bin"
   git archive "${!side}" | tar -x -C "$work/$side/src"
   echo "Building the tests of the $side: ${!side}"
-  (cd "$work/$side/src" && go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}' ./...) > "$work/$side/packages"
-  while read -r pkg dir; do
+  (cd "$work/$side/src" && go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{printf "%s\t%s" .ImportPath .Dir}}{{end}}' ./...) > "$work/$side/packages"
+  while IFS=$'\t' read -r pkg dir; do
     (cd "$work/$side/src" && go test -c -o "$work/$side/bin/${pkg//\//_}.test" "$pkg" < /dev/null)
   done < "$work/$side/packages"
   : > "$work/$side.txt"
 done
 
-packages=$(cut -d ' ' -f 1 "$work/base/packages" "$work/head/packages" | sort -u)
+# A tab separates the two columns: a directory can have a space in its name
+packages=$(cut -f 1 "$work/base/packages" "$work/head/packages" | sort -u)
 for ((i = 1; i <= count; i++)); do
   echo "Run $i of $count"
   # The two commits run one after the other for each package, and they change places in
@@ -68,13 +74,21 @@ for ((i = 1; i <= count; i++)); do
   if ((i % 2 == 0)); then order="head base"; fi
   for pkg in $packages; do
     for side in $order; do
-      dir=$(awk -v pkg="$pkg" '$1 == pkg { print $2 }' "$work/$side/packages")
+      dir=$(awk -F '\t' -v pkg="$pkg" '$1 == pkg { print $2 }' "$work/$side/packages")
       if [ -z "$dir" ]; then continue; fi # the package is only in the other commit
       bin="$work/$side/bin/${pkg//\//_}.test"
-      if ! (cd "$dir" && TMPDIR="$data" "$bin" -test.run='^$' -test.bench=. -test.benchmem \
-        -test.benchtime="$benchtime" -test.cpu=1 -test.timeout=5m) > "$work/out.txt" 2> "$work/err.txt"; then
+      # -test.v: a benchmark that skips prints nothing without it. -test.paniconexit0: a
+      # call of os.Exit(0) fails, as with "go test".
+      if ! (cd "$dir" && TMPDIR="$data" "$bin" -test.v -test.paniconexit0 -test.run='^$' -test.bench=. \
+        -test.benchmem -test.benchtime="$benchtime" -test.cpu=1 -test.timeout=5m) > "$work/out.txt" 2> "$work/err.txt"; then
         cat "$work/out.txt" "$work/err.txt"
         echo "The benchmarks of $pkg failed in the $side" >&2
+        exit 2
+      fi
+      # The last line is "PASS" only if all benchmarks of the package ran
+      if [ "$(tail -n 1 "$work/out.txt")" != PASS ]; then
+        cat "$work/out.txt" "$work/err.txt"
+        echo "The benchmarks of $pkg did not run to their end in the $side" >&2
         exit 2
       fi
       cat "$work/out.txt" >> "$work/$side.txt"
@@ -82,12 +96,17 @@ for ((i = 1; i <= count; i++)); do
   done
 done
 
-trap - ERR
 status=0
 # shellcheck disable=SC2086 # BENCH_GATE_FLAGS is a list of flags
 "$work/benchgate" -count "$count" ${BENCH_GATE_FLAGS:-} "$work/base.txt" "$work/head.txt" > "$work/report.txt" || status=$?
 cat "$work/report.txt"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo '```'; cat "$work/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  # Not "if ! { ...; } >> file": bash does not negate the status of a failed redirection
+  { echo '```'; cat "$work/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || {
+    echo "Cannot write the step summary $GITHUB_STEP_SUMMARY" >&2
+    exit 2
+  }
 fi
+# 1 is for a failed gate only
+if [ "$status" -gt 1 ]; then status=2; fi
 exit "$status"
