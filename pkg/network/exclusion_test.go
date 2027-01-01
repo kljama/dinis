@@ -203,7 +203,7 @@ func TestExclusionMatcherGivesWhatTheLinearSearchGave(t *testing.T) {
 
 // A rebuild asks the matcher for each host, so the time of one lookup must not grow with the
 // number of CIDR rules. The test compares two times of the same process: it has no limit in
-// seconds. With a search of each rule in turn, the factor between 10 and 50,000 rules is
+// seconds. With a search of each rule in turn, the factor between 10 and 50,000 rules was
 // more than 1,000.
 func TestExclusionMatchingDoesNotGrowWithTheRules(t *testing.T) {
 	const maxFactor = 50
