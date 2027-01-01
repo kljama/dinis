@@ -187,16 +187,15 @@ func BenchmarkGetActiveAlertsCleanupBaseline(b *testing.B) {
 }
 
 func BenchmarkResolveIfCleanup(b *testing.B) {
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		b.StopTimer()
-		mgr := NewManager(1000)
-		for j := 0; j < 500; j++ {
-			ip := fmt.Sprintf("10.0.%d.%d", (j/256)%256, j%256)
-			mgr.Trigger(ip, "host", "10.0.0.0/24", "err")
-		}
-		b.StartTimer()
+	// No alert matches, so ResolveIf changes nothing and one manager serves all operations
+	mgr := NewManager(1000)
+	for j := 0; j < 500; j++ {
+		ip := fmt.Sprintf("10.0.%d.%d", (j/256)%256, j%256)
+		mgr.Trigger(ip, "host", "10.0.0.0/24", "err")
+	}
 
+	b.ReportAllocs()
+	for b.Loop() {
 		mgr.ResolveIf(func(a *Alert) bool {
 			return false // none match, typical case where no alerts need cleanup
 		}, ResolveRemoved)
