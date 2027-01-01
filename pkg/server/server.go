@@ -61,6 +61,10 @@ const (
 
 // Coordinator orchestrates between Storage, CIDR Engine, ICMP Engine, and Alert Manager.
 type Coordinator struct {
+	// rebuildMu is held for each change of the configuration, of the targets or of the
+	// metadata of the hosts, from the first read of the store to the end of the rebuild (see
+	// changeTargets). Never read the body of a request while you hold it: a slow client would
+	// stop all changes.
 	rebuildMu   sync.Mutex
 	store       *store.Store
 	pinger      *pinger.Engine
@@ -334,7 +338,26 @@ func (c *Coordinator) SetProbeExporter(fn func(ip, alias, subnet string, latency
 func (c *Coordinator) RebuildTargetList() {
 	c.rebuildMu.Lock()
 	defer c.rebuildMu.Unlock()
+	c.rebuildTargetListUnsafe()
+}
 
+// changeTargets runs change, which reads and changes the CIDRs, the exclusion rules or the
+// enrolled hosts in the store, and then rebuilds the target list. No other change and no
+// rebuild runs at the same time, so the data that change reads stays valid until it saves.
+// If change returns an error, there is no rebuild. change must not call a function that
+// takes rebuildMu.
+func (c *Coordinator) changeTargets(change func() error) error {
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	if err := change(); err != nil {
+		return err
+	}
+	c.rebuildTargetListUnsafe()
+	return nil
+}
+
+// rebuildTargetListUnsafe is RebuildTargetList for a caller that holds rebuildMu.
+func (c *Coordinator) rebuildTargetListUnsafe() {
 	cidrs := c.store.GetCIDRs()
 	exclusions := c.store.GetExclusions()
 	discovered := c.store.GetDiscoveredHosts()
@@ -814,6 +837,9 @@ func (c *Coordinator) applyHostMetaUnsafe(metas []store.HostMeta) {
 	c.invalidateSnapshots()
 }
 
+// errSingleIPTarget is the error for a host that a single-IP CIDR makes a target.
+var errSingleIPTarget = errors.New("a single-IP CIDR has the host")
+
 // singleIPTargetCIDR returns the enabled CIDR entry that targets exactly ip (for example
 // 10.1.2.3/32), or "".
 func (c *Coordinator) singleIPTargetCIDR(ip string) string {
@@ -835,6 +861,11 @@ func (c *Coordinator) singleIPTargetCIDR(ip string) string {
 // Hosts promoted within a larger range are kept. It returns store.ErrNotFound if DINIS does
 // not have the CIDR.
 func (c *Coordinator) DeleteCIDR(cidr string) error {
+	return c.changeTargets(func() error { return c.deleteCIDRUnsafe(cidr) })
+}
+
+// deleteCIDRUnsafe is the change of the store for DeleteCIDR. The caller holds rebuildMu.
+func (c *Coordinator) deleteCIDRUnsafe(cidr string) error {
 	targetCIDR := strings.TrimSpace(cidr)
 	singleIP := ""
 	canonical := ""
@@ -881,12 +912,7 @@ func (c *Coordinator) DeleteCIDR(cidr string) error {
 			}
 		}
 	}
-	if err := c.store.DeleteCIDRAndHosts(matchedKey, removeHosts); err != nil {
-		return err
-	}
-
-	c.RebuildTargetList()
-	return nil
+	return c.store.DeleteCIDRAndHosts(matchedKey, removeHosts)
 }
 
 // RunDiscovery runs a discovery sweep synchronously, of all enabled CIDRs or only
@@ -1125,20 +1151,18 @@ func (c *Coordinator) runSweep(all bool, only []string) (discoveredOnline, newDi
 							now := time.Now()
 							discoveredMu.Lock()
 							discoveredOnline++
-							discAt := now
-							isStatic := false
-							if existing, exists := existingDiscovered[cand.ip]; exists {
-								discAt = existing.DiscoveredAt
-								isStatic = existing.IsStatic
-							} else {
+							if _, exists := existingDiscovered[cand.ip]; !exists {
 								newDiscovered++
 							}
+							// The store keeps IsStatic and DiscoveredAt of a host that it
+							// has. Do not take them from existingDiscovered: an operator can
+							// delete the host during the sweep, and a static host would then
+							// come back and stay.
 							discoveredBatch = append(discoveredBatch, store.DiscoveredHost{
 								IP:             cand.ip,
 								CIDR:           cand.cidr,
-								DiscoveredAt:   discAt,
+								DiscoveredAt:   now,
 								LastDiscovered: now,
-								IsStatic:       isStatic,
 							})
 							discoveredMu.Unlock()
 						}
@@ -3024,12 +3048,20 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 			return
 		}
-		// A single-IP CIDR entry would enroll the host again at once
-		if cidr := s.coord.singleIPTargetCIDR(ip); cidr != "" {
-			writeError(w, http.StatusConflict, fmt.Sprintf("%s is monitored through the CIDR entry %s. To stop monitoring it, delete or disable that entry.", ip, cidr))
-			return
-		}
-		if err := s.coord.store.RemoveDiscoveredHost(ip); err != nil {
+		// The rebuild stops monitoring the host and closes its alert (reason "removed")
+		cidr := ""
+		err := s.coord.changeTargets(func() error {
+			// A single-IP CIDR entry would enroll the host again at once
+			if cidr = s.coord.singleIPTargetCIDR(ip); cidr != "" {
+				return errSingleIPTarget
+			}
+			return s.coord.store.RemoveDiscoveredHost(ip)
+		})
+		if err != nil {
+			if errors.Is(err, errSingleIPTarget) {
+				writeError(w, http.StatusConflict, fmt.Sprintf("%s is monitored through the CIDR entry %s. To stop monitoring it, delete or disable that entry.", ip, cidr))
+				return
+			}
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, fmt.Sprintf("No monitored host %s", ip))
 				return
@@ -3037,8 +3069,6 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			s.writeSaveError(w, r, err)
 			return
 		}
-		// The rebuild stops monitoring the host and closes its alert (reason "removed")
-		s.coord.RebuildTargetList()
 		writeJSON(w, http.StatusOK, map[string]string{"message": "Host un-enrolled from active monitoring"})
 
 	case "promote":
@@ -3052,46 +3082,48 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 
-		now := time.Now()
-		cidr := singleHostCIDR(ip)
-		discovered := s.coord.store.GetDiscoveredHosts()
-		discAt := now
-		if existing, ok := discovered[ip]; ok {
-			if existing.CIDR != "" && existing.CIDR != "Static" {
-				cidr = existing.CIDR
-			}
-			if !existing.DiscoveredAt.IsZero() {
-				discAt = existing.DiscoveredAt
-			}
-		} else {
-			cidrs := s.coord.store.GetCIDRs()
-			maxPrefix := -1
-			for _, c := range cidrs {
-				if !c.Enabled {
-					continue
+		err := s.coord.changeTargets(func() error {
+			now := time.Now()
+			cidr := singleHostCIDR(ip)
+			discovered := s.coord.store.GetDiscoveredHosts()
+			discAt := now
+			if existing, ok := discovered[ip]; ok {
+				if existing.CIDR != "" && existing.CIDR != "Static" {
+					cidr = existing.CIDR
 				}
-				_, ipNet, err := net.ParseCIDR(c.CIDR)
-				if err == nil && ipNet.Contains(parsedIP) {
-					ones, _ := ipNet.Mask.Size()
-					if ones > maxPrefix {
-						maxPrefix = ones
-						cidr = c.CIDR
+				if !existing.DiscoveredAt.IsZero() {
+					discAt = existing.DiscoveredAt
+				}
+			} else {
+				cidrs := s.coord.store.GetCIDRs()
+				maxPrefix := -1
+				for _, c := range cidrs {
+					if !c.Enabled {
+						continue
+					}
+					_, ipNet, err := net.ParseCIDR(c.CIDR)
+					if err == nil && ipNet.Contains(parsedIP) {
+						ones, _ := ipNet.Mask.Size()
+						if ones > maxPrefix {
+							maxPrefix = ones
+							cidr = c.CIDR
+						}
 					}
 				}
 			}
-		}
 
-		if err := s.coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{
-			IP:             ip,
-			CIDR:           cidr,
-			DiscoveredAt:   discAt,
-			LastDiscovered: now,
-			IsStatic:       true,
-		}); err != nil {
+			return s.coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{
+				IP:             ip,
+				CIDR:           cidr,
+				DiscoveredAt:   discAt,
+				LastDiscovered: now,
+				IsStatic:       true,
+			})
+		})
+		if err != nil {
 			s.writeSaveError(w, r, err)
 			return
 		}
-		s.coord.RebuildTargetList()
 		writeJSON(w, http.StatusOK, map[string]string{"message": "Host promoted to static monitored target"})
 
 	case "meta":
@@ -3190,12 +3222,10 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:          time.Now(),
 		}
 
-		if err := s.coord.store.AddOrUpdateCIDR(cidrCfg); err != nil {
+		if err := s.coord.changeTargets(func() error { return s.coord.store.AddOrUpdateCIDR(cidrCfg) }); err != nil {
 			s.writeSaveError(w, r, err)
 			return
 		}
-
-		s.coord.RebuildTargetList()
 
 		// Trigger background discovery for this new CIDR to find active online hosts
 		settings := s.coord.store.GetSettings()
@@ -3226,52 +3256,45 @@ func (s *Server) handleCIDRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		cidrs := s.coord.store.GetCIDRs()
-		var targetCfg *store.CIDRConfig
-		for _, c := range cidrs {
-			if c.CIDR == req.CIDR {
-				cpy := c
-				targetCfg = &cpy
-				break
-			}
-		}
-		if targetCfg == nil {
-			writeError(w, http.StatusNotFound, "CIDR not found")
-			return
-		}
-
+		description := ""
 		if req.Description != nil {
-			description, err := checkName("the description is", *req.Description)
-			if err != nil {
+			var err error
+			if description, err = checkName("the description is", *req.Description); err != nil {
 				writeTextError(w, err)
 				return
 			}
-			targetCfg.Description = description
-		}
-		if req.Enabled != nil {
-			targetCfg.Enabled = *req.Enabled
-		}
-		if req.IncludeNetAndBcast != nil {
-			targetCfg.IncludeNetAndBcast = *req.IncludeNetAndBcast
-		}
-		if req.IntervalSec != nil {
-			iv := *req.IntervalSec
-			if iv < 0 {
-				iv = 0
-			} else if iv > 0 && iv < 0.5 {
-				iv = 0.5
-			} else if iv > 3600 {
-				iv = 3600
-			}
-			targetCfg.IntervalSec = iv
 		}
 
-		if err := s.coord.store.AddOrUpdateCIDR(*targetCfg); err != nil {
+		var targetCfg store.CIDRConfig
+		err := s.coord.changeTargets(func() error {
+			cidrs := s.coord.store.GetCIDRs()
+			i := slices.IndexFunc(cidrs, func(c store.CIDRConfig) bool { return c.CIDR == req.CIDR })
+			if i < 0 {
+				return store.ErrNotFound
+			}
+			targetCfg = cidrs[i]
+			if req.Description != nil {
+				targetCfg.Description = description
+			}
+			if req.Enabled != nil {
+				targetCfg.Enabled = *req.Enabled
+			}
+			if req.IncludeNetAndBcast != nil {
+				targetCfg.IncludeNetAndBcast = *req.IncludeNetAndBcast
+			}
+			if req.IntervalSec != nil {
+				targetCfg.IntervalSec = clampCIDRInterval(*req.IntervalSec)
+			}
+			return s.coord.store.AddOrUpdateCIDR(targetCfg)
+		})
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "CIDR not found")
+				return
+			}
 			s.writeSaveError(w, r, err)
 			return
 		}
-
-		s.coord.RebuildTargetList()
 		writeJSON(w, http.StatusOK, targetCfg)
 
 	case http.MethodDelete:
@@ -3354,12 +3377,10 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: time.Now(),
 		}
 
-		if err := s.coord.store.AddOrUpdateExclusion(exclCfg); err != nil {
+		if err := s.coord.changeTargets(func() error { return s.coord.store.AddOrUpdateExclusion(exclCfg) }); err != nil {
 			s.writeSaveError(w, r, err)
 			return
 		}
-
-		s.coord.RebuildTargetList()
 		writeJSON(w, http.StatusOK, exclCfg)
 
 	case http.MethodDelete:
@@ -3380,7 +3401,7 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := s.coord.store.DeleteExclusion(rule); err != nil {
+		if err := s.coord.changeTargets(func() error { return s.coord.store.DeleteExclusion(rule) }); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, fmt.Sprintf("No exclusion rule %q", rule))
 				return
@@ -3388,8 +3409,6 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 			s.writeSaveError(w, r, err)
 			return
 		}
-
-		s.coord.RebuildTargetList()
 		writeJSON(w, http.StatusOK, map[string]string{"message": "Exclusion removed successfully"})
 
 	default:
@@ -3654,6 +3673,27 @@ func OverrideMaxMetricHosts(st *store.Store, flagValue int) {
 // applySettings saves normalized settings and applies them to the running engine. The target
 // list does not depend on them.
 func (c *Coordinator) applySettings(req store.AppSettings) error {
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	return c.applySettingsUnsafe(req)
+}
+
+// editSettings decodes body onto the current settings, so the fields that body does not have
+// keep their values, and applies the result. It returns the new settings. badBody tells that
+// the error is from body, and not from the save.
+func (c *Coordinator) editSettings(body []byte) (settings store.AppSettings, badBody bool, err error) {
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	settings = c.store.GetSettings()
+	if err := json.Unmarshal(body, &settings); err != nil {
+		return settings, true, err
+	}
+	settings = normalizeSettings(settings)
+	return settings, false, c.applySettingsUnsafe(settings)
+}
+
+// applySettingsUnsafe is applySettings for a caller that holds rebuildMu.
+func (c *Coordinator) applySettingsUnsafe(req store.AppSettings) error {
 	previousMaxHosts := c.store.GetSettings().MaxMetricHosts
 	if err := c.store.UpdateSettings(req); err != nil {
 		return err
@@ -3698,20 +3738,22 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, settings)
 
 	case http.MethodPut, http.MethodPost:
-		// Decode onto the current settings so omitted fields keep their stored values
-		req := s.coord.store.GetSettings()
-		if err := decodeJSON(r, &req); err != nil {
+		// Read the full body first, and then take the current settings (see rebuildMu)
+		var body json.RawMessage
+		if err := decodeJSON(r, &body); err != nil {
 			writeDecodeError(w, err)
 			return
 		}
-
-		req = normalizeSettings(req)
-
-		if err := s.coord.applySettings(req); err != nil {
+		settings, badBody, err := s.coord.editSettings(body)
+		if badBody {
+			writeDecodeError(w, err)
+			return
+		}
+		if err != nil {
 			s.writeSaveError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, req)
+		writeJSON(w, http.StatusOK, settings)
 
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
