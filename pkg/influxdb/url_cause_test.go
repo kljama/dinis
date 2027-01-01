@@ -22,6 +22,9 @@ func TestCheckURLNamesTheCause(t *testing.T) {
 		"http://dbuser:dbpass@dbhost:65536":      "the port is not in the range 1 to 65535",
 		"http://dbuser:dbpass@dbhost:81811/path": "the port is not in the range 1 to 65535",
 		"http://dbhost:99999999999999999999":     "the port is not in the range 1 to 65535",
+		"http://http://dbhost:8181":              "it has http:// or https:// two times",
+		"https://HTTP://dbhost:8181":             "it has http:// or https:// two times",
+		"http://https://dbuser:dbpass@dbhost":    "it has http:// or https:// two times",
 	} {
 		err := CheckURL(raw)
 		if err == nil {
@@ -37,7 +40,9 @@ func TestCheckURLNamesTheCause(t *testing.T) {
 			}
 		}
 	}
-	for _, raw := range []string{"http://dbhost:1", "http://dbhost:65535", "http://dbhost:", "http://dbhost:08181", "http://[::1]"} {
+	for _, raw := range []string{"http://dbhost:1", "http://dbhost:65535", "http://dbhost:", "http://dbhost:08181", "http://[::1]",
+		// A proxy can have the URL of its target in the path, and a host can have the name "http"
+		"http://proxy.example/forward/http://dbhost:8181", "http://http:8181", "http://https.example"} {
 		if err := CheckURL(raw); err != nil {
 			t.Errorf("%q must be valid, got %q", raw, err)
 		}
