@@ -16,7 +16,8 @@ const exclusions = async t => { await t.go('subnets'); t.click('btnOpenExclusion
 const withToken = { before: w => w.localStorage.setItem('dinis_api_token', 'secret') };
 const noSummary = { before: (w, t) => { t.rule = url => url === '/api/summary' ? { status: 503 } : null; } };
 const window_ = name => [openCard, t => t.click(`[data-window="${name}"]`)];
-const refresh = t => t.advance(3000);
+// The dashboard refreshes each 3 s, and it sends the requests a short time later
+const refresh = t => t.advance(4000);
 
 // name: [what the user does first, the action that counts, options of open()]
 const functions = {
