@@ -1349,11 +1349,7 @@ func (c *Coordinator) heartbeatLoop() {
 			c.clientsMu.RUnlock()
 
 			if hasClients {
-				summary := c.pinger.GetSummary()
-				c.discMu.RLock()
-				summary.SubnetCapacity = c.discoveryStatus.SubnetCapacity
-				c.discMu.RUnlock()
-				c.broadcastEvent("summary_update", summary)
+				c.broadcastEvent("summary_update", c.summary())
 			}
 
 			// Emit keepalive comment every 15 seconds to prevent proxy timeout
@@ -2352,11 +2348,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// Send initial greeting / sync state
-	summary := s.coord.pinger.GetSummary()
-	s.coord.discMu.RLock()
-	summary.SubnetCapacity = s.coord.discoveryStatus.SubnetCapacity
-	s.coord.discMu.RUnlock()
-	sumBytes, _ := json.Marshal(summary)
+	sumBytes, _ := json.Marshal(s.coord.summary())
 	_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_, _ = fmt.Fprintf(w, "event: summary_update\ndata: %s\n\n", string(sumBytes))
 	flusher.Flush()
@@ -2487,15 +2479,22 @@ func (s *Server) handleDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// summary is the answer of GET /api/summary and of the event summary_update.
+func (c *Coordinator) summary() pinger.CycleSummary {
+	summary := c.pinger.GetSummary()
+	c.discMu.RLock()
+	summary.SubnetCapacity = c.discoveryStatus.SubnetCapacity
+	c.discMu.RUnlock()
+	summary.MaxHistoryWindowSec = int64(c.knownHistoryWindow() / time.Second)
+	return summary
+}
+
 func (s *Server) handleGetSummary(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	summary := s.coord.pinger.GetSummary()
-	discStatus := s.coord.GetDiscoveryStatus()
-	summary.SubnetCapacity = discStatus.SubnetCapacity
-	writeJSON(w, http.StatusOK, summary)
+	writeJSON(w, http.StatusOK, s.coord.summary())
 }
 
 func ipToUint32(ipStr string) uint32 {
@@ -2749,10 +2748,19 @@ func getSubnetGroupKeyAndParent(h *pinger.HostState) (subnetKey string, parentCI
 	return cidr, cidr
 }
 
+// handleSubnetsMatrix answers GET /api/subnets/matrix with the blocks of all subnets. With
+// the parameter cidr, it answers with the blocks of one subnet (handleMatrixOfSubnet).
 func (s *Server) handleSubnetsMatrix(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
+	}
+	// A parse of an empty query string also costs memory
+	if r.URL.RawQuery != "" {
+		if query := r.URL.Query(); query.Get("cidr") != "" {
+			s.largeRequest(func(w http.ResponseWriter, _ *http.Request) { s.handleMatrixOfSubnet(w, query) })(w, r)
+			return
+		}
 	}
 
 	body, err := s.coord.cachedSnapshotJSON("matrix", func() interface{} { return s.buildSubnetsMatrix() })
@@ -2764,7 +2772,12 @@ func (s *Server) handleSubnetsMatrix(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) buildSubnetsMatrix() []timeseries.SubnetMatrixBlock {
-	hosts := s.coord.pinger.GetAllHostsLite()
+	return s.matrixOf(s.coord.pinger.GetAllHostsLite())
+}
+
+// matrixOf makes the blocks of the subnet matrix for hosts. The result is not nil, and its
+// blocks are in the order of their addresses.
+func (s *Server) matrixOf(hosts []*pinger.HostState) []timeseries.SubnetMatrixBlock {
 	hostsBySubnet := make(map[string][]timeseries.SubnetMatrixCell)
 	subnetParentMap := make(map[string]string)
 
