@@ -17,6 +17,15 @@ updates:
       go-tools:
         patterns: ["*"]
 
+  # jsdom for the dashboard tests: a development dependency, not a part of DINIS
+  - package-ecosystem: "npm"
+    directory: "/test/ui"
+    schedule:
+      interval: "weekly"
+    groups:
+      dashboard-test-packages:
+        patterns: ["*"]
+
   - package-ecosystem: "docker"
     directory: "/"
     schedule:

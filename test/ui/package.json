@@ -1,0 +1,15 @@
+{
+  "name": "dinis-dashboard-tests",
+  "private": true,
+  "description": "Behaviour tests of the DINIS dashboard. Only for development: DINIS does not use these packages.",
+  "license": "MIT",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
+  }
+}

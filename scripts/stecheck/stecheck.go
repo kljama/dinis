@@ -173,7 +173,8 @@ func forms(list map[string]string) map[string]string {
 }
 
 // Check reads all Markdown files below root. It returns one text for each problem, and the
-// files that it read. It does not read hidden directories, except .github.
+// files that it read. It does not read hidden directories, except .github, and it does not
+// read node_modules (packages of the dashboard tests).
 func Check(root string) (problems, files []string, err error) {
 	texts := map[string]string{} // by the path below root, with "/"
 	err = filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
@@ -181,7 +182,7 @@ func Check(root string) (problems, files []string, err error) {
 			return err
 		}
 		if d.IsDir() {
-			if name != root && strings.HasPrefix(d.Name(), ".") && d.Name() != ".github" {
+			if name != root && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") && d.Name() != ".github") {
 				return filepath.SkipDir
 			}
 			return nil

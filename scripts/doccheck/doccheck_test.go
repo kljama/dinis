@@ -43,6 +43,21 @@ func repository(t *testing.T, files map[string]string) string {
 	return root
 }
 
+// The packages of the dashboard tests are in node_modules. Their texts are not texts of DINIS.
+func TestCheckDoesNotReadNodeModules(t *testing.T) {
+	root := repository(t, map[string]string{
+		"README.md":                        "# Title\n",
+		"test/ui/node_modules/p/README.md": "[a](missing.md)\n",
+	})
+	problems, links, err := Check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 || links != 0 {
+		t.Errorf("problems %q and %d links, want no problem and no link", problems, links)
+	}
+}
+
 // other is the target file of the tests of TestCheck.
 const other = "# Other file\n\n## Two words\n\n## `code` and _admin, InfluxDB 3: a (test)?\n\n" +
 	"## Twice\n\n## Twice\n\n## A [linked](https://example.com) title ##\n\n" +
