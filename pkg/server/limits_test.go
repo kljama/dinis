@@ -124,6 +124,7 @@ func TestLargeRequestsHaveALimit(t *testing.T) {
 		{"GET", "/api/hosts", true},
 		{"GET", "/api/hosts?search=x&limit=1", true},
 		{"GET", "/api/hosts/export", true},
+		{"GET", "/api/subnets", true},
 		{"POST", "/api/hosts/import", true},
 		{"GET", "/api/config", true},
 		{"PUT", "/api/config", true},

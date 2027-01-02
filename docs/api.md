@@ -123,6 +123,7 @@ curl -N http://localhost:8080/api/stream
 | `POST` | `/api/hosts/{ip}/promote` | Makes the host a static target. DINIS monitors a static target also after you delete its range. |
 | `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces the two values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
 | `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. If DINIS does not have the host, DINIS returns `404`. Refer to [Remove a target](how-it-works.md#remove-a-target). |
+| `GET` | `/api/subnets` | Returns the configured subnets with the number of their hosts. Refer to [Subnet list](#subnet-list). |
 | `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. |
 | `GET` | `/api/outliers` | Returns the hosts with packet loss, high latency, or high jitter (`?limit=50`, maximum 500). |
 | `GET` | `/api/exclusions` | Returns the exclusion rules. |
@@ -142,6 +143,42 @@ For `POST /api/discovery/run`:
 - If a sweep is in progress, DINIS puts the new sweep in a queue and returns `202`.
 - The maximum is one request each 30 seconds.
 
+### Subnet list
+
+`GET /api/subnets` returns one entry for each configured CIDR. The response is a JSON object with `total`, `page`, `limit`, `totalPages`, and `subnets`.
+
+```bash
+curl "http://localhost:8080/api/subnets?down=true&sort=worst"
+```
+
+```json
+{"limit":25,"page":1,"subnets":[{"name":"LAN","range":"192.168.1.0/24","up":40,"down":3,"pending":0,"excluded":1}],"total":1,"totalPages":1}
+```
+
+| Field of an entry | Content |
+|---|---|
+| `name` | The description of the CIDR. It can be empty. |
+| `range` | The CIDR. |
+| `up`, `down`, `pending`, `excluded` | The number of monitored hosts with this status. |
+
+| Parameter | Values |
+|---|---|
+| `search` | The text to find in the name or in the range. Capital letters and small letters are equal. |
+| `down` | `true` shows only the subnets with `DOWN` hosts. `false` (default) shows all subnets. |
+| `sort` | `worst` (default), `name` or `range`. |
+| `page` | The page number. The first page is 1. The default is 1. |
+| `limit` | The number of subnets on each page. The default is 25. The maximum is 500. |
+
+- `worst` puts the subnet with the highest percentage of `DOWN` hosts first. The percentage is `down / (up + down)`. If a subnet has no `UP` hosts and no `DOWN` hosts, its percentage is 0 %. If the percentages are equal, the subnet with more `DOWN` hosts comes first.
+- `name` sorts by the name. For a subnet without a name, DINIS uses the range.
+- `range` sorts by the address. If two ranges have the same address, the larger range comes first.
+- If `down` or `sort` has no value, DINIS uses the default. For each other value that is not in the table, DINIS returns `400`.
+- The parameters `page` and `limit` accept the same values as in `/api/hosts`.
+- DINIS counts a host in one subnet only: the subnet of the field `cidr` of the host. This is usually the smallest enabled CIDR that contains the host.
+- A disabled CIDR is also in the list. A host that is not in a configured CIDR is not in a count. An example is a promoted host without its range.
+- DINIS keeps the counts for a maximum of 1 second. After a status change, it counts again. A request can use the count of a different request only if that count started after the last change before the request.
+- The limit for large requests is also applicable to this endpoint. Refer to [Limits for one client](#limits-for-one-client).
+
 ### Query parameters for `/api/hosts`
 
 - If you send no parameters, only parameters without a value, or only `lightweight`, the response is a JSON array of all hosts. The hosts are in no constant sequence.
@@ -152,8 +189,9 @@ For `POST /api/discovery/run`:
 | `page` | The page number. The first page is 1. A page after the last page contains no hosts. If the parameter has no value, DINIS uses 1. DINIS returns `400` for a different value that is not a whole number of 1 or more. It also returns `400` for a number that is too large for the computer (for example, `99999999999999999999`). |
 | `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500. A larger number gives 500, if it is not too large for the computer. The values that are incorrect for `page` are also incorrect for `limit`, and DINIS returns `400`. The maximum and the incorrect values are the same for the `limit` of `/api/outliers` (default 50). |
 | `status` | `all`, `up`, `down` (all `DOWN` hosts), `pending`, `excluded`. A different value gives no hosts. |
-| `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
-| `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`. The default is `ip-asc`. |
+| `search` | The text to find in the IP, the alias, the CIDR, the notes, the exclusion reason, or the name of the subnet |
+| `subnet` | A CIDR. DINIS returns only the hosts with this `cidr`. Use the text of `range` from `/api/subnets`. |
+| `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`, `downsince-desc`, `downsince-asc`. The default is `ip-asc`. `downsince-desc` puts the newest outage first. Hosts without `downSince` come last. |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the list of the last latency values only to the hosts on the page. |
 
 ### Fleet history
@@ -199,7 +237,7 @@ A client can send too many requests. These limits then keep the probes at their 
 
 | Requests | For one client | For all clients |
 |---|---|---|
-| `/api/hosts`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
+| `/api/hosts`, `/api/subnets`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
 | Open event streams (`/api/stream`) | 64 | 256 |
 
 #### Requests of the first row

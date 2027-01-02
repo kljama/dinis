@@ -62,6 +62,8 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 
 ### Added
 
+- The endpoint `GET /api/subnets` returns each configured subnet with the number of its hosts. It has search, a filter, sort and pages. The limit for large requests is also applicable to it.
+- `/api/hosts` has the new parameter `subnet` and the new sort values `downsince-desc` and `downsince-asc`.
 - The field `downSince` of a `DOWN` host in the API.
 - A check of the documentation for some rules of ASD-STE100 Simplified Technical English. It operates with `go test ./...`. Refer to [Documentation language](docs/development.md#documentation-language).
 - The fleet history. DINIS saves the number of hosts with each status (`UP`, `DOWN`, `PENDING`) each 5 minutes. It keeps a maximum of 2016 samples, which are the samples of 7 days.
@@ -72,6 +74,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 
 - The documentation is in `README.md` (first start) and in the manuals in `docs/`.
 - The documentation is in ASD-STE100 Simplified Technical English, but the released sections of this file did not change. The README gives the minimum Go version as "or a newer version".
+- The `search` parameter of `/api/hosts` also finds the name of the subnet. Thus, a search can give more hosts than before.
 
 ### Removed
 

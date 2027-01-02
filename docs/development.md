@@ -108,6 +108,7 @@ Use these technical nouns (rule 1.5) for these things. Use only one term for eac
 |---|---|
 | host | A device that has an IPv4 address and that DINIS monitors. |
 | target | A CIDR range or a single address that you give to DINIS. |
+| subnet | A configured CIDR and its hosts. |
 | probe | One ICMP echo request that DINIS sends to a host. |
 | reply | The ICMP echo reply to a probe. |
 | request, response | An HTTP request, and the HTTP message that the server sends back. |

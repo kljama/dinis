@@ -110,6 +110,8 @@ type Coordinator struct {
 	snapFlight map[string]*snapCall
 	snapGen    atomic.Uint64
 
+	subnetCache subnetCache // the counts of the subnet list (see subnets.go)
+
 	// Optional InfluxDB export (SetInfluxDB). With a querier, history windows over 2 hours
 	// come from InfluxDB.
 	influxWriter  *influxdb.Writer
@@ -432,12 +434,7 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 	}
 
 	index := newCIDRIndex(cidrs)
-	descriptions := make(map[string]string, len(cidrs))
-	for _, cfg := range cidrs {
-		if _, ok := descriptions[cfg.CIDR]; !ok && cfg.Description != "" {
-			descriptions[cfg.CIDR] = cfg.Description
-		}
-	}
+	descriptions := subnetNames(cidrs)
 
 	// One snapshot each, instead of a locked lookup for every host
 	statuses := c.pinger.GetStatusMap()
@@ -1960,7 +1957,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/hosts", s.largeRequest(s.handleHosts))
 	s.mux.HandleFunc("/api/hosts/", s.handleHostDetailOrAction)
 
-	// Subnet Matrix & Heatmap
+	// Subnet list, Subnet Matrix & Heatmap
+	s.mux.HandleFunc("/api/subnets", s.largeRequest(s.handleSubnets))
 	s.mux.HandleFunc("/api/subnets/matrix", s.handleSubnetsMatrix)
 
 	// Outlier & degraded host queue
@@ -2176,8 +2174,8 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // queryNumber returns the number in the query parameter name (page, limit): a whole number,
 // 1 or more. A parameter that is not in the request or that has no value gives fallback. For
 // each other value, queryNumber sends the answer 400 and returns false.
-func queryNumber(w http.ResponseWriter, r *http.Request, name string, fallback int) (int, bool) {
-	value := r.URL.Query().Get(name)
+func queryNumber(w http.ResponseWriter, query url.Values, name string, fallback int) (int, bool) {
+	value := query.Get(name)
 	if value == "" {
 		return fallback, true
 	}
@@ -2191,8 +2189,8 @@ func queryNumber(w http.ResponseWriter, r *http.Request, name string, fallback i
 
 // queryLimit returns the query parameter limit (queryNumber). A number over the maximum
 // gives the maximum.
-func queryLimit(w http.ResponseWriter, r *http.Request, fallback int) (int, bool) {
-	limit, ok := queryNumber(w, r, "limit", fallback)
+func queryLimit(w http.ResponseWriter, query url.Values, fallback int) (int, bool) {
+	limit, ok := queryNumber(w, query, "limit", fallback)
 	return min(limit, maxPaginationLimit), ok
 }
 
@@ -2517,26 +2515,42 @@ func getStatusWeight(h *pinger.HostState) int {
 	return 6
 }
 
+// pageBounds returns the part of a list of total entries that is the page with this number,
+// and the number of pages. page and limit are 1 or more.
+func pageBounds(page, limit, total int) (start, end, totalPages int) {
+	// A page after the last page is empty. The comparison comes before the multiplication:
+	// with a very large page number, (page-1)*limit overflows to 0 or to a negative number.
+	start = total
+	if page-1 <= total/limit {
+		start = min((page-1)*limit, total)
+	}
+	return start, min(start+limit, total), (total + limit - 1) / limit
+}
+
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
-	page, ok := queryNumber(w, r, "page", 1)
+	// One parse of the query string for all parameters: a parse for each parameter costs
+	// memory
+	query := r.URL.Query()
+	page, ok := queryNumber(w, query, "page", 1)
 	if !ok {
 		return
 	}
-	limit, ok := queryLimit(w, r, 50)
+	limit, ok := queryLimit(w, query, 50)
 	if !ok {
 		return
 	}
-	pageStr := r.URL.Query().Get("page")
-	limitStr := r.URL.Query().Get("limit")
-	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
-	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
-	sortField := r.URL.Query().Get("sort")
-	lightweight := r.URL.Query().Get("lightweight") == "true"
+	pageStr := query.Get("page")
+	limitStr := query.Get("limit")
+	search := strings.ToLower(strings.TrimSpace(query.Get("search")))
+	status := strings.ToLower(strings.TrimSpace(query.Get("status")))
+	subnet := strings.TrimSpace(query.Get("subnet"))
+	sortField := query.Get("sort")
+	lightweight := query.Get("lightweight") == "true"
 
 	var allHosts []*pinger.HostState
 	if lightweight {
@@ -2546,13 +2560,24 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// If no query parameters, maintain legacy response format (raw slice) for backward compatibility
-	if pageStr == "" && limitStr == "" && search == "" && status == "" && sortField == "" {
+	if pageStr == "" && limitStr == "" && search == "" && status == "" && subnet == "" && sortField == "" {
 		writeJSON(w, http.StatusOK, allHosts)
 		return
 	}
 
+	// The subnets whose name has the search text. DINIS makes the list only for the first
+	// host that no other field matches: the names are not necessary for a search for an
+	// address. A host without an alias has the name of its subnet as its alias, a host with
+	// an alias does not.
+	var namedSubnets map[string]bool
+
 	filtered := []*pinger.HostState{} // not nil: a page with no hosts has [] and not null
 	for _, h := range allHosts {
+		// Subnet filter: the exact text of the CIDR
+		if subnet != "" && h.CIDR != subnet {
+			continue
+		}
+
 		// Search filter
 		if search != "" {
 			matchIP := strings.Contains(strings.ToLower(h.IP), search)
@@ -2561,7 +2586,12 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 			matchExcl := strings.Contains(strings.ToLower(h.ExclusionReason), search)
 			matchNotes := strings.Contains(strings.ToLower(h.Notes), search)
 			if !matchIP && !matchAlias && !matchCIDR && !matchExcl && !matchNotes {
-				continue
+				if namedSubnets == nil {
+					namedSubnets = s.coord.subnetsWithName(search)
+				}
+				if !namedSubnets[h.CIDR] {
+					continue
+				}
 			}
 		}
 
@@ -2646,6 +2676,16 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 				return a.h.LatencyMs < b.h.LatencyMs
 			}
 			return cmpIP(a, b)
+		case "downsince-desc", "downsince-asc":
+			// Only a DOWN host has downSince. The other hosts come last.
+			hasA, hasB := a.h.DownSince != nil, b.h.DownSince != nil
+			if hasA != hasB {
+				return hasA
+			}
+			if hasA && !a.h.DownSince.Equal(*b.h.DownSince) {
+				return a.h.DownSince.After(*b.h.DownSince) == (sortField == "downsince-desc")
+			}
+			return cmpIP(a, b)
 		case "loss":
 			if a.h.PacketLoss != b.h.PacketLoss {
 				return a.h.PacketLoss > b.h.PacketLoss
@@ -2660,23 +2700,12 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	total := len(filtered)
-
-	// A page after the last page is empty. The comparison comes before the multiplication:
-	// with a very large page number, (page-1)*limit overflows to 0 or to a negative number.
-	start := total
-	if page-1 <= total/limit {
-		start = min((page-1)*limit, total)
-	}
-	end := min(start+limit, total)
+	start, end, totalPages := pageBounds(page, limit, total)
 
 	pagedHosts := filtered[start:end]
 	if lightweight {
 		// The snapshot has no latency history; add it for the hosts of this page only
 		s.coord.pinger.FillLatencyHistory(pagedHosts)
-	}
-	totalPages := 0
-	if limit > 0 {
-		totalPages = (total + limit - 1) / limit
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -2802,7 +2831,7 @@ func (s *Server) handleOutliers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tsStore := s.coord.pinger.GetTimeseriesStore()
-	limit, ok := queryLimit(w, r, 50)
+	limit, ok := queryLimit(w, r.URL.Query(), 50)
 	if !ok {
 		return
 	}
