@@ -59,5 +59,11 @@
   "refresh of the page Subnets": ["GET /api/subnets/matrix","GET /api/summary"],
   "refresh of the page Settings": ["GET /api/settings","GET /api/summary"],
   "refresh with an open host card": ["GET /api/hosts/10.0.0.1","GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true","GET /api/summary"],
-  "refresh after a lost event": ["GET /api/summary","GET /api/outliers?limit=50"]
+  "refresh after a lost event": ["GET /api/summary","GET /api/outliers?limit=50"],
+  "search subnets and hosts": ["GET /api/subnets?search=lab&limit=5","GET /api/hosts?search=lab&page=1&limit=8&sort=status&lightweight=true"],
+  "open a subnet from the search": ["GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true&subnet=10.0.0.0%2F24"],
+  "open a host from the search": ["GET /api/hosts/10.0.0.1"],
+  "open the address of a subnet": ["GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true&subnet=192.0.2.0%2F24"],
+  "show all hosts after the hosts of one subnet": ["GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true"],
+  "refresh of the hosts of one subnet": ["GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true&subnet=192.0.2.0%2F24","GET /api/summary"]
 }

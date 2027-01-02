@@ -54,7 +54,9 @@ npm ci --ignore-scripts
 npm test
 ```
 
-The tests run `app.js` in jsdom. No DINIS and no browser are necessary. jsdom is not a part of DINIS: refer to [ADR 0004](adr/0004-dashboard-v4.md).
+The tests run the scripts of the dashboard in jsdom. No DINIS and no browser are necessary. jsdom is not a part of DINIS: refer to [ADR 0004](adr/0004-dashboard-v4.md).
+
+jsdom does not run JavaScript modules. Thus `harness.js` runs them with the module `vm` of Node.js, and `npm test` sets the flag `--experimental-vm-modules` for this.
 
 - The test gives each response of `fetch` (`harness.js`).
 - The harness gives the page its clock (`Date` and the timers). The time continues only when the test calls `t.advance(ms)`. Do not use a timer of Node.js to wait in a test.
@@ -204,7 +206,7 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
     ├── network/          # CIDR parser, IP expansion, exclusion rules
     ├── pinger/           # ICMP sockets, probe engine, probe schedule for each host, UP and DOWN status
     ├── server/           # Coordinator for the engine, the discovery, and the storage. REST API, SSE, health check, metrics, CSV and configuration file.
-    │   └── web_dist/     # Built-in web dashboard. fonts/ has the fonts Inter and JetBrains Mono with their licenses (SIL Open Font License 1.1).
+    │   └── web_dist/     # Built-in web dashboard. app.js imports the modules routes.js (addresses) and search.js (search). fonts/ has the fonts Inter and JetBrains Mono with their licenses (SIL Open Font License 1.1).
     ├── store/            # Data file, state file, and fleet history file with atomic writes, lock for one process
     └── timeseries/       # Latency history in memory, rollups, outlier detection
 ```

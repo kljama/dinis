@@ -21,6 +21,8 @@ The dashboard gets the design "version 4", without its fleet map:
 
 The change is in steps. After each step, each function of the dashboard is available. The first steps move the content of the previous pages to the new pages. Subsequent steps replace this content.
 
+New code is in its own JavaScript modules, which `app.js` imports. A browser gets the URL of a module without a version. Thus DINIS tells the browser to examine these files on each load of the page.
+
 The rules for the dashboard do not change: no build step, no external resource, and the same Content Security Policy.
 
 ### jsdom, only for development
@@ -42,7 +44,8 @@ jsdom is a package of a different project. These rules keep it apart from DINIS:
 - It does not compare the other headers. It does not find a change of the requests of a function that is not in its list.
 - To run the tests, a person who changes the dashboard must have Node.js. To build DINIS, Node.js is not necessary.
 - jsdom is not a browser. It does not make a layout. It cannot show a fault of the style sheet, of the width of the screen, or of one browser. A person must examine these in a browser.
-- The job **Dashboard Tests** is not one of the mandatory checks of the branch `main`.
+- jsdom does not run JavaScript modules. The tests run them with the module `vm` of Node.js, which is experimental. A new version of Node.js can make a change of the tests necessary.
+- The job **Dashboard Tests** is one of the mandatory checks of the branch `main`.
 
 ## Alternatives
 

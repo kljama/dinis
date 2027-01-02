@@ -356,8 +356,8 @@ jobs:
         run: scripts/docker-user-test.sh
 
   # The behavior tests of the dashboard (test/ui): app.js in jsdom, with no browser and no
-  # DINIS. jsdom is a development dependency only (docs/adr/0004-dashboard-v4.md). It is not
-  # a required check.
+  # DINIS. jsdom is a development dependency only (docs/adr/0004-dashboard-v4.md). It is a
+  # required check.
   dashboard:
     name: Dashboard Tests
     runs-on: ubuntu-latest
@@ -387,7 +387,7 @@ jobs:
 
       # The result must not change with the language of the computer. Node.js reads the language
       # from these variables. The first command makes sure that it does. harness.js sets the time
-      # zone, thus a different time zone here would have no effect.
+      # zone, thus a different time zone here has no effect.
       - name: Run the Dashboard Tests with a German Locale
         working-directory: test/ui
         env:

@@ -153,7 +153,7 @@ In the dashboard, open the **Settings** page. Then use **Export** or **Import** 
 
 - The file starts with a UTF-8 byte order mark. Excel then shows special characters (for example, umlauts) correctly.
 - To get semicolons and not commas, add `?delimiter=semicolon`. Excel with a comma as the decimal separator (for example, German) uses semicolons.
-- In the dashboard, click **Export CSV** on the **Hosts** page. The dashboard selects the delimiter from the language settings of the browser.
+- In the dashboard, open **Explore**. Then click **Export CSV**. The dashboard selects the delimiter from the language settings of the browser.
 
 `POST /api/hosts/import` sets the alias and the notes of monitored hosts from a CSV file. Send the file as the request body.
 
@@ -167,7 +167,7 @@ In the dashboard, open the **Settings** page. Then use **Export** or **Import** 
 - With `?dryRun=true`, DINIS only shows the result. It does not change data.
 - The maximum file size is 16 MB.
 
-In the dashboard, click **Import CSV** on the **Hosts** page. The dashboard shows the result of a dry run first. Then you accept the import.
+In the dashboard, open **Explore**. Then click **Import CSV**. The dashboard shows the result of a dry run first. Then you accept the import.
 
 For the Compose stack, change these commands. For the changes, refer to [Address for the examples](api.md#address-for-the-examples).
 

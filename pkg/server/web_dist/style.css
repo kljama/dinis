@@ -6,16 +6,17 @@
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
-  --sunken: #f3f4f6;
-  --hover: #f3f5f8;
-  --line: #e8eaed;
+  --rail: #f6f7f8;
+  --sunken: #f0f1f3;
+  --hover: #eef2f7;
+  --line: #e2e5e9;
   --line-strong: #858d97;
   --text: #171a1e;
   --text-2: #444c56;
   --text-3: #5c6570;
   --accent: #1d5bb8;
   --accent-ink: #ffffff;
-  --accent-soft: #e6eefa;
+  --accent-soft: #e3ecfa;
   --down: #b3261e;
   --warn: #855400;
   --warn-soft: #fbf1da;
@@ -27,14 +28,16 @@
   --scrim: rgba(0, 0, 0, .45);
   --sans: 'Inter', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --rail-w: 208px; /* the navigation on the left */
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #14161a;
-    --sunken: #1f2329;
-    --hover: #1e232a;
-    --line: #272b32;
+    --rail: #191c21;
+    --sunken: #22262d;
+    --hover: #232a35;
+    --line: #2c313a;
     --line-strong: #6b7480;
     --text: #e7e9ec;
     --text-2: #bcc2ca;
@@ -60,9 +63,10 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #14161a;
-  --sunken: #1f2329;
-  --hover: #1e232a;
-  --line: #272b32;
+  --rail: #191c21;
+  --sunken: #22262d;
+  --hover: #232a35;
+  --line: #2c313a;
   --line-strong: #6b7480;
   --text: #e7e9ec;
   --text-2: #bcc2ca;
@@ -94,7 +98,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 400 15px/1.5 var(--sans);
+  font: 400 14px/1.45 var(--sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -362,74 +366,177 @@ input[type=checkbox], input[type=radio] {
   gap: 8px;
 }
 
-/* ---------- frame ---------- */
+/* ---------- frame: the rail on the left, and the page ---------- */
 
 .top {
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 20;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
-}
-
-.wrap {
-  max-width: 880px;
-  margin: 0 auto;
-  padding-left: 24px;
-  padding-right: 24px;
-}
-
-.top .wrap {
+  bottom: 0;
+  left: 0;
+  z-index: 10;
   display: flex;
-  align-items: center;
-  gap: 28px;
-  height: 56px;
+  flex-direction: column;
+  gap: 4px;
+  width: var(--rail-w);
+  padding: 14px 10px;
+  overflow-y: auto;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
 }
 
 .brand {
+  padding: 4px 10px 10px;
   font-size: 14px;
-  font-weight: 700;
-  letter-spacing: .06em;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.search-btn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin-bottom: 12px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-3);
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-btn:hover {
+  background: var(--hover);
+}
+
+.search-label {
+  margin-right: auto;
+}
+
+.search-keys {
+  white-space: nowrap;
+}
+
+kbd {
+  padding: 2px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text-3);
+  font: 500 10px/1 var(--mono);
 }
 
 .nav {
   display: flex;
-  align-self: stretch;
-  gap: 4px;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .nav a {
+  position: relative;
   display: flex;
   align-items: center;
-  padding: 0 12px;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
   color: var(--text-2);
-  font-size: 14px;
-  font-weight: 500;
+  font-weight: 550;
   text-decoration: none;
-  border-top: 2px solid transparent;
-  border-bottom: 2px solid transparent;
 }
 
 .nav a:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
 .nav a[aria-current=page] {
+  background: var(--accent-soft);
   color: var(--text);
-  border-bottom-color: var(--accent);
+  font-weight: 650;
 }
 
 .nav a:focus-visible {
   outline-offset: -3px;
 }
 
+/* Settings has changes that you did not save */
+.unsaved-dot {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 main {
-  padding-top: 40px;
-  padding-bottom: 96px;
+  margin-left: var(--rail-w);
+  padding: 22px 28px 96px;
 }
 
 main:focus {
   outline: none;
+}
+
+.page {
+  max-width: 1200px;
+}
+
+#page-settings {
+  max-width: 880px;
+}
+
+/* The two views of Explore */
+.views {
+  margin-bottom: 16px;
+}
+
+.views a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.views a + a {
+  border-left: 1px solid var(--line);
+}
+
+.views a[aria-current=page] {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.views a:focus-visible {
+  outline-offset: -3px;
+}
+
+.subnet-filter {
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--sunken);
+  overflow-wrap: anywhere;
+}
+
+/* The numbers of the status filters are for all hosts */
+.has-subnet .chip .count {
+  display: none;
 }
 
 .notice {
@@ -1181,6 +1288,90 @@ main:focus {
   color: var(--down);
 }
 
+/* ---------- search ---------- */
+
+.search-overlay {
+  align-items: flex-start;
+  padding-top: 10vh;
+}
+
+.modal.search {
+  max-width: 600px;
+  max-height: min(560px, 100%);
+}
+
+.search-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.search-head input[type=text] {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  border: 0;
+  font-size: 16px;
+}
+
+.search-head input:focus-visible {
+  outline-offset: -2px;
+}
+
+.search-status {
+  padding: 8px 18px;
+  color: var(--text-3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.search-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 6px 6px;
+}
+
+.search-list h3 {
+  padding: 8px 12px 4px;
+  font-size: 12px;
+}
+
+.search-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.search-option[aria-selected=true] {
+  background: var(--accent-soft);
+}
+
+.search-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.search-address {
+  color: var(--text-3);
+}
+
+.search-count {
+  flex: none;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.search-count.bad, .search-count.down {
+  color: var(--down);
+}
+
 /* ---------- toasts ---------- */
 
 .toasts {
@@ -1221,33 +1412,123 @@ main:focus {
 
 /* ---------- narrow screens and touch ---------- */
 
-@media (max-width: 640px) {
-  .wrap {
-    padding-left: 12px;
-    padding-right: 12px;
+/* A narrow rail: each entry has its name below its icon */
+@media (max-width: 999px) {
+  :root {
+    --rail-w: 84px;
   }
 
-  .top .wrap {
-    gap: 8px;
-    height: 52px;
+  .top {
+    padding: 12px 6px;
   }
 
-  .nav {
-    margin-left: auto;
-    gap: 0;
+  .brand {
+    padding: 4px 0 10px;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .search-btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 4px;
+    font-size: 11.5px;
+  }
+
+  .search-label {
+    margin-right: 0;
+  }
+
+  .search-keys {
+    display: none;
   }
 
   .nav a {
-    padding: 0 7px;
-    font-size: 13.5px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 56px;
+    padding: 4px;
+    font-size: 11.5px;
+  }
+
+  .unsaved-dot {
+    position: absolute;
+    top: 8px;
+    left: calc(50% + 10px); /* next to the icon */
+  }
+}
+
+/* A phone: the search at the top, the navigation in a bar at the bottom */
+@media (max-width: 640px) {
+  :root {
+    --rail-w: 0px;
+  }
+
+  .top {
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: auto;
+    padding: 6px 12px;
+    overflow: visible;
+    background: var(--bg);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .brand {
+    padding: 0;
+    font-size: 14px;
+  }
+
+  .search-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 10px;
+    min-width: 150px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+
+  .nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    flex-direction: row;
+    height: 60px;
+    padding: 4px;
+    background: var(--rail);
+    border-top: 1px solid var(--line);
+  }
+
+  .nav a {
+    flex: 1;
+    min-height: 50px;
   }
 
   main {
-    padding-top: 24px;
+    padding: 16px 12px 88px;
   }
 
   h1 {
     font-size: 21px;
+  }
+
+  /* Above the bar at the bottom */
+  .savebar {
+    bottom: 60px;
+  }
+
+  .toasts {
+    bottom: 76px;
   }
 }
 

@@ -21,6 +21,10 @@ const exclusions = async t => { await t.go('subnets'); t.click('btnOpenExclusion
 const withToken = { before: w => w.localStorage.setItem('dinis_api_token', 'secret') };
 const noSummary = { before: (w, t) => { t.rule = url => url === '/api/summary' ? { status: 503 } : null; } };
 const window_ = name => [openCard, t => t.click(`[data-window="${name}"]`)];
+const searchFor = text => async t => { t.click('btnSearch'); t.type('searchInput', text); await t.advance(300); };
+const result = i => t => t.doc.querySelectorAll('#searchList [role=option]')[i].click();
+const oneSubnet = t => { t.w.location.hash = '#/explore/subnet/192.0.2.0%2F24'; };
+const openSubnet = async t => { oneSubnet(t); await t.advance(80); };
 // The dashboard refreshes each 3 s, and it sends the requests a short time later
 const refresh = t => t.advance(4000);
 
@@ -85,6 +89,12 @@ const functions = {
   'refresh of the page Settings': [settings, refresh],
   'refresh with an open host card': [openCard, refresh],
   'refresh after a lost event': [null, async t => { t.streams.at(-1).on.desync(); await t.advance(1000); }],
+  'search subnets and hosts': [null, searchFor(' lab ')],
+  'open a subnet from the search': [searchFor('lab'), result(0)],
+  'open a host from the search': [searchFor('lab'), result(1)],
+  'open the address of a subnet': [null, oneSubnet],
+  'show all hosts after the hosts of one subnet': [openSubnet, t => t.click('#subnetFilter a')],
+  'refresh of the hosts of one subnet': [openSubnet, refresh],
 };
 
 const expected = require('./requests.expected.json');
