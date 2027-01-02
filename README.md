@@ -1,6 +1,6 @@
 # DINIS
 
-DINIS is a daemon that monitors IPv4 hosts with ICMP echo requests (ping). You give it CIDR ranges and single addresses: it finds the hosts that reply, probes them at a fixed interval, and shows which hosts are `DOWN`, and since when. It has a web dashboard, a REST API and an export to InfluxDB 3. It does not send alerts: make them from the data in InfluxDB, for example [with Grafana](docs/influxdb-grafana.md#alerts-with-grafana).
+DINIS is a daemon that monitors IPv4 hosts with ICMP echo requests (ping). You give it CIDR ranges and single addresses: it finds the hosts that reply, probes them at a fixed interval, records the latency and the packet loss, and shows which hosts are `DOWN`, and since when. It has a web dashboard, a REST API and an export to InfluxDB 3. It does not send alerts: make them from the data in InfluxDB, for example [with Grafana](docs/influxdb-grafana.md#alerts-with-grafana).
 
 ## Prerequisites
 

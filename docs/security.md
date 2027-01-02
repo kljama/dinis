@@ -40,6 +40,8 @@ If InfluxDB never had a token (`INFLUXDB3_TOKEN` was always empty), there is no 
 
 ## Change the token of your own InfluxDB
 
+These steps are for an InfluxDB 3 Core that is not the one of the Compose stack. If it operates without authentication, there is no token to change. If InfluxDB is not on the computer where you run the commands, or does not use the port 8181, add `--host <url>` to each command.
+
 1. Make a second admin token with a new name. InfluxDB shows it only one time. The old token stays valid until step 4:
    ```bash
    influxdb3 create token --admin --name <new_name> --token "<old_token>"
