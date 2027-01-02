@@ -69,7 +69,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 
 ### Added
 
-- The endpoint `GET /api/subnets` returns each configured subnet with the number of its hosts. You can search, filter, and sort this list, and it has pages. The limit for large requests is also applicable to it. With `minDown` and `minDownPercent`, it returns only the subnets with that number and that percentage of `DOWN` hosts or more. `sort=down` puts the subnet with the most `DOWN` hosts first.
+- The endpoint `GET /api/subnets` returns each configured subnet with the number of its hosts. You can filter and sort this list, find a subnet by its name or range, and read the list in pages. The limit for large requests is also applicable to it. With `minDown` and `minDownPercent`, it returns only the subnets with that number and that percentage of `DOWN` hosts or more. `sort=down` puts the subnet with the most `DOWN` hosts first.
 - `/api/subnets/matrix` has the new parameter `cidr`. With it, the endpoint returns the blocks of one subnet in pages, and the limit for large requests is applicable.
 - `/api/summary` and the event `summary_update` have the new field `maxHistoryWindowSec`. It is the longest history window of a host in seconds.
 - `/api/hosts` has the new parameter `subnet` and the new sort values `downsince-desc` and `downsince-asc`.
