@@ -71,6 +71,8 @@ async function open(opt = {}) {
   const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'http://dinis.test/' + (opt.hash || ''), runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
+  // The XSS tests count the script elements that the data makes
+  w.document.querySelectorAll('script').forEach(script => script.remove());
   opened.push(w);
   const t = { w, doc: w.document, sent: [], settings: { ...SETTINGS }, total: 120, rule: null, errors: [], streams: [], evil: false, excluded: false, history: null };
   t.advance = fakeClock(w);
