@@ -252,7 +252,7 @@ A [history window](#history-windows) of more than 2 hours with the InfluxDB expo
 - A subsequent query waits for a maximum of 10 seconds. After that, DINIS returns `503` with the header `Retry-After`. The chart of the dashboard shows the cause, and the dashboard tries again.
 - A maximum of 32 queries run or wait. For one more, DINIS returns `503` immediately.
 - For requests with the same host and window at the same time, DINIS does only one query.
-- There is no limit for each client. One client can cause all 32 queries. Then DINIS returns `503` for each request that makes one more query necessary. A request with a response from the last 60 seconds gets that response.
+- There is no limit for each client. One client can cause all 32 queries. Then DINIS returns `503` for each request that makes one more query necessary. If DINIS keeps a response for a request, the request gets that response. Refer to [Longer windows with the InfluxDB export](#longer-windows-with-the-influxdb-export).
 - When the last client of a query closes its connection, DINIS stops the query. InfluxDB 3 Core then also stops its work for this query.
 
 This limit is not sufficient in all conditions. The kernel can stop InfluxDB if one of these conditions occurs:
@@ -306,14 +306,15 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
 - The maximum window is the retention period of the database. DINIS makes a longer window shorter.
 - The response header `X-History-Window` gives the window that DINIS used, for example `168h0m0s`.
-- For these windows, DINIS reads the retention period from InfluxDB a maximum of one time each minute. It also reads the period at the first write after a start, for the log line of a database that it does not change. These rules are applicable to the maximum window:
+- For these windows, DINIS reads the retention period from InfluxDB a maximum of one time each minute. If there is a database and you set no value, it also reads the period for a log line. It does this at the first write after a start. These rules are applicable to the maximum window:
   - If the database has no retention period, the maximum is 365 days.
   - If DINIS cannot read the period, or if there is no database, the maximum is the value of `INFLUXDB3_RETENTION_DAYS` (or `-influxdb-retention-days`). Without a value, or with a value of `0` or less, it is 365 days.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
 - The first point and the last point have `"partial": true`. They contain only a part of their period.
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all probes with a reply in the point.
 - `jitterMs` is the mean difference between two probes with a reply in sequence. The first probe with a reply in the window has no previous probe.
-- DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
+- DINIS keeps a response with the status `200` for a maximum of 60 seconds. While DINIS keeps it, a request with the same host and window gets the same response.
+- DINIS keeps a maximum of 512 of these responses. Before it keeps one more, it removes all 512.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
 - The queries in InfluxDB have a limit. If there are too many of them at the same time, DINIS returns `503`. Refer to [History queries of InfluxDB](#history-queries-of-influxdb).
 

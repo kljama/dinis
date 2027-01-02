@@ -46,10 +46,10 @@ Before DINIS writes the first point, it does the setup of the database. The rete
 - If there is no database, DINIS makes it with this retention period. Without a value, the period is 7 days.
 - If there is a database and you set a value of more than `0`, DINIS changes its retention period to this value. InfluxDB then deletes the data that is not in the retention period.
 - If there is a database and you set no value, DINIS does not change its retention period. An empty variable is not a value. The log has a line about this. If the database has no retention period and DINIS can read this, the line tells you that InfluxDB keeps all data. It also tells you how to set a period.
-- If InfluxDB is not available, DINIS keeps the points in its buffer and tries again at the next batch. If there is a setup, DINIS sends no point before the setup is complete.
+- If InfluxDB is not available, DINIS keeps the points in its buffer and tries again at the next batch. If there is a setup, DINIS sends no point before it completes the setup.
 - If InfluxDB rejects the retention period, DINIS writes a warning to the log. Then DINIS writes the points, and the database keeps its retention period. For example, some previous InfluxDB versions cannot change the retention period of a database.
 - If the value is `0` or less, DINIS does not change the database. If InfluxDB makes the database at the first write, InfluxDB does not delete the data.
-- After the setup is complete, DINIS does not do it again before its next start. If you delete the database while DINIS operates, InfluxDB makes it again at the next write, without a retention period. With a value of more than `0`, DINIS sets the period at its next start. Without such a value, the database continues to have no period.
+- After DINIS completes the setup, it does not do it again before its next start. If you delete the database while DINIS operates, InfluxDB makes it again at the next write, without a retention period. With a value of more than `0`, DINIS sets the period at its next start. Without such a value, the database continues to have no period.
 
 In the Compose stack, change the value in `.env`. Then enter `docker compose up -d`. The command `docker compose restart` does not read `.env` again.
 
