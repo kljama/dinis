@@ -4,7 +4,7 @@ This manual is for a person who changes the code of DINIS. Back to the [README](
 
 ## Requirements
 
-Linux, `git` and Go (refer to [Prerequisites](../README.md#prerequisites) in the README). The test scripts for Docker also need Docker, Docker Compose and `jq`. DINIS uses only the standard library of Go.
+You must have Linux, `git`, and Go (refer to [Prerequisites](../README.md#prerequisites) in the README). For the Docker test scripts, you must also have Docker, Docker Compose, and `jq`. DINIS uses only the standard library of Go.
 
 ## Build
 
@@ -13,7 +13,7 @@ go build -o dinis .
 docker build -t dinis .
 ```
 
-To run your changes in the Compose stack, use `docker compose up -d --build`.
+To use your changes in the Compose stack, enter `docker compose up -d --build`.
 
 ## Tests
 
@@ -26,22 +26,23 @@ go tool -modfile=tools/go.mod govulncheck ./...
 ```
 
 - `gofmt -l .` must show no file.
-- `go test` includes `scripts/doccheck`: it fails if a relative link or an anchor in a Markdown file has no target.
+- `go test` includes `scripts/doccheck`. It gives a failure if a relative link or an anchor in a Markdown file has no target.
+- `go test` also includes `scripts/stecheck`. Refer to [Documentation language](#documentation-language).
 - The two `go tool` commands download the tools the first time.
 
-Some tests need more than `go test`:
+**CAUTION:** Use `verify_e2e.py` only on a test installation. It changes the configuration of the DINIS that it examines, and does not restore it.
 
-| Command | What it tests | It needs |
+For some tests, `go test` is not sufficient:
+
+| Command | Subject of the test | Requirements |
 |---|---|---|
-| `scripts/netns-test.sh` | The probe engine with real ICMP sockets | `unshare`, `ip`, and a permission to make user namespaces |
+| `scripts/netns-test.sh` | The probe engine with ICMP sockets of the Linux kernel | `unshare`, `ip`, and a permission to make user namespaces |
 | `scripts/nginx-headers-test.sh` | The headers and the access log of Nginx | Docker |
 | `scripts/influxdb3-start-test.sh` | The start script of InfluxDB | Docker |
 | `scripts/influxdb3-token-test.sh` | The admin tokens of InfluxDB | Docker |
 | `scripts/docker-health-test.sh <image>` | The health check of the DINIS image | Docker |
-| `scripts/docker-user-test.sh` | The user of the DINIS container, and an update from a version that ran as root | Docker |
-| `python3 verify_e2e.py` | The API of a DINIS that runs | Python 3. The variables are in the first lines of the script. It sends no API token. |
-
-**CAUTION:** `verify_e2e.py` changes the configuration of the DINIS that it tests, and does not restore it. Use it only on a test installation.
+| `scripts/docker-user-test.sh` | The user of the DINIS container, and an update from a version that operated as root | Docker |
+| `python3 verify_e2e.py` | The API of a DINIS that operates | Python 3. The variables are in the first lines of the script. It sends no API token. |
 
 ## Benchmarks
 
@@ -49,12 +50,96 @@ Some tests need more than `go test`:
 scripts/bench-compare.sh origin/main
 ```
 
-This compares the benchmarks of `origin/main` and of your last commit, and fails on a regression. Refer to [ADR 0001](adr/0001-performance-benchmarks.md).
+This compares the benchmarks of `origin/main` and of your last commit, and gives a failure on a regression. Refer to [ADR 0001](adr/0001-performance-benchmarks.md).
 
 ## Rules that CI checks
 
 - The README has the Go version of the `go` line of `go.mod`.
-- The first section of `CHANGELOG.md` is the version in `main.go`. With a version that ends with `-dev`, its name is `Unreleased`.
+- The first section of `CHANGELOG.md` is the version in `main.go`. With a version that has `-dev` at the end, its name is `Unreleased`.
+
+## Documentation language
+
+All documentation must be in ASD-STE100 Simplified Technical English (STE). This rule is applicable to all Markdown files. In `CHANGELOG.md`, it is not applicable to the sections of released versions, which do not change.
+
+We use Issue 9 of the standard (January 2025). You can get a free copy from the [official website](https://www.asd-ste100.org). The copy has the rules and the dictionary. Do not use your memory. Find each word in the dictionary.
+
+### Checks of the program
+
+The test in `scripts/stecheck` does these checks:
+
+- A procedural sentence has a maximum of 20 words. A sentence is procedural if one of these conditions occurs:
+  - It is a part of a numbered step, also after a code block.
+  - It is in a `CAUTION` or a `WARNING`.
+  - It has one of the usual instruction verbs at its start or after a condition.
+- A descriptive sentence has a maximum of 25 words.
+- A paragraph or a list item has a maximum of 6 sentences.
+- There are no contractions and no semicolons.
+- No word is on the list of words that are not approved. The list is not the full dictionary.
+- "work", "test", "end", and "restart" are not verbs. The program finds only the usual constructions.
+- A word with "-ing" at the end is permitted only if it is on the list of the program.
+- There is no perfect tense after "has", "have", or "had".
+- There is no passive voice with "by" and an agent.
+
+The program does not read code blocks, code spans, HTML comments, link targets, and quoted text. A code block has fences or an indent.
+
+If a check gives a problem for a correct text, change the list in `scripts/stecheck`. Then give the cause in the pull request. Add a word to that list only after you find its "not approved" entry in the dictionary.
+
+### Checks by a person
+
+A test without a failure does not show that a text is in STE. A person must do these checks:
+
+- Each word has its "approved meaning" and part of speech of the dictionary, or it is a technical noun or verb.
+- Each thing has only one term.
+- No noun cluster has more than three words.
+- A procedure uses the imperative, and each sentence has only one instruction.
+- A description does not use the imperative, and uses the passive voice only if the agent is unknown.
+- A paragraph has only one topic.
+- Articles are there where they are necessary.
+- A `WARNING` is for a risk of injury, and a `CAUTION` is for a risk of damage. Each one starts with a command or a condition, is before its step, and gives the risk.
+- A note gives information only.
+- "as" is not a conjunction.
+- Each sentence is correct for the software.
+
+### Term list
+
+Use these technical nouns (rule 1.5) for these things. Use only one term for each thing.
+
+| Technical noun | Description |
+|---|---|
+| host | A device that has an IPv4 address and that DINIS monitors. |
+| target | A CIDR range or a single address that you give to DINIS. |
+| probe | One ICMP echo request that DINIS sends to a host. |
+| reply | The ICMP echo reply to a probe. |
+| request, response | An HTTP request, and the HTTP message that the server sends back. |
+| sweep | A discovery sweep: one probe run through the addresses of the targets. |
+| status | The value `UP`, `DOWN`, `PENDING`, or `EXCLUDED` of a host. |
+| outage | The time during which a host is `DOWN`. |
+| data file, state file, alert file, lock file | The files of DINIS in the data directory. |
+| settings | The runtime values that `/api/settings` gives. |
+| configuration | The CIDRs, the exclusion rules, and the settings. |
+| exclusion rule | An address or a range to which DINIS sends no probes. |
+| stack | The containers and the network of `docker-compose.yml`. |
+| export | The data that DINIS writes to InfluxDB or to a file. |
+| monitoring | The probes that DINIS sends to a host at its interval, and their results. |
+| intentional regression | A change that makes the code slower or larger, and that you want. |
+| run | One operation of a script, a CI job, or a benchmark. |
+| failure | A performance error, or a loss of serviceability. |
+| size | The quantity of bytes of a file or a request. |
+| exclusion reason | The field `reason` of an exclusion rule. |
+
+Other technical nouns of this project are the names of products, protocols, file formats, and parts of the user interface. Examples are container, image, volume, token, dashboard, endpoint, latency, packet loss, benchmark, and pull request.
+
+Use these technical verbs (rule 1.12, computer processes and applications) only for computer operations:
+
+- Build, configure, run (a script, a command, or a query)
+- Install, load, update, upgrade, download
+- Click, type, press, enter, select, filter, sort, delete, save, copy
+- Import, export, back up, restore
+- Listen, connect, trust, reply, probe, ping, monitor
+- Enroll, un-enroll, promote, exclude, acknowledge, resolve
+- Enable, disable, return (an HTTP status or data)
+- Fire (an alert rule), skip (a benchmark)
+- Commit, merge, push, pull, rename.
 
 ## Decisions
 
@@ -78,7 +163,7 @@ This compares the benchmarks of `origin/main` and of your last commit, and fails
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
 ├── data/                 # Default directory for the data file and the state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
-├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits). doccheck/ checks the links of the Markdown files.
+├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits). doccheck/ checks the links of the Markdown files. stecheck/ checks them for some rules of ASD-STE100.
 ├── docs/                 # The manuals. adr/ has the decisions about the project, with their reasons.
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
 ├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test, benchmarks of a pull request against its base. go-line.yml opens a pull request if the oldest permitted Go release has a vulnerability.
