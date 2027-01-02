@@ -1,11 +1,16 @@
 // The requests to DINIS of the start, of the functions and of the automatic refresh of the
 // dashboard. A change of the layout must not change them. The test compares all requests of one
 // action, in their sequence: an extra, doubled, absent or changed request is a failure.
-// Headers other than the API token are not compared. A function that has no entry here has no
-// protection from such a change.
+// Limits: the test sees only the requests of the SETTLE_MS after the start and after each
+// action. Headers other than the API token are not compared. A function that has no entry here
+// has no protection from such a change.
 'use strict';
 
 const { open, ui } = require('./harness');
+
+// The dashboard sends the requests of a refresh 1000 ms after it schedules them. The test waits
+// longer than that, but the total stays below the first automatic refresh, at 3000 ms.
+const SETTLE_MS = 1200;
 
 const hosts = t => t.go('hosts');
 const subnets = t => t.go('subnets');
@@ -90,12 +95,12 @@ const compare = (name, got) => [JSON.stringify(got) === JSON.stringify(expected[
 const requests = (t, sent = 0, streams = 0) => [...t.sent.slice(sent).map(line), ...t.streams.slice(streams).map(s => `STREAM ${s.url}`)];
 
 ui('request: the start of the dashboard', async () => {
-  const t = await open(); await t.start();
+  const t = await open(); await t.start(); await t.advance(SETTLE_MS);
   return compare('start', requests(t));
 });
 
 ui('request: the start with an API token', async () => {
-  const t = await open(withToken); await t.start();
+  const t = await open(withToken); await t.start(); await t.advance(SETTLE_MS);
   return compare('start with a token', requests(t));
 });
 
@@ -107,7 +112,7 @@ for (const [name, [first, action, options]] of Object.entries(functions)) {
     await t.advance(80);
     const sent = t.sent.length, streams = t.streams.length;
     await action(t);
-    await t.advance(150);
+    await t.advance(SETTLE_MS);
     return compare(name, requests(t, sent, streams));
   });
 }

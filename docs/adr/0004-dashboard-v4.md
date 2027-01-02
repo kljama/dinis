@@ -38,6 +38,7 @@ jsdom is a package of a different project. These rules keep it apart from DINIS:
 
 - If a change of the dashboard causes a failure of a behavior test, CI shows it.
 - `requests.test.js` has a list of functions. It examines the requests of the start, of these functions and of the automatic refresh. It compares the method, the URL, the body, the API token and the sequence. A missing, changed or added request there is a failure.
+- The test waits only 1.2 s after the start and after each action. It does not find a request that the dashboard sends after this time.
 - It does not compare the other headers. It does not find a change of the requests of a function that is not in its list.
 - To run the tests, a person who changes the dashboard must have Node.js. To build DINIS, Node.js is not necessary.
 - jsdom is not a browser. It does not make a layout. It cannot show a fault of the style sheet, of the width of the screen, or of one browser. A person must examine these in a browser.

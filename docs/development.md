@@ -57,7 +57,7 @@ npm test
 The tests run `app.js` in jsdom. No DINIS and no browser are necessary. jsdom is not a part of DINIS: refer to [ADR 0004](adr/0004-dashboard-v4.md).
 
 - The test gives each response of `fetch` (`harness.js`).
-- The harness gives the page its clock (`Date` and the timers). The time goes on only when the test calls `t.advance(ms)`. Do not use a timer of Node.js to wait in a test.
+- The harness gives the page its clock (`Date` and the timers). The time continues only when the test calls `t.advance(ms)`. Do not use a timer of Node.js to wait in a test.
 - The page has the language `en-US` and the time zone UTC, not those of your computer. For a different language, use `open({ locale: 'de-DE' })`. CI also runs the tests with a German locale.
 - `requests.expected.json` has the requests of each test in `requests.test.js`. Change it only for an intentional change of a request. A failure of such a test shows the new requests after the word `GOT`.
 
