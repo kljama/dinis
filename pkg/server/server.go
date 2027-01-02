@@ -119,6 +119,9 @@ type Coordinator struct {
 	retentionDays int
 	histMu        sync.Mutex
 	histCache     map[string]cachedHistory
+	histCalls     map[string]*historyCall // queries that wait or run
+	histSlots     chan struct{}           // one value for each query that runs
+	histWait      time.Duration           // historyQueryWait; shorter in tests
 
 	startedAt time.Time
 }
@@ -155,6 +158,9 @@ func NewCoordinator(st *store.Store) *Coordinator {
 		snapCache:     make(map[string]cachedSnapshot),
 		snapFlight:    make(map[string]*snapCall),
 		histCache:     make(map[string]cachedHistory),
+		histCalls:     make(map[string]*historyCall),
+		histSlots:     make(chan struct{}, historyMaxQueries),
+		histWait:      historyQueryWait,
 		discPending:   make(map[string]bool),
 		discoveryStatus: DiscoveryStatus{
 			IntervalMin: settings.DiscoveryIntervalMin,
