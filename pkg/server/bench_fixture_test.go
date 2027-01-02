@@ -33,8 +33,8 @@ func TestBenchmarkFixtureHasStatesAndHistory(t *testing.T) {
 			if len(h.LatencyHistory) != size {
 				t.Fatalf("%s: %s is %s and has %d values of latency history", url, h.IP, h.Status, len(h.LatencyHistory))
 			}
-			if h.AlertActive != (h.Status == pinger.StatusDown) {
-				t.Fatalf("%s: %s is %s, alert %t", url, h.IP, h.Status, h.AlertActive)
+			if (h.DownSince != nil) != (h.Status == pinger.StatusDown) {
+				t.Fatalf("%s: %s is %s, downSince %v", url, h.IP, h.Status, h.DownSince)
 			}
 		}
 		return states
@@ -47,8 +47,8 @@ func TestBenchmarkFixtureHasStatesAndHistory(t *testing.T) {
 	if len(all) != 1000 || states[pinger.StatusPending] != 0 || states[pinger.StatusUp] < 900 || down < 40 {
 		t.Errorf("%d hosts: %v", len(all), states)
 	}
-	if active := len(c.alerts.GetActiveAlerts()); active != down {
-		t.Errorf("%d active alerts for %d hosts that are DOWN", active, down)
+	if since := len(c.pinger.DownSince()); since != down {
+		t.Errorf("%d start times of outages for %d hosts that are DOWN", since, down)
 	}
 	var page struct {
 		Hosts []*pinger.HostState `json:"hosts"`
@@ -59,11 +59,11 @@ func TestBenchmarkFixtureHasStatesAndHistory(t *testing.T) {
 		t.Errorf("%d hosts on the page", len(page.Hosts))
 	}
 
-	// A rebuild keeps the states, the history and the alerts
+	// A rebuild keeps the states, the history and the start times of the outages
 	c.RebuildTargetList()
 	all = nil
 	get("/api/hosts", &all)
-	if states := check("after a rebuild", all); states[pinger.StatusDown] != down || len(c.alerts.GetActiveAlerts()) != down {
-		t.Errorf("after a rebuild: %v, %d active alerts", states, len(c.alerts.GetActiveAlerts()))
+	if states := check("after a rebuild", all); states[pinger.StatusDown] != down || len(c.pinger.DownSince()) != down {
+		t.Errorf("after a rebuild: %v, %d start times of outages", states, len(c.pinger.DownSince()))
 	}
 }

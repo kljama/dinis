@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -484,7 +485,7 @@ func TestLoadOlderFileGetsDefaultsForNewSettings(t *testing.T) {
 	}
 }
 
-func TestAlertStateFile(t *testing.T) {
+func TestDownStateFile(t *testing.T) {
 	dir := t.TempDir()
 	st, err := NewStore(filepath.Join(dir, "dinis.json"))
 	if err != nil {
@@ -492,19 +493,79 @@ func TestAlertStateFile(t *testing.T) {
 	}
 	defer st.Close()
 
-	if want := filepath.Join(dir, "dinis.alerts.json"); st.AlertStatePath() != want {
-		t.Errorf("expected alert state path %s, got %s", want, st.AlertStatePath())
+	if want := filepath.Join(dir, "dinis.state.json"); st.DownStatePath() != want {
+		t.Errorf("expected state path %s, got %s", want, st.DownStatePath())
 	}
-
-	var v map[string]int
-	if ok, err := st.LoadAlertState(&v); err != nil || ok {
-		t.Fatalf("expected no saved state yet, got ok=%v err=%v", ok, err)
+	if down, found, err := st.LoadDownState(); err != nil || found || len(down) != 0 {
+		t.Fatalf("no state file: got %v found=%v err=%v", down, found, err)
 	}
-	if err := st.SaveAlertState(map[string]int{"active": 2}); err != nil {
+	since := time.Date(2026, 12, 30, 8, 15, 0, 123456789, time.UTC)
+	if err := st.SaveDownState(map[string]time.Time{"192.0.2.5": since}); err != nil {
 		t.Fatalf("save failed: %v", err)
 	}
-	if ok, err := st.LoadAlertState(&v); err != nil || !ok || v["active"] != 2 {
-		t.Fatalf("expected saved state back, got ok=%v err=%v v=%v", ok, err, v)
+	raw, err := os.ReadFile(st.DownStatePath())
+	if want := `{"downSince":{"192.0.2.5":"2026-12-30T08:15:00.123456789Z"}}`; err != nil || string(raw) != want {
+		t.Errorf("state file %s (%v), expected %s", raw, err, want)
+	}
+	down, found, err := st.LoadDownState()
+	if err != nil || !found || len(down) != 1 || !down["192.0.2.5"].Equal(since) {
+		t.Fatalf("expected the saved state, got %v found=%v err=%v", down, found, err)
+	}
+
+	// A file that DINIS cannot read is found, so DINIS does not read the alert file of 1.x
+	if err := os.WriteFile(st.DownStatePath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if down, found, err := st.LoadDownState(); err == nil || !found || len(down) != 0 {
+		t.Fatalf("broken state file: got %v found=%v err=%v", down, found, err)
+	}
+}
+
+func TestLoadDownStateOfVersion1(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(filepath.Join(dir, "dinis.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if down, err := st.LoadDownStateOfVersion1(); err != nil || len(down) != 0 {
+		t.Fatalf("no alert file: got %v, %v", down, err)
+	}
+
+	path := filepath.Join(dir, "dinis.alerts.json")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the active alerts. An entry with no address or no start gives nothing.
+	write(`{"active": [{"ip": "192.0.2.5", "startedAt": "2026-12-30T08:15:00Z"},
+		{"ip": "", "startedAt": "2026-12-30T08:15:00Z"}, {"ip": "192.0.2.6"}],
+		"history": [{"ip": "192.0.2.7", "startedAt": "2026-12-30T08:15:00Z"}]}`)
+	down, err := st.LoadDownStateOfVersion1()
+	if err != nil || len(down) != 1 || !down["192.0.2.5"].Equal(time.Date(2026, 12, 30, 8, 15, 0, 0, time.UTC)) {
+		t.Errorf("got %v, %v", down, err)
+	}
+
+	// The limit of the size: a sparse file, so the test writes nothing
+	write(`{"active": []}`)
+	if err := os.Truncate(path, maxOldAlertFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LoadDownStateOfVersion1(); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("a file over the limit: %v", err)
+	}
+
+	// A named pipe with no writer must not block
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LoadDownStateOfVersion1(); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("a named pipe: %v", err)
 	}
 }
 

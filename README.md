@@ -7,8 +7,10 @@ You give DINIS IPv4 CIDR ranges and single IPv4 addresses. DINIS then does these
 - It finds the hosts that send an echo reply.
 - It probes these hosts at a fixed interval.
 - It records the latency and the packet loss of each host.
-- It starts an alert when a host does not reply.
+- It sets the status of a host to `DOWN` when the host does not reply.
 - It can export each probe result to InfluxDB 3.
+
+DINIS does not send alerts. Make them from the data in InfluxDB, for example with Grafana. Refer to [Alerts with Grafana](#alerts-with-grafana).
 
 ## How DINIS operates
 
@@ -33,7 +35,7 @@ Rules for discovery sweeps:
 
 ### Monitored hosts
 
-DINIS does not remove a host that does not reply. The status of the host changes to `DOWN`, and DINIS starts an alert.
+DINIS does not remove a host that does not reply. The status of the host changes to `DOWN`.
 
 DINIS stops the probes to a host after one of these actions:
 
@@ -56,7 +58,7 @@ DINIS calculates the time slot from the IP address. Adjacent addresses get time 
 - A new host has the status `PENDING`. After the first reply, the status changes to `UP`.
 - After `failThreshold` failed probes in sequence, the status changes to `DOWN`. The default is 2.
 - After a failed probe, DINIS probes the host again after `confirmProbeSec` seconds, not at its next time slot. The default is 10 seconds. DINIS continues until the host replies or its status is `DOWN`. Then the host goes back to its time slot. With the default settings, the status changes to `DOWN` approximately 10 to 70 seconds after an outage starts. This rule applies only if the interval is longer than `confirmProbeSec`. To probe only at the time slots, set `confirmProbeSec` to `0`.
-- After `recoveryThreshold` replies in sequence, a `DOWN` host changes to `UP`. The default is 2. Thus a host with intermittent packet loss does not start a new alert for each lost probe.
+- After `recoveryThreshold` replies in sequence, a `DOWN` host changes to `UP`. The default is 2. Thus a host with intermittent packet loss does not start a new outage with each reply and lost probe.
 - After a restart, DINIS probes each host within its normal interval. This also applies to a host that was `DOWN`.
 - The timeout of a scheduled probe is `timeoutMs`, but a maximum of 90 % of the probe interval of the host. For example, at an interval of 1 second, the timeout is a maximum of 900 ms. DINIS sends the next probe to a host only after the last probe ended. With a longer timeout, a host that does not reply would miss time slots, and an outage would have fewer failed probes than successful probes in the same time. A reply that comes after the timeout counts as packet loss. A manual probe uses the full `timeoutMs`.
 - The statistics of a host contain only the scheduled probes: the packet loss, the minimum, average and maximum latency, and the latency history. A manual probe (`POST /api/hosts/{ip}/ping`) changes only the status and the current latency.
@@ -69,7 +71,7 @@ DINIS sends all probes through one ICMP socket. One reader receives all replies.
 
 - Each sample in the history and in the InfluxDB export has the time when DINIS sent the probe. This also applies to a probe that timed out. Thus the samples of a host are on its time slots, and an outage does not start or end late by the timeout. DINIS writes a failed sample when its timeout ends, thus the sample arrives in InfluxDB up to `timeoutMs` after its timestamp.
 - The round-trip time starts immediately before DINIS sends the request. It ends at the time when the Linux kernel received the reply. Thus a busy DINIS process does not increase the measured latency.
-- If a router or the kernel reports that the host cannot be reached (ICMP Destination Unreachable or Time Exceeded), the probe fails immediately. The reason shows in the last error of the host and in its alert.
+- If a router or the kernel reports that the host cannot be reached (ICMP Destination Unreachable or Time Exceeded), the probe fails immediately. The reason shows in the last error of the host and in the dashboard.
 - If a probe fails because of the DINIS system (for example, no free buffer space, or a local firewall rule), DINIS does not count it as packet loss, and the status of the host does not change. DINIS logs these errors a maximum of one time each minute. The metric `dinis_probe_local_errors_total` counts them.
 
 ### Probe capacity during outages
@@ -80,23 +82,15 @@ With the default settings (1000 workers, a timeout of 1000 ms, an interval of 60
 
 By default, DINIS probes `DOWN` hosts at their normal interval. Thus DINIS finds a recovery within one interval, and the probe data in InfluxDB has no gaps during an outage.
 
-Optional back-off: if you set `downProbeIntervalSec` to a value that is longer than the normal interval, DINIS probes a host that is `DOWN` for more than `downProbeIntervalSec` seconds (and whose last probe failed) only each `downProbeIntervalSec` seconds. This saves probes during long outages. But DINIS finds a recovery up to `downProbeIntervalSec` seconds late, so outages in the alerts and in InfluxDB are longer than the real outages. Use it only if more hosts fail at the same time than the workers can probe.
+Optional back-off: if you set `downProbeIntervalSec` to a value that is longer than the normal interval, DINIS probes a host that is `DOWN` for more than `downProbeIntervalSec` seconds (and whose last probe failed) only each `downProbeIntervalSec` seconds. This saves probes during long outages. But DINIS finds a recovery up to `downProbeIntervalSec` seconds late, so outages in DINIS and in InfluxDB are longer than the real outages. The [query for alerts](#alerts-with-grafana) also needs a longer time range then. Use it only if more hosts fail at the same time than the workers can probe.
 
 Versions before data file version 2 had a default of 300 seconds. When DINIS loads an older data file that still has 300, it sets the value to `0`. Other values do not change. The import of an older [configuration file](#configuration-file) does the same.
 
-### Alerts
+### Outages
 
-When the status of a host changes to `DOWN`, DINIS starts an alert. When the status changes to `UP` again, DINIS resolves the alert automatically. An operator can acknowledge an alert with a name and a note.
+A host with the status `DOWN` has the field `downSince` in the API: the time when its status changed to `DOWN`. The dashboard shows this time. The field stays until the host is `UP` again, or until DINIS excludes the host or stops its monitoring.
 
-DINIS also closes the alert of a host when it stops the monitoring of the host. The field `resolveReason` of a resolved alert gives the reason:
-
-| `resolveReason` | Reason |
-|---|---|
-| `recovered` | The host replies again. |
-| `excluded` | An exclusion rule now applies to the host. |
-| `removed` | DINIS does not monitor the host now. For example, you deleted or disabled its CIDR, or you un-enrolled the host. |
-
-DINIS shows the alerts only in the dashboard. DINIS does not send email, webhook messages, or other notifications.
+DINIS does not keep a history of outages, and it does not send email, webhook messages, or other notifications. The InfluxDB export has each probe result. Refer to [Alerts with Grafana](#alerts-with-grafana).
 
 ### Data storage
 
@@ -104,12 +98,21 @@ DINIS keeps its data in these locations:
 
 - **Data file.** This JSON file contains the CIDRs, the exclusion rules, the discovered hosts, the host aliases and notes, and the settings. It also contains the time of the last reply of each host. DINIS saves these times each 5 minutes and when it stops. Thus, after a restart, DINIS shows when each host replied last.
 
-  If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). DINIS writes the request and the full error to its log. If more such requests come, DINIS does not write a line for each one: it writes one line each minute, with the number of these requests and with the last one. It does the same if it cannot write the alert state file. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
-- **Alert state file.** This file is in the same directory as the data file. Its name is the name of the data file with `.alerts.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.alerts.json`. The file contains:
-  - The active alerts and their acknowledgements.
-  - The last 500 resolved alerts. Each host has a maximum of 20 of these alerts. Thus a host with frequent outages cannot remove the alerts of all other hosts from the history.
+  If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). DINIS writes the request and the full error to its log. If more such requests come, DINIS does not write a line for each one: it writes one line each minute, with the number of these requests and with the last one. It does the same if it cannot write the state file. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
+- **State file.** This file is in the same directory as the data file. Its name is the name of the data file with `.state.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.state.json`. The file contains the IP address and `downSince` of each `DOWN` host. DINIS saves this file each 5 seconds while the `DOWN` hosts change, and when it stops. A host that is `UP` again, that is excluded, or that DINIS does not monitor now leaves the file.
 
-  DINIS saves this file each 5 seconds while alerts change. DINIS also saves the file when it stops.
+  After an update from DINIS 1.x, there is no state file. DINIS then takes the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It never changes or deletes that file, so you can go back to 1.x. If DINIS cannot read the file, it writes a warning to the log and starts without these times.
+
+  DINIS reads an alert file of at most 64 MiB (67,108,864 bytes). The file has the notes of the acknowledgements, so it can be large. With notes of 2000 letters, about 29,000 active alerts reach the limit. With notes of 2000 `<` characters, about 5,400 do. The file also has the history of alerts, so it reaches the limit with somewhat fewer active alerts. If the file is larger, DINIS writes a warning to the log and starts without the old start times, and the `DOWN` hosts get new ones. DINIS does not change the alert file.
+
+  DINIS writes the state file also after such a warning. Thus a later start does not read the alert file again. If you can correct the cause without a change of the content of the file, for example its permission, you can try again:
+
+  1. Correct the cause that the warning names.
+  2. Stop DINIS.
+  3. Delete the state file.
+  4. Start DINIS.
+
+  This deletes the start times that DINIS recorded since the update. A `DOWN` host that is not in the alert file starts as `PENDING`, and gets a new, later start time. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies now. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
 - **Memory.** DINIS keeps a latency history in memory. After a restart, this history is empty. For each host, the history contains:
   - The last 128 raw samples.
   - 1-minute rollups for 2 hours.
@@ -122,14 +125,14 @@ DINIS keeps its data in these locations:
   The history of one host uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it. For the default `maxMetricHosts` of 10,000 hosts, this is approximately 90 MB or 430 MB. At the start and when you change `maxMetricHosts`, DINIS writes an estimate to the log.
 - **Lock file.** The file `<data file>.lock` makes sure that only one DINIS process uses a data file.
 
-After a restart, each active alert keeps its ID, its start time, and its acknowledgement. A host with an active alert starts with the status `DOWN`. All other hosts start with the status `PENDING`.
+After a restart, a host that is in the state file starts with the status `DOWN` and its `downSince`. It stays `DOWN` until the probes show a different status. All other hosts that DINIS probes start with the status `PENDING`.
 
 ### Limits
 
-- DINIS monitors only IPv4 addresses. It refuses an IPv6 address or range as a target. Earlier versions accepted a single IPv6 address, but each probe failed, and DINIS showed the host as `DOWN`. At the start, DINIS removes all saved IPv6 targets, also disabled and excluded ones, and closes their alerts. The log has a line for each target, with the description of a CIDR entry. The exclusion rules, the aliases and the notes stay. A configuration file with an IPv6 target from an earlier version is not valid: delete the entry from the file before the import.
+- DINIS monitors only IPv4 addresses. It refuses an IPv6 address or range as a target. Earlier versions accepted a single IPv6 address, but each probe failed, and DINIS showed the host as `DOWN`. At the start, DINIS removes all saved IPv6 targets, also disabled and excluded ones, and they are not `DOWN` after that. The log has a line for each target, with the description of a CIDR entry. The exclusion rules, the aliases and the notes stay. A configuration file with an IPv6 target from an earlier version is not valid: delete the entry from the file before the import.
 - A CIDR entry can contain a maximum of a /16 range (65,536 addresses). DINIS rejects larger ranges. For a larger range, add more than one CIDR entry.
 - When DINIS starts without a data file, it adds three targets: `127.0.0.1`, `1.1.1.1`, and `8.8.8.8`. The last two targets are public DNS resolvers. To stop the pings to them, delete their CIDR entries.
-- DINIS keeps the latency history for a maximum of `maxMetricHosts` hosts. The default is 10,000. DINIS also probes the other hosts and starts alerts for them. But these hosts have no history charts. Each host with a history uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it.
+- DINIS keeps the latency history for a maximum of `maxMetricHosts` hosts. The default is 10,000. DINIS also probes the other hosts. But these hosts have no history charts. Each host with a history uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it.
 
 ## Prerequisites
 
@@ -208,7 +211,7 @@ The stack has four containers and two start jobs:
 - `.env.example` contains a placeholder token (`apiv3_dinis_secret_token`). Replace this token with a new secret value before the first start. After the first start, refer to [Change the InfluxDB token](#change-the-influxdb-token).
 - InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
-- When DINIS stops, it has 30 seconds to save the alerts and to send the last points to InfluxDB.
+- When DINIS stops, it has 30 seconds to save its data and to send the last points to InfluxDB.
 - If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`. Without this entry, DINIS also sends the InfluxDB token to the proxy: if you do not trust the proxy, [change the token](#change-the-influxdb-token) after you correct `noProxy`. After the change of `noProxy`, make the containers again with `docker compose up -d --force-recreate`: a restart is not sufficient.
 - Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, the Go image of the build is too old. Docker can have it from an earlier build: get the new images and build again with `docker compose build --pull`, then run `docker compose up -d`. If the message comes again, the registry that your Docker uses (for example a mirror) does not have the new Go image yet.
 
@@ -416,7 +419,7 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 |---|---|---|
 | `GET` | `/health`, `/api/health` | Health check. It does not use authentication. It returns `200` for the status `ok` or `degraded`, and `503` for `fail`. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/metrics` | Metrics in the Prometheus text format. If you set a token, the request must contain it. Refer to [Health check and metrics](#health-check-and-metrics). |
-| `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the number of alerts, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
+| `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
 | `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, add a ticket with `?ticket=`. |
 | `POST` | `/api/stream/ticket` | Gives a ticket for one stream connection. You can use the ticket for 30 seconds. The request must contain the API token header. |
 | `GET` | `/api/cidrs` | Returns the configured CIDRs. |
@@ -439,10 +442,6 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | `GET` | `/api/exclusions` | Returns the exclusion rules. |
 | `POST` | `/api/exclusions` | Adds an exclusion rule, or replaces the rule with the same text. Fields: `rule` (IP or CIDR), `reason`, `enabled`. |
 | `DELETE` | `/api/exclusions` | Deletes an exclusion rule (`?rule=...` or JSON body). If no rule has this text, DINIS returns `404`. |
-| `GET` | `/api/alerts` | Returns the active alerts, the newest alert first. |
-| `POST` | `/api/alerts/acknowledge` | Acknowledges one alert. Fields: `ip` or `id`, and `ackBy` and `note`. |
-| `POST` | `/api/alerts/acknowledge-all` | Acknowledges all active alerts. Fields: `ackBy`, `note`. The body is optional. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and acknowledges nothing. |
-| `GET` | `/api/alerts/history` | Returns the resolved alerts, the last alert first (`?limit=100`, maximum 500). The field `resolveReason` gives the reason. Refer to [Alerts](#alerts). |
 | `GET`, `PUT`, `POST` | `/api/settings` | Reads or changes the runtime settings. Refer to [Settings](#settings). |
 | `GET` | `/api/config` | Returns the configuration file: the CIDRs, the exclusion rules, and the settings. Refer to [Configuration file](#configuration-file). |
 | `PUT`, `POST` | `/api/config` | Replaces the configuration with a configuration file. Refer to [Configuration file](#configuration-file). |
@@ -456,8 +455,8 @@ curl -N "http://localhost:8080/api/stream?ticket=$TICKET"
 | Parameter | Values |
 |---|---|
 | `page` | The page number. The first page is 1. A page after the last page contains no hosts. If the parameter has no value, DINIS uses 1. For another value that is not a whole number of 1 or more, and for a number that is too large for the computer (for example, `99999999999999999999`), DINIS returns `400`. |
-| `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500: a larger number gives 500, if it is not too large for the computer. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. The maximum and the wrong values are the same for the `limit` of `/api/outliers` (default 50) and of `/api/alerts/history` (default 100). |
-| `status` | `all`, `up`, `down` (not acknowledged), `ack` (acknowledged `DOWN` hosts), `pending`, `excluded` |
+| `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500: a larger number gives 500, if it is not too large for the computer. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. The maximum and the wrong values are the same for the `limit` of `/api/outliers` (default 50). |
+| `status` | `all`, `up`, `down` (all `DOWN` hosts), `pending`, `excluded`. Another value gives no hosts. |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`. The default is `ip-asc`. |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the recent latency list only to the hosts on the page. |
@@ -492,11 +491,11 @@ The text fields have a maximum length:
 
 | Fields | Maximum |
 |---|---|
-| The `alias` of a host, the `description` of a CIDR, `ackBy` of an acknowledgement | 255 characters |
-| The `notes` of a host, the `reason` of an exclusion rule, the `note` of an acknowledgement | 2000 characters |
+| The `alias` of a host, the `description` of a CIDR | 255 characters |
+| The `notes` of a host, the `reason` of an exclusion rule | 2000 characters |
 
 - If a text is too long, DINIS returns `400`. DINIS changes nothing. For the size limit of the full request, refer to [Request bodies](#request-bodies).
-- The alias, the description and `ackBy` are one line of text. DINIS changes a tab, a line break, and each other control character to a space. DINIS removes the spaces at the start and at the end. Two or more spaces become one space.
+- The alias and the description are one line of text. DINIS changes a tab, a line break, and each other control character to a space. DINIS removes the spaces at the start and at the end. Two or more spaces become one space.
 - A text must be UTF-8. In a JSON request, DINIS replaces a byte that is not UTF-8 with the character U+FFFD.
 - The CSV import and the configuration file have the same limits.
 - An older DINIS version had no limits. DINIS keeps a text from that version that is longer than the maximum. To change such an entry, make the text shorter: DINIS returns `400` if a request sends the long text again.
@@ -571,7 +570,6 @@ scrape_configs:
 |---|---|
 | `dinis_health_status` | The result of the health check: `0` ok, `1` degraded, `2` fail. |
 | `dinis_hosts{status}` | The monitored hosts for each status (`up`, `down`, `pending`, `excluded`). |
-| `dinis_alerts{state}` | The active alerts (`firing`, `acknowledged`). |
 | `dinis_probe_rate_per_second` | The planned probes each second. |
 | `dinis_probes_total`, `dinis_probe_failures_total` | The scheduled probes and the probes without a reply since the start. |
 | `dinis_probe_local_errors_total` | The probes that failed because of the DINIS system (for example, no free buffer space). DINIS does not count them as packet loss. |
@@ -625,7 +623,7 @@ The response shows the number of rows, of changed hosts (`updated`), and of host
 
 ### Configuration file
 
-`GET /api/config` gives the configuration of DINIS as a JSON file. The file contains the CIDRs, the exclusion rules, and the settings. It does not contain the discovered hosts, the aliases and notes, and the alerts. Use the file as a backup, or to copy the configuration to a different DINIS instance.
+`GET /api/config` gives the configuration of DINIS as a JSON file. The file contains the CIDRs, the exclusion rules, and the settings. It does not contain the discovered hosts, and the aliases and notes. Use the file as a backup, or to copy the configuration to a different DINIS instance.
 
 ```json
 {
@@ -696,7 +694,7 @@ If a value is out of range, DINIS uses the nearest value in the range. If `timeo
 | `intervalSec` | `60` | 0.5–3600 | The default probe interval for each host. A CIDR can have a different interval. |
 | `timeoutMs` | `1000` | 1–30000 | The probe timeout. For scheduled probes, the maximum is 90 % of the probe interval of the host. Refer to [Probe schedule](#probe-schedule). |
 | `failThreshold` | `2` | 1–100 | The number of failed probes in sequence before the status changes to `DOWN`. |
-| `recoveryThreshold` | `2` | 1–100 | The number of replies in sequence before a `DOWN` host changes to `UP`. `1` resolves the alert at the first reply. |
+| `recoveryThreshold` | `2` | 1–100 | The number of replies in sequence before a `DOWN` host changes to `UP`. With `1`, the host is `UP` at the first reply. |
 | `concurrency` | `1000` | 1–10000 | The number of probes at the same time. DINIS uses a new value immediately. A data file from an earlier version with the earlier default `100` changes to `1000`. |
 | `discoveryIntervalMin` | `240` | 0–525600 | The minutes between two automatic discovery sweeps. `0` stops the automatic sweeps. The maximum is 365 days. |
 | `autoDiscovery` | `true` | — | If `true`, DINIS starts a sweep when DINIS starts and when you add a CIDR. |
@@ -716,8 +714,6 @@ At the start, DINIS brings each saved setting into its range. A saved value can 
 |---|---|
 | `summary_update` | Each second. The content is the same as `/api/summary`. |
 | `host_state_change` | The status of a host changed, for example from `UP` to `DOWN`. |
-| `host_update` | An alert acknowledgement changed a host. |
-| `alert_fired`, `alert_acknowledged`, `alert_resolved` | An alert started, an operator acknowledged an alert, or DINIS resolved an alert. |
 | `discovery_started`, `discovery_completed` | A discovery sweep started or stopped. |
 | `desync` | The client did not receive some events. The client must load all data again. |
 
@@ -890,6 +886,63 @@ Use option A if possible.
    - **Value:** `Bearer <your_INFLUXDB3_TOKEN>`
 5. Click **Save & test**.
 
+### Alerts with Grafana
+
+DINIS does not send alerts. With the InfluxDB export on, make alert rules in Grafana with the SQL data source (option A above). The queries below were run on InfluxDB 3 Core 3.12.4.
+
+**Host down.** This query gives one row for each host whose last 3 probes all failed:
+
+```sql
+SELECT ip, max(subnet) AS subnet, count(*) AS failed_probes
+FROM (
+  SELECT ip, subnet, time, success,
+         row_number() OVER (PARTITION BY ip ORDER BY time DESC) AS n
+  FROM icmp_probe
+  WHERE time >= now() - INTERVAL '15 minutes'
+) AS recent
+WHERE n <= 3
+GROUP BY ip
+HAVING count(*) = 3 AND max(success) = 0 AND max(time) >= now() - INTERVAL '5 minutes'
+ORDER BY ip
+```
+
+Let the rule fire for each row (`failed_probes` is above 0). No row means that no host is down, so set the rule to be normal when there is no data.
+
+- One lost probe does not make a row. For more or fewer probes in sequence, change the two numbers `3`.
+- One reply removes the host from the result. The status in DINIS needs `recoveryThreshold` replies (default 2), so the two can differ for a short time.
+- The 5 minutes must be longer than two of your longest probe intervals, and the 15 minutes must have room for more than 3 probes. Change them for long intervals and for `downProbeIntervalSec`.
+- The export has the scheduled probes only. It does not have manual probes, or probes that failed because of the DINIS system.
+
+**Host down, with the name of the host.** This is the same query with the column `alias`:
+
+```sql
+SELECT ip, max(subnet) AS subnet, max(alias) AS alias, count(*) AS failed_probes
+FROM (
+  SELECT ip, subnet, alias, time, success,
+         row_number() OVER (PARTITION BY ip ORDER BY time DESC) AS n
+  FROM icmp_probe
+  WHERE time >= now() - INTERVAL '15 minutes'
+) AS recent
+WHERE n <= 3
+GROUP BY ip
+HAVING count(*) = 3 AND max(success) = 0 AND max(time) >= now() - INTERVAL '5 minutes'
+ORDER BY ip
+```
+
+DINIS writes the alias of a host into its points. For a host with no alias, it writes the description of the CIDR. If a host has neither, its column is empty. If the database never got a point with an alias, InfluxDB refuses this query with `No field named alias`. Use the first query then.
+
+**Removed and excluded hosts.** DINIS sends no more probes to them, so no new points come. The host leaves the result 5 minutes after its last probe. In Grafana, this looks the same as a recovery.
+
+**DINIS is down.** Then no new points come. The first query still lists the hosts that were down until 5 minutes after their last probe. After that it gives no row, and it looks as if all hosts are up. The query with the name has the same conditions. The same happens if DINIS cannot write to InfluxDB. Thus add a second rule that fires when this query gives `0`:
+
+```sql
+SELECT count(*) AS probes
+FROM icmp_probe
+WHERE time >= now() - INTERVAL '5 minutes'
+```
+
+This query gives `0` only when the newest point is older than 5 minutes. Thus the second rule cannot fire earlier than 5 minutes after the last probe. Also let this rule fire on an error of the query, for example when InfluxDB is down.
+
 ## Security
 
 To report a vulnerability, refer to [SECURITY.md](SECURITY.md).
@@ -991,19 +1044,18 @@ If the proxy does none of them, and the browser uses plain HTTP, DINIS refuses t
 ├── docker/
 │   ├── influxdb3/        # Start script of the InfluxDB service. It sets the limits for the retention period.
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
-├── data/                 # Default directory for the data file and the alert state file
+├── data/                 # Default directory for the data file and the state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
 ├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits).
 ├── docs/adr/             # Decisions about the project, with their reasons
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
 ├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test, benchmarks of a pull request against its base. go-line.yml opens a pull request if the oldest permitted Go release has a vulnerability.
 └── pkg/
-    ├── alerts/           # Alert life cycle: start, acknowledgement, resolution, history, export for restarts
     ├── influxdb/         # InfluxDB 3 exporter for line protocol, with batches. SQL queries for the long history windows.
     ├── network/          # CIDR parser, IP expansion, exclusion rules
     ├── pinger/           # ICMP sockets, probe engine, probe schedule for each host, UP and DOWN status
-    ├── server/           # Coordinator for the engine, the alerts, the discovery, and the storage. REST API, SSE, health check, metrics, CSV and configuration file.
+    ├── server/           # Coordinator for the engine, the discovery, and the storage. REST API, SSE, health check, metrics, CSV and configuration file.
     │   └── web_dist/     # Built-in web dashboard. fonts/ has the fonts Inter and JetBrains Mono with their licenses (SIL Open Font License 1.1).
-    ├── store/            # Data file and alert state file with atomic writes, lock for one process
+    ├── store/            # Data file and state file with atomic writes, lock for one process
     └── timeseries/       # Latency history in memory, rollups, outlier detection
 ```

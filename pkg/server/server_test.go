@@ -11,11 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"dinis/pkg/alerts"
 	"dinis/pkg/pinger"
 	"dinis/pkg/store"
 	"dinis/pkg/timeseries"
@@ -229,7 +227,7 @@ func TestConcurrentRebuildTargetList(t *testing.T) {
 						Enabled: i%2 == 0,
 					})
 				case 3:
-					coord.alerts.Trigger(ip, "Test Host", "10.10.0.0/24", "Simulated packet loss")
+					coord.pinger.DownSince() // what the state file gets
 				}
 
 				coord.RebuildTargetList()
@@ -809,10 +807,10 @@ func TestConcurrentRebuildAndStateChange(t *testing.T) {
 
 	// Seed some initial hosts
 	for i := 1; i <= 20; i++ {
-		ip := fmt.Sprintf("192.168.1.%d", i)
+		ip := fmt.Sprintf("127.0.1.%d", i)
 		_ = coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{
 			IP:             ip,
-			CIDR:           "192.168.1.0/24",
+			CIDR:           "127.0.1.0/24",
 			DiscoveredAt:   time.Now(),
 			LastDiscovered: time.Now(),
 		})
@@ -829,26 +827,22 @@ func TestConcurrentRebuildAndStateChange(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < iterations; i++ {
-				ip := fmt.Sprintf("192.168.1.%d", (workerID+i)%20+1)
+				ip := fmt.Sprintf("127.0.1.%d", (workerID+i)%20+1)
 				switch (workerID + i) % 6 {
 				case 0:
-					// Simulate host transitioning to Down
-					h, ok := coord.pinger.GetHost(ip)
-					if ok {
-						coord.handleStateChange(h, pinger.StatusUp, pinger.StatusDown)
-					}
+					// A real probe: the host becomes UP
+					coord.pinger.PingSingle(context.Background(), ip)
 				case 1:
-					// Simulate host transitioning to Up
+					// A late callback of an earlier status change
 					h, ok := coord.pinger.GetHost(ip)
 					if ok {
-						coord.handleStateChange(h, pinger.StatusDown, pinger.StatusUp)
+						coord.handleEngineStateChange(h, pinger.StatusDown, pinger.StatusUp)
 					}
 				case 2:
 					// Trigger RebuildTargetList
 					coord.RebuildTargetList()
 				case 3:
-					// Trigger Alert Acknowledge
-					_ = coord.alerts.AcknowledgeAll("Operator", "Batch test ack")
+					coord.pinger.DownSince() // what the state file gets
 				case 4:
 					// Add/update exclusion and rebuild
 					_ = coord.store.AddOrUpdateExclusion(store.ExclusionConfig{
@@ -867,104 +861,6 @@ func TestConcurrentRebuildAndStateChange(t *testing.T) {
 
 	wg.Wait()
 	_ = srv
-}
-
-func TestHostStateChangeAlertConsistency(t *testing.T) {
-	srv, coord, cleanup := setupTestServer(t)
-	defer cleanup()
-	_ = srv
-
-	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{
-		CIDR:    "10.10.0.0/24",
-		Enabled: true,
-	})
-
-	var hosts []store.DiscoveredHost
-	now := time.Now()
-	for i := 1; i <= 20; i++ {
-		hosts = append(hosts, store.DiscoveredHost{
-			IP:             fmt.Sprintf("10.10.0.%d", i),
-			CIDR:           "10.10.0.0/24",
-			DiscoveredAt:   now,
-			LastDiscovered: now,
-		})
-	}
-	_ = coord.store.AddOrUpdateDiscoveredHostsBatch(hosts)
-	coord.RebuildTargetList()
-
-	var wg sync.WaitGroup
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	var inconsistencyCount int64
-
-	// Concurrent writers simulating state transitions
-	for w := 0; w < 4; w++ {
-		workerID := w
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			i := 0
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				default:
-				}
-				i++
-				ip := fmt.Sprintf("10.10.0.%d", (workerID+i)%20+1)
-				if i%2 == 0 {
-					// Simulate transition to Down
-					h, ok := coord.pinger.GetHost(ip)
-					if ok {
-						coord.handleStateChange(h, pinger.StatusUp, pinger.StatusDown)
-					}
-				} else {
-					// Simulate transition to Up
-					h, ok := coord.pinger.GetHost(ip)
-					if ok {
-						coord.handleStateChange(h, pinger.StatusDown, pinger.StatusUp)
-					}
-				}
-			}
-		}()
-	}
-
-	// Concurrent readers inspecting state consistency
-	for r := 0; r < 4; r++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				default:
-				}
-
-				allHosts := coord.pinger.GetAllHosts()
-				for _, h := range allHosts {
-					if h.Status == pinger.StatusDown && !h.AlertActive {
-						atomic.AddInt64(&inconsistencyCount, 1)
-					}
-					if h.Status == pinger.StatusUp && h.AlertActive {
-						atomic.AddInt64(&inconsistencyCount, 1)
-					}
-				}
-
-				summary := coord.pinger.GetSummary()
-				if summary.DownCount > 0 && summary.AlertsActive == 0 {
-					atomic.AddInt64(&inconsistencyCount, 1)
-				}
-			}
-		}()
-	}
-
-	wg.Wait()
-
-	if inconsistencyCount > 0 {
-		t.Fatalf("Detected %d inconsistent host/alert state reads during concurrent state changes", inconsistencyCount)
-	}
 }
 
 func TestCoordinatorStopPersistsPartialDiscovery(t *testing.T) {
@@ -1001,80 +897,6 @@ func TestCoordinatorStopPersistsPartialDiscovery(t *testing.T) {
 		if host.IP != "127.0.0.1" {
 			t.Errorf("unexpected host IP: %v", host.IP)
 		}
-	}
-}
-
-func TestAlertHistoryEndpointAndLifecycle(t *testing.T) {
-	srv, coord, cleanup := setupTestServer(t)
-	defer cleanup()
-
-	// Initial history should be empty
-	req := httptest.NewRequest(http.MethodGet, "/api/alerts/history", nil)
-	w := httptest.NewRecorder()
-	srv.mux.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK, got %d", w.Code)
-	}
-	var hist []map[string]interface{}
-	if err := json.NewDecoder(w.Body).Decode(&hist); err != nil {
-		t.Fatalf("failed to decode alert history JSON: %v", err)
-	}
-	if len(hist) != 0 {
-		t.Fatalf("expected 0 initial alert history, got %d", len(hist))
-	}
-
-	// Trigger alert by setting host 10.0.0.5 to DOWN
-	h := &pinger.HostState{
-		IP:     "10.0.0.5",
-		CIDR:   "10.0.0.0/24",
-		Status: pinger.StatusDown,
-	}
-	coord.handleStateChange(h, pinger.StatusUp, pinger.StatusDown)
-
-	// Verify active alerts
-	wActive := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wActive, httptest.NewRequest(http.MethodGet, "/api/alerts", nil))
-	var active []map[string]interface{}
-	_ = json.NewDecoder(wActive.Body).Decode(&active)
-	if len(active) != 1 || active[0]["ip"] != "10.0.0.5" {
-		t.Fatalf("expected 1 active alert for 10.0.0.5, got %+v", active)
-	}
-
-	// Resolve alert by setting host 10.0.0.5 back to UP
-	hUp := &pinger.HostState{
-		IP:     "10.0.0.5",
-		CIDR:   "10.0.0.0/24",
-		Status: pinger.StatusUp,
-	}
-	coord.handleStateChange(hUp, pinger.StatusDown, pinger.StatusUp)
-
-	// Verify history now contains the resolved incident
-	wHist := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wHist, httptest.NewRequest(http.MethodGet, "/api/alerts/history", nil))
-	if wHist.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK, got %d", wHist.Code)
-	}
-	if err := json.NewDecoder(wHist.Body).Decode(&hist); err != nil {
-		t.Fatalf("failed to decode alert history JSON: %v", err)
-	}
-	if len(hist) != 1 {
-		t.Fatalf("expected 1 resolved alert in history, got %d", len(hist))
-	}
-	if hist[0]["ip"] != "10.0.0.5" {
-		t.Errorf("expected IP 10.0.0.5, got %v", hist[0]["ip"])
-	}
-	if hist[0]["state"] != "RESOLVED" {
-		t.Errorf("expected state RESOLVED, got %v", hist[0]["state"])
-	}
-	if hist[0]["resolvedAt"] == nil {
-		t.Errorf("expected non-nil resolvedAt")
-	}
-
-	// Method Not Allowed test
-	wPost := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wPost, httptest.NewRequest(http.MethodPost, "/api/alerts/history", nil))
-	if wPost.Code != http.StatusMethodNotAllowed {
-		t.Errorf("expected 405 Method Not Allowed, got %d", wPost.Code)
 	}
 }
 
@@ -1947,7 +1769,7 @@ func TestPromoteHostLongestPrefixCIDR(t *testing.T) {
 	}
 }
 
-func TestHostMetaAlertSynchronization(t *testing.T) {
+func TestHostMetaNotesAreSavedAndSearchable(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 
@@ -1966,14 +1788,7 @@ func TestHostMetaAlertSynchronization(t *testing.T) {
 	})
 	coord.RebuildTargetList()
 
-	// 1. Trigger an alert when host has no custom alias
-	coord.alerts.Trigger("10.150.0.10", "", "10.150.0.0/24", "Connection timeout")
-	alt, ok := coord.alerts.GetAlertForIP("10.150.0.10")
-	if !ok || alt.Alias != "" {
-		t.Fatalf("expected initial alert with empty alias, got: %+v", alt)
-	}
-
-	// 2. User updates host metadata via /api/hosts/{ip}/meta
+	// The user updates the host metadata via /api/hosts/{ip}/meta
 	metaBody := `{"alias":"Primary Gateway","notes":"Rack A"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/hosts/10.150.0.10/meta", strings.NewReader(metaBody))
 	rec := httptest.NewRecorder()
@@ -1982,16 +1797,7 @@ func TestHostMetaAlertSynchronization(t *testing.T) {
 		t.Fatalf("expected 200 from meta update, got %d", rec.Code)
 	}
 
-	// 3. Verify active alert now carries the updated alias
-	updatedAlt, ok := coord.alerts.GetAlertForIP("10.150.0.10")
-	if !ok {
-		t.Fatalf("expected active alert to still exist")
-	}
-	if updatedAlt.Alias != "Primary Gateway" {
-		t.Errorf("expected alert alias to be updated to 'Primary Gateway', got %q", updatedAlt.Alias)
-	}
-
-	// 4. Host detail returns the persisted notes
+	// Host detail returns the persisted alias and notes
 	req = httptest.NewRequest(http.MethodGet, "/api/hosts/10.150.0.10", nil)
 	rec = httptest.NewRecorder()
 	srv.mux.ServeHTTP(rec, req)
@@ -1999,11 +1805,11 @@ func TestHostMetaAlertSynchronization(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&detail); err != nil {
 		t.Fatalf("failed to decode host detail: %v", err)
 	}
-	if detail.Notes != "Rack A" {
-		t.Errorf("expected host notes 'Rack A', got %q", detail.Notes)
+	if detail.Alias != "Primary Gateway" || detail.Notes != "Rack A" {
+		t.Errorf("expected the alias 'Primary Gateway' and the notes 'Rack A', got %q and %q", detail.Alias, detail.Notes)
 	}
 
-	// 5. Explorer search matches on notes
+	// Explorer search matches on notes
 	req = httptest.NewRequest(http.MethodGet, "/api/hosts?search=rack&lightweight=true", nil)
 	rec = httptest.NewRecorder()
 	srv.mux.ServeHTTP(rec, req)
@@ -2072,48 +1878,6 @@ func TestOutlierHostAliasPropagation(t *testing.T) {
 	}
 	if found.Alias != "Print Server" {
 		t.Errorf("expected outlier alias 'Print Server', got %q", found.Alias)
-	}
-}
-
-func TestAlertHistoryLimitQueryParam(t *testing.T) {
-	srv, coord, cleanup := setupTestServer(t)
-	defer cleanup()
-
-	// Generate 15 alerts and resolve them so they enter history
-	for i := 1; i <= 15; i++ {
-		ip := fmt.Sprintf("10.88.0.%d", i)
-		coord.alerts.Trigger(ip, fmt.Sprintf("Host-%d", i), "10.88.0.0/24", "Loss")
-		coord.alerts.Resolve(ip, alerts.ResolveRecovered)
-	}
-
-	// 1. Query with ?limit=5
-	req := httptest.NewRequest(http.MethodGet, "/api/alerts/history?limit=5", nil)
-	rec := httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	var hist5 []*alerts.Alert
-	if err := json.NewDecoder(rec.Body).Decode(&hist5); err != nil {
-		t.Fatalf("failed to decode history: %v", err)
-	}
-	if len(hist5) != 5 {
-		t.Errorf("expected 5 history items, got %d", len(hist5))
-	}
-
-	// 2. Query with ?limit=99999 (should clamp to maxPaginationLimit)
-	req = httptest.NewRequest(http.MethodGet, "/api/alerts/history?limit=99999", nil)
-	rec = httptest.NewRecorder()
-	srv.mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	var histClamped []*alerts.Alert
-	if err := json.NewDecoder(rec.Body).Decode(&histClamped); err != nil {
-		t.Fatalf("failed to decode history: %v", err)
-	}
-	if len(histClamped) != 15 {
-		t.Errorf("expected all 15 history items when limit clamped, got %d", len(histClamped))
 	}
 }
 
@@ -2445,66 +2209,6 @@ func TestRunDiscoveryReportsDiscoveredHosts(t *testing.T) {
 	}
 }
 
-func TestAlertStateSurvivesRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dinis.json")
-
-	st, err := store.NewStore(path)
-	if err != nil {
-		t.Fatalf("failed to create store: %v", err)
-	}
-	_ = st.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "192.0.2.77/32", Description: "Restore Target", Enabled: true})
-	coord := NewCoordinator(st)
-
-	coord.alerts.Trigger("192.0.2.77", "Restore Target", "192.0.2.77/32", "Request timeout")
-	acked, err := coord.alerts.Acknowledge("192.0.2.77", "Alice", "Rebooting the switch")
-	if err != nil {
-		t.Fatalf("acknowledge failed: %v", err)
-	}
-	coord.alerts.Trigger("192.0.2.78", "", "", "Request timeout")
-	coord.alerts.Resolve("192.0.2.78", alerts.ResolveRecovered)
-
-	coord.Stop() // saves the alert state
-	_ = st.Close()
-
-	st2, err := store.NewStore(path)
-	if err != nil {
-		t.Fatalf("failed to reopen store: %v", err)
-	}
-	coord2 := NewCoordinator(st2)
-	defer func() {
-		coord2.Stop()
-		_ = st2.Close()
-	}()
-
-	restored, ok := coord2.alerts.GetAlertForIP("192.0.2.77")
-	if !ok {
-		t.Fatalf("expected the active alert to be restored")
-	}
-	if restored.ID != acked.ID || !restored.StartedAt.Equal(acked.StartedAt) {
-		t.Errorf("expected the same alert (ID %s, started %v), got ID %s started %v", acked.ID, acked.StartedAt, restored.ID, restored.StartedAt)
-	}
-	if !restored.Acknowledged || restored.AcknowledgedBy != "Alice" || restored.AckNote != "Rebooting the switch" {
-		t.Errorf("expected the acknowledgement to be restored, got %+v", restored)
-	}
-
-	h, ok := coord2.pinger.GetHost("192.0.2.77")
-	if !ok {
-		t.Fatalf("expected the host to be monitored")
-	}
-	if h.Status != pinger.StatusDown || !h.AlertActive || !h.AlertAcknowledged || h.AlertAckBy != "Alice" {
-		t.Errorf("expected the host to restart DOWN with its acknowledged alert, got status=%s alertActive=%v ack=%v by=%q",
-			h.Status, h.AlertActive, h.AlertAcknowledged, h.AlertAckBy)
-	}
-	if summary := coord2.pinger.GetSummary(); summary.AlertsActive != 1 || summary.AckCount != 1 {
-		t.Errorf("expected summary to count the restored alert, got active=%d ack=%d", summary.AlertsActive, summary.AckCount)
-	}
-
-	history := coord2.alerts.GetAlertHistory(10)
-	if len(history) != 1 || history[0].IP != "192.0.2.78" {
-		t.Errorf("expected the resolved alert in history, got %+v", history)
-	}
-}
-
 func TestSettingsDownProbeInterval(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
@@ -2552,8 +2256,8 @@ func serve(srv *Server, method, url, body string) *httptest.ResponseRecorder {
 }
 
 // Un-enrolling a single-IP CIDR target cannot stop monitoring it, so the request is refused
-// and the alert of an ongoing outage stays active.
-func TestUnenrollSingleIPTargetKeepsAlert(t *testing.T) {
+// and the ongoing outage keeps its start time.
+func TestUnenrollSingleIPTargetKeepsDownState(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 	ip := "192.0.2.10" // TEST-NET-1: never replies
@@ -2561,8 +2265,9 @@ func TestUnenrollSingleIPTargetKeepsAlert(t *testing.T) {
 	coord.RebuildTargetList()
 	coord.pinger.PingSingle(context.Background(), ip)
 	coord.pinger.PingSingle(context.Background(), ip)
-	if _, ok := coord.alerts.GetAlertForIP(ip); !ok {
-		t.Fatal("expected an active alert after two failed probes")
+	since, ok := coord.pinger.DownSince()[ip]
+	if !ok {
+		t.Fatal("expected a DOWN host after two failed probes")
 	}
 
 	rec := serve(srv, http.MethodDelete, "/api/hosts/"+ip+"/enrollment", "")
@@ -2570,19 +2275,23 @@ func TestUnenrollSingleIPTargetKeepsAlert(t *testing.T) {
 		t.Fatalf("expected 409 for a single-IP CIDR target, got %d: %s", rec.Code, rec.Body.String())
 	}
 	h, ok := coord.pinger.GetHost(ip)
-	if _, alert := coord.alerts.GetAlertForIP(ip); !ok || h.Status != pinger.StatusDown || !h.AlertActive || !alert {
-		t.Fatalf("expected the host to stay DOWN with its alert, got %+v alert=%v", h, alert)
+	if !ok || h.Status != pinger.StatusDown || !coord.pinger.DownSince()[ip].Equal(since) {
+		t.Fatalf("expected the host to stay DOWN since %v, got %+v", since, h)
 	}
 }
 
-func TestUnenrollRangeHostClosesAlertAsRemoved(t *testing.T) {
+func TestUnenrollRangeHostLeavesDownState(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 	ip := "192.0.2.30"
 	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: "192.0.2.0/24", Enabled: true})
 	_ = coord.store.AddOrUpdateDiscoveredHost(store.DiscoveredHost{IP: ip, CIDR: "192.0.2.0/24"})
 	coord.RebuildTargetList()
-	coord.alerts.Trigger(ip, "", "192.0.2.0/24", "Request timeout")
+	coord.pinger.PingSingle(context.Background(), ip)
+	coord.pinger.PingSingle(context.Background(), ip)
+	if _, ok := coord.pinger.DownSince()[ip]; !ok {
+		t.Fatal("expected a DOWN host after two failed probes")
+	}
 
 	if rec := serve(srv, http.MethodDelete, "/api/hosts/"+ip+"/enrollment", ""); rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -2590,28 +2299,30 @@ func TestUnenrollRangeHostClosesAlertAsRemoved(t *testing.T) {
 	if _, ok := coord.pinger.GetHost(ip); ok {
 		t.Fatal("expected the host to be no longer monitored")
 	}
-	hist := coord.alerts.GetAlertHistory(1)
-	if len(hist) != 1 || hist[0].IP != ip || hist[0].ResolveReason != alerts.ResolveRemoved {
-		t.Fatalf("expected the alert closed with reason %q, got %+v", alerts.ResolveRemoved, hist)
+	if down := coord.pinger.DownSince(); len(down) != 0 {
+		t.Fatalf("expected no DOWN host, got %v", down)
 	}
 }
 
-func TestExclusionClosesAlertAsExcluded(t *testing.T) {
+func TestExclusionEndsDownState(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 	ip := "192.0.2.40"
 	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: ip + "/32", Enabled: true})
 	coord.RebuildTargetList()
-	coord.alerts.Trigger(ip, "", ip+"/32", "Request timeout")
+	coord.pinger.PingSingle(context.Background(), ip)
+	coord.pinger.PingSingle(context.Background(), ip)
+	if _, ok := coord.pinger.DownSince()[ip]; !ok {
+		t.Fatal("expected a DOWN host after two failed probes")
+	}
 
 	if rec := serve(srv, http.MethodPost, "/api/exclusions", `{"rule":"192.0.2.0/24","reason":"lab"}`); rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
-	hist := coord.alerts.GetAlertHistory(1)
-	if len(hist) != 1 || hist[0].ResolveReason != alerts.ResolveExcluded {
-		t.Fatalf("expected the alert closed with reason %q, got %+v", alerts.ResolveExcluded, hist)
-	}
 	h, _ := coord.pinger.GetHost(ip)
+	if h.Status != pinger.StatusExcluded || h.DownSince != nil {
+		t.Fatalf("expected an excluded host with no downSince, got status=%s downSince=%v", h.Status, h.DownSince)
+	}
 	if h.ExclusionRule != "192.0.2.0/24" {
 		t.Fatalf("expected the host to name its exclusion rule, got %q", h.ExclusionRule)
 	}
@@ -2643,8 +2354,8 @@ func TestManualPingOnExcludedHostChangesNothing(t *testing.T) {
 		time.Sleep(1100 * time.Millisecond) // manual pings are limited to one per second
 	}
 	h, _ := coord.pinger.GetHost(ip)
-	if _, alert := coord.alerts.GetAlertForIP(ip); h.Status != pinger.StatusExcluded || h.SentPackets != 0 || alert {
-		t.Fatalf("expected the excluded host unchanged and no alert, got status=%s sent=%d alert=%v", h.Status, h.SentPackets, alert)
+	if h.Status != pinger.StatusExcluded || h.SentPackets != 0 || h.DownSince != nil {
+		t.Fatalf("expected the excluded host unchanged and not DOWN, got status=%s sent=%d downSince=%v", h.Status, h.SentPackets, h.DownSince)
 	}
 	if s := coord.pinger.GetSummary(); s.ExcludedCount < 1 || s.DownCount != 0 {
 		t.Fatalf("unexpected summary %+v", s)
@@ -2810,30 +2521,26 @@ func TestDiscoveryIntervalChangeDuringSweep(t *testing.T) {
 	}
 }
 
-func TestEngineStateChangeStaleCallbackDoesNotKillNewAlert(t *testing.T) {
+// OnStateChange runs without the engine lock, so the callback of an earlier recovery can
+// come after the host is DOWN again. It must not change the host.
+func TestStaleStateChangeCallbackDoesNotEndTheOutage(t *testing.T) {
 	_, coord, cleanup := setupTestServer(t)
 	defer cleanup()
 
 	ip := "192.0.2.50"
 	_ = coord.store.AddOrUpdateCIDR(store.CIDRConfig{CIDR: ip + "/32", Enabled: true})
 	coord.RebuildTargetList()
+	coord.pinger.PingSingle(context.Background(), ip)
+	coord.pinger.PingSingle(context.Background(), ip)
+	since, ok := coord.pinger.DownSince()[ip]
+	if !ok {
+		t.Fatal("expected a DOWN host after two failed probes")
+	}
 
-	// Simulate outage #1 -> recovery -> immediate outage #2 (all handled atomically in BeforeStateChange)
-	hDown := &pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusDown, LastError: "timeout"}
-	coord.handleBeforeStateChange(hDown, pinger.StatusUp, pinger.StatusDown)
-	hUp := &pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusUp}
-	coord.handleBeforeStateChange(hUp, pinger.StatusDown, pinger.StatusUp)
-	hDown2 := &pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusDown, LastError: "timeout 2"}
-	coord.handleBeforeStateChange(hDown2, pinger.StatusUp, pinger.StatusDown)
-	coord.pinger.SetHostAlertState(ip, hDown2.AlertActive, hDown2.AlertID, false, "", "", nil, hDown2.AlertStartedAt)
+	coord.handleEngineStateChange(&pinger.HostState{IP: ip, CIDR: ip + "/32", Status: pinger.StatusUp}, pinger.StatusDown, pinger.StatusUp)
 
-	// Now the stale OnStateChange callback from the earlier recovery arrives late
-	coord.handleEngineStateChange(hUp, pinger.StatusDown, pinger.StatusUp)
-
-	// Outage #2's active alert MUST still exist!
-	alt, ok := coord.alerts.GetAlertForIP(ip)
-	if !ok || alt.ID != hDown2.AlertID {
-		t.Fatalf("stale recovery callback killed new outage alert: got ok=%v alt=%+v want ID=%s", ok, alt, hDown2.AlertID)
+	if h, _ := coord.pinger.GetHost(ip); h.Status != pinger.StatusDown || !coord.pinger.DownSince()[ip].Equal(since) {
+		t.Fatalf("the stale callback changed the host: %+v", h)
 	}
 }
 

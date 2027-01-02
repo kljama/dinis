@@ -133,7 +133,7 @@ type Store struct {
 	lockFile *os.File
 	data     StoreData
 
-	alertMu sync.Mutex // serializes writes of the alert state file
+	downMu sync.Mutex // serializes writes of the state file
 }
 
 // NewStore initializes or loads the persistent store from the specified file path.
@@ -363,37 +363,92 @@ func writeFileAtomic(path string, raw []byte) error {
 	return nil
 }
 
-// AlertStatePath returns the file that holds alert state, next to the data file
-// (data/dinis.json -> data/dinis.alerts.json).
-func (s *Store) AlertStatePath() string {
-	return strings.TrimSuffix(s.filePath, filepath.Ext(s.filePath)) + ".alerts.json"
+// DownStatePath returns the file that holds the DOWN hosts, next to the data file
+// (data/dinis.json -> data/dinis.state.json).
+func (s *Store) DownStatePath() string {
+	return strings.TrimSuffix(s.filePath, filepath.Ext(s.filePath)) + ".state.json"
 }
 
-// LoadAlertState decodes the saved alert state into v. It reports false if none has been
-// saved yet.
-func (s *Store) LoadAlertState(v interface{}) (bool, error) {
-	raw, err := os.ReadFile(s.AlertStatePath())
+// downState is the content of the state file.
+type downState struct {
+	DownSince map[string]time.Time `json:"downSince"` // IP -> start of the outage
+}
+
+// LoadDownState returns the DOWN hosts of the state file, with the start of each outage.
+// found is false only if there is no state file.
+func (s *Store) LoadDownState() (down map[string]time.Time, found bool, err error) {
+	raw, err := os.ReadFile(s.DownStatePath())
 	if os.IsNotExist(err) {
-		return false, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to read alert state %s: %w", s.AlertStatePath(), err)
+		return nil, true, fmt.Errorf("failed to read state file %s: %w", s.DownStatePath(), err)
 	}
-	if err := json.Unmarshal(raw, v); err != nil {
-		return false, fmt.Errorf("failed to parse alert state %s: %w", s.AlertStatePath(), err)
+	var state downState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return nil, true, fmt.Errorf("failed to parse state file %s: %w", s.DownStatePath(), err)
 	}
-	return true, nil
+	return state.DownSince, true, nil
 }
 
-// SaveAlertState writes v as the alert state file. It does not touch the main data file.
-func (s *Store) SaveAlertState(v interface{}) error {
-	raw, err := json.Marshal(v)
+// SaveDownState writes the state file. It does not touch the main data file.
+func (s *Store) SaveDownState(down map[string]time.Time) error {
+	raw, err := json.Marshal(downState{DownSince: down})
 	if err != nil {
-		return fmt.Errorf("failed to encode alert state: %w", err)
+		return fmt.Errorf("failed to encode state: %w", err)
 	}
-	s.alertMu.Lock()
-	defer s.alertMu.Unlock()
-	return writeFileAtomic(s.AlertStatePath(), raw)
+	s.downMu.Lock()
+	defer s.downMu.Unlock()
+	return writeFileAtomic(s.DownStatePath(), raw)
+}
+
+// maxOldAlertFileBytes is the largest alert file of DINIS 1.x that DINIS reads. The file has
+// the note of each acknowledgement, and "Acknowledge All" gives the same note to each alert
+// that is not yet acknowledged. So long notes can make the file of a large installation
+// larger than this. Measured with DINIS 1.6.0: with a note of 2000 letters, an active alert
+// takes 2315 bytes, so about 29,000 alerts reach the limit. With 2000 "<" characters, which
+// JSON escapes, it takes 12315 bytes, so about 5,400 alerts do.
+const maxOldAlertFileBytes = 64 << 20
+
+// LoadDownStateOfVersion1 returns the start of each outage from the alert file of DINIS
+// 1.x (data/dinis.alerts.json): the start times of the active alerts. It returns nothing
+// if there is no such file. It only reads the file: the operator can go back to DINIS 1.x.
+func (s *Store) LoadDownStateOfVersion1() (map[string]time.Time, error) {
+	path := strings.TrimSuffix(s.filePath, filepath.Ext(s.filePath)) + ".alerts.json"
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	// Not a directory and not a pipe, which would block the start
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > maxOldAlertFileBytes {
+		return nil, fmt.Errorf("%s is too large: %d bytes, the maximum is %d", path, info.Size(), maxOldAlertFileBytes)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	var old struct {
+		Active []struct {
+			IP        string    `json:"ip"`
+			StartedAt time.Time `json:"startedAt"`
+		} `json:"active"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil {
+		return nil, fmt.Errorf("failed to parse %s: %w", path, err)
+	}
+	down := make(map[string]time.Time, len(old.Active))
+	for _, a := range old.Active {
+		if a.IP != "" && !a.StartedAt.IsZero() {
+			down[a.IP] = a.StartedAt
+		}
+	}
+	return down, nil
 }
 
 // GetCIDRs returns all configured CIDRs.

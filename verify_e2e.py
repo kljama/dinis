@@ -252,7 +252,7 @@ def run_tests():
     hosts_after = {h["ip"]: h for h in json.loads(raw)}
     assert "192.0.2.1" not in hosts_after, "Unallocated offline IP should NOT be added to active monitoring"
     assert "192.0.2.5" not in hosts_after, "Unallocated offline IP should NOT be added to active monitoring"
-    print("  ✓ Verified: Unallocated/offline IPs in the subnet were NOT added to continuous pinging or alerting!")
+    print("  ✓ Verified: Unallocated/offline IPs in the subnet were NOT added to continuous pinging!")
 
     # 5. Promote a specific target IP or Add static target to simulate monitoring an outage
     print("[TEST 5] Adding static target 192.0.2.5/32 to test outage detection...")
@@ -263,38 +263,31 @@ def run_tests():
     })
     assert status == 200
 
-    # 6. Verify Active Outage Alert on explicitly monitored target
-    print("[TEST 6] Waiting for Alert on Monitored Target 192.0.2.5...")
-    alert_found = False
+    # 6. The monitored target without replies must become DOWN, with the start of the outage
+    print("[TEST 6] Waiting for DOWN on Monitored Target 192.0.2.5...")
+    h1 = {}
     for _ in range(18):
         time.sleep(1)
-        status, raw = get("/api/alerts")
-        alerts = json.loads(raw)
-        if any(a["ip"] == "192.0.2.5" for a in alerts):
-            alert_found = True
+        status, raw = get("/api/hosts/192.0.2.5")
+        h1 = json.loads(raw)
+        if h1.get("status") == "DOWN":
             break
 
-    assert alert_found, "Expected alert for monitored target 192.0.2.5"
-    print(f"  ✓ Alert correctly triggered for monitored offline host: {len(alerts)} active firing alert(s).")
+    assert h1.get("status") == "DOWN", f"Expected DOWN for monitored target 192.0.2.5, got {h1.get('status')}"
+    assert h1.get("downSince"), "Expected downSince for a DOWN host"
+    print(f"  ✓ Monitored offline host is DOWN since {h1['downSince']}.")
 
-    # 7. Acknowledge Alert with Operator Note
-    print("[TEST 7] Acknowledging Alert for 192.0.2.5 with Operator Note...")
-    status, raw = post("/api/alerts/acknowledge", {
-        "ip": "192.0.2.5",
-        "ackBy": "DevOps Lead",
-        "note": "Hardware replacement in progress"
-    })
+    # 7. The status filter "down" lists the host, and DINIS has no alert endpoints
+    print("[TEST 7] Verifying the status filter 'down' and that the alert endpoints are gone...")
+    status, raw = get("/api/hosts?status=down")
     assert status == 200
-    ack_res = json.loads(raw)
-    assert ack_res["acknowledged"] is True
-    assert ack_res["acknowledgedBy"] == "DevOps Lead"
-    assert ack_res["state"] == "ACKNOWLEDGED"
-
-    status, raw = get("/api/hosts/192.0.2.5")
-    h1 = json.loads(raw)
-    assert h1["alertAcknowledged"] is True
-    assert h1["alertAckBy"] == "DevOps Lead"
-    print(f"  ✓ Alert acknowledged: state={ack_res['state']}, operator={ack_res['acknowledgedBy']}.")
+    assert "192.0.2.5" in [h["ip"] for h in json.loads(raw)["hosts"]], "The filter 'down' does not list 192.0.2.5"
+    try:
+        status, _ = get("/api/alerts")
+    except urllib.error.HTTPError as e:
+        status = e.code
+    assert status == 404, f"Expected 404 for /api/alerts, got {status}"
+    print("  ✓ 'down' lists the host, and /api/alerts answers 404.")
 
     # 8. Exclude Host from Monitoring
     print("[TEST 8] Adding Exclusion Rule for 192.0.2.5...")
@@ -307,7 +300,8 @@ def run_tests():
     h2 = json.loads(raw)
     assert h2["status"] == "EXCLUDED"
     assert h2["isExcluded"] is True
-    print(f"  ✓ Host 192.0.2.5 status changed to EXCLUDED and alert resolved.")
+    assert "downSince" not in h2, "An excluded host has no downSince"
+    print(f"  ✓ Host 192.0.2.5 status changed to EXCLUDED.")
 
     # 9. Manual Probe On-Demand
     print("[TEST 9] Triggering Manual Probe on 127.0.0.1...")

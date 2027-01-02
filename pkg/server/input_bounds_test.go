@@ -89,7 +89,6 @@ func TestQueryParameterThatDINISCannotReadIsRefused(t *testing.T) {
 		{"/api/hosts?limit=", "limit", wrongNumbers},
 		{"/api/hosts?page=1&lightweight=true&limit=", "limit", wrongNumbers},
 		{"/api/outliers?limit=", "limit", wrongNumbers},
-		{"/api/alerts/history?limit=", "limit", wrongNumbers},
 		{"/api/hosts/10.0.0.1/history?window=", "window", wrongWindows},
 	} {
 		for _, value := range tc.values {
@@ -131,7 +130,6 @@ func TestQueryParameterDefaultsAndMaximum(t *testing.T) {
 	}
 	for _, url := range []string{
 		"/api/outliers", "/api/outliers?limit=", "/api/outliers?limit=501",
-		"/api/alerts/history", "/api/alerts/history?limit=", "/api/alerts/history?limit=501",
 		"/api/hosts/10.0.0.1/history", "/api/hosts/10.0.0.1/history?window=",
 		"/api/hosts/10.0.0.1/history?window=30m", "/api/hosts/10.0.0.1/history?window=1h30m",
 	} {

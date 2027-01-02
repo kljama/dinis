@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
-	"dinis/pkg/alerts"
 	"dinis/pkg/store"
 )
 
@@ -27,7 +27,7 @@ func targetsInStore(st *store.Store) []string {
 }
 
 // DINIS probes only IPv4 addresses. Before, it accepted an IPv6 address as a target: each
-// probe failed, and the host had the status DOWN and an alert that never ended.
+// probe failed, and the host had the status DOWN with no end.
 func TestIPv6TargetIsRefused(t *testing.T) {
 	srv, coord, cleanup := setupTestServer(t)
 	defer cleanup()
@@ -99,13 +99,12 @@ const ipv6TargetsOfAnEarlierVersion = `{"schemaVersion":2,"cidrs":[` +
 	`"2001:db8::1":{"ip":"2001:db8::1","cidr":"2001:db8::1/128","isStatic":true},` +
 	`"2001:db8::3":{"ip":"2001:db8::3","cidr":"2001:db8::3/128","isStatic":true}},"settings":{"autoDiscovery":false}}`
 
-// At the start, DINIS removes the IPv6 targets that an earlier version accepted, and it
-// closes their alerts. The log names each target.
+// At the start, DINIS removes the IPv6 targets that an earlier version accepted, and they
+// leave the state of the DOWN hosts. The log names each target.
 func TestStartRemovesIPv6Targets(t *testing.T) {
 	st, dataPath := storeFromDataFile(t, ipv6TargetsOfAnEarlierVersion)
-	if err := st.SaveAlertState(alerts.State{Active: []alerts.Alert{
-		{ID: "a1", IP: "2001:db8::1", State: "ACTIVE"}, {ID: "a2", IP: "192.0.2.1", State: "ACTIVE"},
-	}}); err != nil {
+	since := time.Date(2026, 12, 30, 8, 15, 0, 0, time.UTC)
+	if err := st.SaveDownState(map[string]time.Time{"2001:db8::1": since, "192.0.2.1": since}); err != nil {
 		t.Fatal(err)
 	}
 	logged := captureLog(t)
@@ -119,12 +118,12 @@ func TestStartRemovesIPv6Targets(t *testing.T) {
 	if len(monitored) != 2 {
 		t.Errorf("DINIS monitors %v, expected 192.0.2.1 and 192.0.2.9", monitored)
 	}
-	active := coord.alerts.GetActiveAlertsMap()
-	if _, ok := active["192.0.2.1"]; !ok || len(active) != 1 {
-		t.Errorf("the active alerts are %v, expected only the alert of 192.0.2.1", active)
+	if down := coord.pinger.DownSince(); len(down) != 1 || !down["192.0.2.1"].Equal(since) {
+		t.Errorf("the DOWN hosts are %v, expected only 192.0.2.1", down)
 	}
-	if h := coord.alerts.GetAlertHistory(10); len(h) != 1 || h[0].IP != "2001:db8::1" || h[0].ResolveReason != alerts.ResolveRemoved {
-		t.Errorf("the history of the alerts is %+v, expected the alert of 2001:db8::1 with the reason %q", h, alerts.ResolveRemoved)
+	coord.saveDownState()
+	if down, _, err := st.LoadDownState(); err != nil || len(down) != 1 || !down["192.0.2.1"].Equal(since) {
+		t.Errorf("the state file has %v (%v), expected only 192.0.2.1", down, err)
 	}
 	for _, line := range []string{
 		`Removed the CIDR 2001:db8::1/128 (description "router"): `, `Removed the CIDR 2001:db8::2/128 (description ""): `,

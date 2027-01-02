@@ -276,7 +276,7 @@ func detectDelimiter(data []byte) rune {
 const configFileVersion = 1
 
 // ConfigFile is the configuration of DINIS as a file: the CIDRs, the exclusion rules and the
-// settings. Discovered hosts, host metadata and alerts are not part of it.
+// settings. Discovered hosts and host metadata are not part of it.
 type ConfigFile struct {
 	Version int `json:"version"`
 	// SchemaVersion is the version of the settings defaults (store.SchemaVersion) that the

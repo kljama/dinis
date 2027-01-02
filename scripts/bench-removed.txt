@@ -8,3 +8,7 @@
 #   pkg/example SomeWork/hosts=1000 the package example is removed in 9.0.0
 #
 # A line counts only in the change that adds it. Delete old lines when you add new ones.
+pkg/alerts ResolveAndTrigger/active=1000 the package alerts is removed in 2.0.0: DINIS has no alerting (ADR 0002)
+pkg/alerts ResolveAndTrigger/active=10000 the package alerts is removed in 2.0.0: DINIS has no alerting (ADR 0002)
+pkg/alerts GetActiveAlertsCleanupBaseline the package alerts is removed in 2.0.0: DINIS has no alerting (ADR 0002)
+pkg/alerts ResolveIfCleanup the package alerts is removed in 2.0.0: DINIS has no alerting (ADR 0002)

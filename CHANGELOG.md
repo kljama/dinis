@@ -6,7 +6,36 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
-No changes yet.
+This will be version 2.0.0. It removes alerting from DINIS: from the API and from the dashboard. DINIS still shows which hosts are `DOWN`, and since when. Make your alerts outside DINIS, with queries on InfluxDB 3, for example in Grafana.
+
+### Before you update
+
+- **DINIS has no alerting now.** It has no alerts, no acknowledgements and no history of alerts. If you use the alerts of DINIS, make alert rules outside DINIS before you update. The README has the queries for Grafana in [Alerts with Grafana](README.md#alerts-with-grafana), and the limits of these queries. They need the InfluxDB export. DINIS does not come with Grafana.
+- **Removed endpoints:** `GET /api/alerts`, `GET /api/alerts/history`, `POST /api/alerts/acknowledge` and `POST /api/alerts/acknowledge-all`. A request that DINIS accepts gets `404` there, as for each unknown path. A script that uses these endpoints needs a change.
+- **Removed events of `/api/stream`:** `alert_fired`, `alert_acknowledged` and `alert_resolved`. DINIS sends `host_state_change` when a probe changes the status of a host. It sends no event of this kind when you exclude or remove a host that is `DOWN`.
+- **Removed fields of a host** (`/api/hosts`, `/api/hosts/{ip}` and the `host` of `host_state_change`): `alertActive`, `alertId`, `alertAcknowledged`, `alertAckBy`, `alertAckNote`, `alertAckAt` and `alertStartedAt`. In place of `alertStartedAt`, use the new field `downSince`. Only a `DOWN` host has it.
+- **Removed fields of `/api/summary`** and of the event `summary_update`: `ackCount`, `alertsActive` and `alertsUnack`. Use `downCount`: the number of all `DOWN` hosts.
+- **Removed fields of the cells of `/api/subnets/matrix`:** `alertActive` and `alertAck`.
+- **Removed value of the status filter** of `/api/hosts`: `ack`. It now gives no hosts, as each unknown value does. `down` gives all `DOWN` hosts, also those that you acknowledged before.
+- **The metric `dinis_alerts` is gone.** A Prometheus rule such as `dinis_alerts{state="firing"} > 0` gets no data and does not fire, and Prometheus shows no error for it. Change these rules before you update. `dinis_hosts{status="down"}` has the number of `DOWN` hosts. It has no labels for single hosts.
+- **Removed from the dashboard:** the alert center, the alert banner, the button "Acknowledge All", the card "Active Alerts", the filter "Acknowledged" and the amber colour of acknowledged hosts. A `DOWN` host shows "Down since". After the update, load the dashboard again in each open browser tab.
+- **Your data:** the data file keeps its format. DINIS does not write the alert file `<data>.alerts.json` now, for example `data/dinis.alerts.json`. It writes `<data>.state.json` with the start time of each `DOWN` host. If there is no state file, DINIS takes the start times of the active alerts from the alert file one time. A host with such a time starts as `DOWN`. DINIS does not change or delete the alert file. It does not show the acknowledgements and the history of alerts: they stay only in that file. Make a copy of the data directory before the update. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
+- **The start times come from the alert file at one start only.** DINIS reads an alert file of at most 64 MiB (67,108,864 bytes). With notes of acknowledgements of 2000 letters, about 29,000 active alerts reach this limit. With notes of 2000 `<` characters, about 5,400 do. The file also has the history of alerts, so it reaches the limit with somewhat fewer active alerts. If the file is larger, DINIS writes a warning to the log and starts without the old start times, and the `DOWN` hosts get new ones. It does the same if it cannot read the file. The warning has the text `could not take the start times of the DOWN hosts from DINIS 1.x`. DINIS does not change the alert file. It still writes the state file, so a later start does not read the alert file again. If you can correct the cause without a change of the content of the file, for example its permission, you can try again: correct the cause, stop DINIS, delete the state file, and start DINIS. This deletes the start times that DINIS recorded since the update.
+- **Back to 1.6.0:** stop DINIS, and start version 1.6.0 (the tag `v1.6.0`) on the same data directory. It reads the data file and the alert file. The alert file has the state of the time of your update:
+  - A host with an active alert in that file starts as `DOWN`, also if it replies now. After `recoveryThreshold` replies it is `UP`. The history of alerts then shows an outage that ends at this time, which is too late.
+  - If such a host is still or again `DOWN`, it keeps the old alert, with its old start time and acknowledgement.
+  - All other hosts that are `DOWN` get a new alert, with a new start time.
+  - The outages that started and ended with 2.0.0 are not in the history of alerts.
+- **To 2.0.0 again after you went back:** stop DINIS and delete the state file (`<data>.state.json`) before you start 2.0.0. In the Compose stack it is `/data/dinis.state.json` in the volume `dinis-data`. If you do not delete it, DINIS uses its old start times and does not read the alert file again: hosts can start as `DOWN` with a wrong time.
+- The update from 1.6.0 does not change `.env.example` or the Nginx files. In `docker-compose.yml`, only a comment changes. For an update from an older version, also read "Before you update" of each version after it.
+
+### Added
+
+- The field `downSince` of a `DOWN` host in the API.
+
+### Removed
+
+- Alerting. Refer to "Before you update".
 
 ## 1.6.0
 

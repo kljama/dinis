@@ -221,8 +221,6 @@ jobs:
             exit 1
           fi
 
-      - name: Run Alert Benchmarks
-        run: go test -bench=. -run=^$ ./pkg/alerts
 
   validate-configs:
     name: Validate Docker & Nginx

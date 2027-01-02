@@ -10,7 +10,7 @@ import (
 
 // A reviewedList is the content of one of the two lists that a change adds lines to: the
 // reason for each key. The names have the form of the report, for example
-// "pkg/alerts ResolveIfCleanup".
+// "pkg/server StateChange".
 //
 // scripts/bench-removed.txt has the benchmarks that a change removes or renames on purpose.
 // A key is a package and a name.

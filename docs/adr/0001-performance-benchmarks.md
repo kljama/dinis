@@ -16,12 +16,12 @@ runner cannot be compared with a time from another one. So a stored baseline doe
 - Go `Benchmark...` functions measure the hot paths: the rebuild of the target list, CIDR
   parser, index and exclusions, the check of an imported file, the save of the store, the
   history (record, rollup, outliers, subnet matrix), the JSON answers of hosts, subnets and
-  outliers, the probe schedule with the result of a probe, the InfluxDB lines, the alerts
-  and the events. Most of them run with 1,000 and with 10,000 entries.
+  outliers, the probe schedule with the result of a probe, the InfluxDB lines and the
+  events. Most of them run with 1,000 and with 10,000 entries.
 - The hosts of the server benchmarks are UP or DOWN, with a full latency history. The DOWN
-  hosts have an active alert.
+  hosts have the start time of their outage.
 - For an outage there are benchmarks of failed probes and of a host that goes DOWN and
-  comes back. The rebuild runs with active alerts.
+  comes back. The rebuild runs with DOWN hosts.
 - No benchmark sends a packet to another host. No benchmark needs a certain time of day.
 - No benchmark skips, also not for one platform. A skip fails the job.
 - The job `Performance Benchmarks` runs for each pull request. It runs
@@ -69,7 +69,8 @@ A new benchmark is in the report, and it does not fail.
 
 ## Measurements
 
-All on `ubuntu-latest` runners of GitHub.
+All on `ubuntu-latest` runners of GitHub. They are from before 2.0.0: DINIS still had
+alerting then, with the package `pkg/alerts` and its benchmarks ([ADR 0002](0002-remove-alerting.md)).
 
 A/A: the same commit as base and head,
 [5 jobs of one run](https://github.com/kljama/dinis/actions/runs/53175967641), 53 results in
@@ -112,8 +113,8 @@ The job took 2 to 4 minutes.
   `BenchmarkWriteProbe` writes from several goroutines only with more than one CPU, so not
   in the job.
 - The time of the garbage collection in the benchmarks of the JSON answers.
-- Parts of an outage: the events of the alert manager, the save of the alert state and of
-  the last reply times, real timeouts and ICMP errors, and InfluxDB writes that fail.
+- Parts of an outage: the save of the state file and of the last reply times, real timeouts
+  and ICMP errors, and InfluxDB writes that fail.
 - The network, ICMP sockets, the speed of a disk, InfluxDB and the code of the dashboard.
 - Code without a benchmark, for example the discovery sweep, the start of DINIS and the
   reading of ICMP replies.

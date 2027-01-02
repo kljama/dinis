@@ -31,7 +31,8 @@ func benchIP(i int) string {
 
 // benchCoordinator makes a Coordinator with n discovered hosts in /24 networks, with 20
 // exclusion rules and with metadata for each 10th host. The hosts are as after some time
-// of operation: UP, or DOWN with an active alert (each 20th), with a full latency history.
+// of operation: UP, or DOWN with the start of its outage (each 20th), with a full latency
+// history.
 // The excluded hosts have no probe result.
 func benchCoordinator(b testing.TB, n int) *Coordinator {
 	b.Helper()
@@ -109,8 +110,7 @@ func benchCoordinator(b testing.TB, n int) *Coordinator {
 		h.LastChecked, h.LastSeen, h.LastStateChange = &checked, &checked, &checked
 		if down {
 			h.Status, h.LastError, h.ConsecutiveFails = pinger.StatusDown, "request timed out", size-5
-			c.handleBeforeStateChange(h, pinger.StatusUp, pinger.StatusDown)
-			h.AlertStartedAt = &checked
+			h.DownSince = &checked
 		}
 	}
 	c.pinger.SetHosts(nil)
@@ -316,12 +316,10 @@ func BenchmarkOutliersJSON(b *testing.B) {
 }
 
 // An outage: one operation is a host that goes DOWN and comes back UP. The engine calls
-// these functions for the two changes: the alert, the alert fields of the host and the
-// event to one open stream. The events of the alert manager are off: a goroutine of its own
-// sends them, and its allocations depend on the scheduler.
+// this function for each of the two changes: it makes the cached answers invalid and sends
+// the event to one open stream.
 func BenchmarkStateChange(b *testing.B) {
 	c := benchCoordinator(b, 1000)
-	c.alerts.OnAlertTriggered, c.alerts.OnAlertResolved = nil, nil
 	stream := make(chan []byte, 1)
 	c.sseClients[stream] = true
 	defer clear(c.sseClients)
@@ -331,7 +329,6 @@ func BenchmarkStateChange(b *testing.B) {
 	}
 	h.LastError = "request timed out"
 	change := func(from, to pinger.HostStatus) {
-		c.handleBeforeStateChange(h, from, to)
 		c.handleEngineStateChange(h, from, to)
 		<-stream
 	}
@@ -339,9 +336,7 @@ func BenchmarkStateChange(b *testing.B) {
 		change(pinger.StatusUp, pinger.StatusDown)
 		change(pinger.StatusDown, pinger.StatusUp)
 	}
-	for range 600 {
-		outage() // fill the history of the alerts
-	}
+	outage() // fill the buffers
 	b.ReportAllocs()
 	for b.Loop() {
 		outage()

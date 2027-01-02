@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -29,7 +30,6 @@ import (
 	"syscall"
 	"time"
 
-	"dinis/pkg/alerts"
 	"dinis/pkg/influxdb"
 	"dinis/pkg/network"
 	"dinis/pkg/pinger"
@@ -56,10 +56,10 @@ const (
 	discoveryRateLimitInterval = 30 * time.Second
 	streamTicketTTL            = 30 * time.Second
 	snapshotCacheTTL           = 1 * time.Second
-	alertSaveInterval          = 5 * time.Second
+	downStateSaveInterval      = 5 * time.Second
 )
 
-// Coordinator orchestrates between Storage, CIDR Engine, ICMP Engine, and Alert Manager.
+// Coordinator orchestrates between Storage, CIDR Engine and ICMP Engine.
 type Coordinator struct {
 	// rebuildMu is held for each change of the configuration, of the targets or of the
 	// metadata of the hosts while DINIS runs, from the first read of the store that the change
@@ -71,7 +71,6 @@ type Coordinator struct {
 	rebuildMu   sync.Mutex
 	store       *store.Store
 	pinger      *pinger.Engine
-	alerts      *alerts.Manager
 	broadcastMu sync.Mutex
 	clientsMu   sync.RWMutex
 	sseClients  map[chan []byte]bool
@@ -94,11 +93,14 @@ type Coordinator struct {
 	discPending      map[string]bool
 	lastFullSweep    time.Time // periodic sweeps are scheduled from the last full sweep
 
-	alertsSavedVersion atomic.Uint64 // alert manager version last written to disk
+	// The DOWN hosts in the state file (see saveDownState). downSaved is nil while there is
+	// no file. downRestore has the hosts of the file during the first rebuild only.
+	downSaved   map[string]time.Time
+	downRestore map[string]time.Time
 
 	// Errors that can come many times while DINIS cannot write its files or read InfluxDB
 	requestSaveErrors repeatedError // changes of requests (writeSaveError)
-	alertSaveErrors   repeatedError // the alert state (saveAlertState)
+	stateSaveErrors   repeatedError // the state file (saveDownState)
 	historyErrors     repeatedError // the history from InfluxDB (writeHistoryError)
 
 	// Short-lived cache of expensive full-snapshot API responses (matrix, outliers).
@@ -107,12 +109,6 @@ type Coordinator struct {
 	snapCache  map[string]cachedSnapshot
 	snapFlight map[string]*snapCall
 	snapGen    atomic.Uint64
-
-	// Bounded FIFO dispatcher for alert SSE broadcasts (avoids unbounded goroutines on bursts)
-	alertEvMu       sync.Mutex
-	alertEvQueue    []sseEvent
-	alertEvRunning  bool
-	alertEvOverflow bool
 
 	// Optional InfluxDB export (SetInfluxDB). With a querier, history windows over 2 hours
 	// come from InfluxDB.
@@ -138,15 +134,7 @@ type snapCall struct {
 	err  error
 }
 
-type sseEvent struct {
-	eventType string
-	data      interface{}
-}
-
-const (
-	maxSnapshotCacheEntries = 64
-	maxAlertBroadcastQueue  = 256
-)
+const maxSnapshotCacheEntries = 64
 
 // NewCoordinator creates and wires the entire monitoring subsystem.
 func NewCoordinator(st *store.Store) *Coordinator {
@@ -155,21 +143,9 @@ func NewCoordinator(st *store.Store) *Coordinator {
 	cfg := engineConfig(settings)
 
 	p := pinger.NewEngine(cfg)
-	altMgr := alerts.NewManager(500)
-
-	// Restore alerts, acknowledgements and history from the previous run
-	var savedAlerts alerts.State
-	if ok, err := st.LoadAlertState(&savedAlerts); err != nil {
-		log.Printf("[DINIS] Warning: could not restore alert state: %v", err)
-	} else if ok {
-		altMgr.ImportState(savedAlerts)
-		log.Printf("[DINIS] Restored %d active alerts and %d resolved alerts", len(savedAlerts.Active), len(savedAlerts.History))
-	}
-
 	c := &Coordinator{
 		store:         st,
 		pinger:        p,
-		alerts:        altMgr,
 		sseClients:    make(map[chan []byte]bool),
 		sseByClient:   make(map[string]int),
 		stopChan:      make(chan struct{}),
@@ -182,34 +158,43 @@ func NewCoordinator(st *store.Store) *Coordinator {
 			IntervalMin: settings.DiscoveryIntervalMin,
 		},
 	}
-	c.alertsSavedVersion.Store(altMgr.Version())
 
-	// Wire engine callbacks. BeforeStateChange already updates alerts and host state
-	// atomically under the engine lock, so OnStateChange only invalidates caches and
-	// broadcasts the event without mutating live alert state out-of-lock.
-	p.BeforeStateChange = c.handleBeforeStateChange
 	p.OnStateChange = c.handleEngineStateChange
 	p.OnHostUpdated = c.handleHostUpdated
 
-	// Wire alert manager callbacks via bounded FIFO dispatcher to decouple from engine lock.
-	// The snapshots become invalid before the event, as in handleEngineStateChange.
-	altMgr.OnAlertTriggered = func(a *alerts.Alert) {
-		c.invalidateSnapshots()
-		c.enqueueAlertBroadcast("alert_fired", a)
-	}
-	altMgr.OnAlertAcknowledged = func(a *alerts.Alert) {
-		c.invalidateSnapshots()
-		c.enqueueAlertBroadcast("alert_acknowledged", a)
-	}
-	altMgr.OnAlertResolved = func(a *alerts.Alert) {
-		c.invalidateSnapshots()
-		c.enqueueAlertBroadcast("alert_resolved", a)
-	}
-
-	// Initial sync of hosts from storage
+	// Initial sync of hosts from storage. The hosts that were DOWN at the last stop are DOWN
+	// again, until probes show otherwise.
+	c.downRestore = c.loadDownState()
 	c.RebuildTargetList()
+	c.downRestore = nil
+	if n := len(p.DownSince()); n > 0 {
+		log.Printf("[DINIS] Restored %d DOWN hosts", n)
+	}
+	// With no state file, write it now: DINIS reads the alert file of 1.x one time only
+	c.saveDownState()
 
 	return c
+}
+
+// loadDownState returns the hosts that were DOWN, with the start of each outage. They come
+// from the state file or, if there is none, from the alert file of DINIS 1.x. A file that
+// DINIS cannot read gives no hosts and does not stop the start.
+func (c *Coordinator) loadDownState() map[string]time.Time {
+	down, found, err := c.store.LoadDownState()
+	if !found {
+		if down, err = c.store.LoadDownStateOfVersion1(); err != nil {
+			log.Printf("[DINIS] Warning: could not take the start times of the DOWN hosts from DINIS 1.x: %v", err)
+		}
+		return down
+	}
+	if err != nil {
+		log.Printf("[DINIS] Warning: could not restore the DOWN hosts: %v", err)
+	}
+	// The content of the file, so that DINIS does not write it again with no change. Not
+	// nil: there is a file.
+	c.downSaved = make(map[string]time.Time, len(down))
+	maps.Copy(c.downSaved, down)
+	return down
 }
 
 // SetInfluxDB connects the InfluxDB export: w for health checks and metrics, q (optional) for
@@ -245,7 +230,7 @@ func (c *Coordinator) Start() {
 	}()
 	go func() {
 		defer c.wg.Done()
-		c.alertPersistLoop()
+		c.downStateLoop()
 	}()
 }
 
@@ -269,10 +254,10 @@ func (c *Coordinator) Stop() {
 		close(c.stopChan)
 		c.wg.Wait()
 		c.pinger.Stop()
-		c.saveAlertState() // final state, after the last probe results are in
+		c.saveDownState() // final state, after the last probe results are in
 		c.saveLastReplies()
 		c.requestSaveErrors.flush()
-		c.alertSaveErrors.flush()
+		c.stateSaveErrors.flush()
 		c.historyErrors.flush()
 		c.CloseStreams()
 	})
@@ -444,7 +429,6 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 
 	// One snapshot each, instead of a locked lookup for every host
 	statuses := c.pinger.GetStatusMap()
-	activeAlerts := c.alerts.GetActiveAlertsMap()
 
 	hostMap := make(map[string]*pinger.HostState, len(discovered))
 
@@ -486,35 +470,16 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 			status = existingStatus
 		}
 		var consecutiveFails int
-		var lastStateChange *time.Time
+		var lastStateChange, downSince *time.Time
 
-		activeAlert, hasAlert := activeAlerts[ip]
-		alertActive := false
-		alertID := ""
-		alertAck := false
-		alertAckBy := ""
-		alertAckNote := ""
-		var alertAckAt *time.Time
-		var alertStartedAt *time.Time
-
-		if hasAlert && !matched {
-			alertActive = true
-			alertID = activeAlert.ID
-			alertAck = activeAlert.Acknowledged
-			alertAckBy = activeAlert.AcknowledgedBy
-			alertAckNote = activeAlert.AckNote
-			alertAckAt = activeAlert.AcknowledgedAt
-			alertStartedAt = &activeAlert.StartedAt
-			c.alerts.UpdateAlertMetadata(ip, alias, hostCIDR)
-
-			if !inEngine {
-				// Alert restored after a restart: the host stays DOWN until a probe shows
-				// otherwise, so the outage keeps its alert, start time and acknowledgement.
-				status = pinger.StatusDown
-				consecutiveFails = failThreshold
-				startedAt := activeAlert.StartedAt
-				lastStateChange = &startedAt
-			}
+		// The host was DOWN at the last stop: it stays DOWN until probes show otherwise, so
+		// the outage keeps its start time
+		if since, ok := c.downRestore[ip]; ok && !matched && !inEngine {
+			status = pinger.StatusDown
+			consecutiveFails = failThreshold
+			// A copy: with the address of since, Go would allocate it for each host
+			start := since
+			lastStateChange, downSince = &start, &start
 		}
 
 		discAt := disc.DiscoveredAt
@@ -526,28 +491,22 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 		}
 
 		hostMap[ip] = &pinger.HostState{
-			IP:                ip,
-			Alias:             alias,
-			Notes:             meta.Notes,
-			CIDR:              hostCIDR,
-			Status:            status,
-			ConsecutiveFails:  consecutiveFails,
-			LastStateChange:   lastStateChange,
-			IsExcluded:        matched,
-			ExclusionReason:   reason,
-			ExclusionRule:     rule,
-			DiscoveredAt:      &discAt,
-			LastDiscovered:    &lastDisc,
-			LastSeen:          lastSeen,
-			IsStatic:          disc.IsStatic,
-			AlertActive:       alertActive,
-			AlertID:           alertID,
-			AlertAcknowledged: alertAck,
-			AlertAckBy:        alertAckBy,
-			AlertAckNote:      alertAckNote,
-			AlertAckAt:        alertAckAt,
-			AlertStartedAt:    alertStartedAt,
-			LatencyHistory:    make([]float64, 0, 25),
+			IP:               ip,
+			Alias:            alias,
+			Notes:            meta.Notes,
+			CIDR:             hostCIDR,
+			Status:           status,
+			ConsecutiveFails: consecutiveFails,
+			LastStateChange:  lastStateChange,
+			DownSince:        downSince,
+			IsExcluded:       matched,
+			ExclusionReason:  reason,
+			ExclusionRule:    rule,
+			DiscoveredAt:     &discAt,
+			LastDiscovered:   &lastDisc,
+			LastSeen:         lastSeen,
+			IsStatic:         disc.IsStatic,
+			LatencyHistory:   make([]float64, 0, 25),
 		}
 	}
 
@@ -562,20 +521,8 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 		}
 	}
 
-	// Update engine targets BEFORE resolving alerts so no in-flight probe for a removed or
-	// newly excluded host can trigger an orphaned alert after ResolveIf runs.
 	c.pinger.SetTargetsAndIntervals(hostMap, subnetIntervals)
 	c.pinger.Wake()
-
-	// Close the alerts of hosts that are no longer monitored or are now excluded
-	c.alerts.ResolveIf(func(a *alerts.Alert) bool {
-		_, exists := hostMap[a.IP]
-		return !exists
-	}, alerts.ResolveRemoved)
-	c.alerts.ResolveIf(func(a *alerts.Alert) bool {
-		h, exists := hostMap[a.IP]
-		return exists && h.IsExcluded
-	}, alerts.ResolveExcluded)
 
 	c.discMu.Lock()
 	c.discoveryStatus.SubnetCapacity = totalCapacity
@@ -628,60 +575,14 @@ func (c *Coordinator) cachedSnapshotJSON(key string, build func() interface{}) (
 	return body, err
 }
 
-// invalidateSnapshots drops cached snapshot responses after target, alert or state changes.
+// invalidateSnapshots drops cached snapshot responses after target or state changes.
 func (c *Coordinator) invalidateSnapshots() {
 	c.snapGen.Add(1)
 }
 
-func (c *Coordinator) enqueueAlertBroadcast(eventType string, data interface{}) {
-	c.clientsMu.RLock()
-	hasClients := len(c.sseClients) > 0
-	c.clientsMu.RUnlock()
-	if !hasClients {
-		return
-	}
-
-	c.alertEvMu.Lock()
-	if len(c.alertEvQueue) < maxAlertBroadcastQueue {
-		c.alertEvQueue = append(c.alertEvQueue, sseEvent{eventType: eventType, data: data})
-	} else if !c.alertEvOverflow {
-		c.alertEvOverflow = true
-		c.alertEvQueue = append(c.alertEvQueue, sseEvent{
-			eventType: "desync",
-			data:      map[string]string{"reason": "alert_burst", "message": "High alert volume; refresh required"},
-		})
-	}
-	if !c.alertEvRunning {
-		c.alertEvRunning = true
-		go c.drainAlertBroadcasts()
-	}
-	c.alertEvMu.Unlock()
-}
-
-func (c *Coordinator) drainAlertBroadcasts() {
-	for {
-		c.alertEvMu.Lock()
-		if len(c.alertEvQueue) == 0 {
-			c.alertEvRunning = false
-			c.alertEvOverflow = false
-			c.alertEvMu.Unlock()
-			return
-		}
-		batch := c.alertEvQueue
-		c.alertEvQueue = nil
-		c.alertEvOverflow = false
-		c.alertEvMu.Unlock()
-
-		for _, ev := range batch {
-			c.broadcastEvent(ev.eventType, ev.data)
-		}
-	}
-}
-
 // removeIPv6Targets removes the IPv6 targets that an earlier version accepted. DINIS cannot
-// probe them: each of them had the status DOWN and an alert that never ended. The next
-// rebuild of the target list closes these alerts. The log has the description of a CIDR,
-// because it is deleted with the entry.
+// probe them: each of them had the status DOWN with no end. The log has the description of
+// a CIDR, because it is deleted with the entry.
 func removeIPv6Targets(st *store.Store) {
 	cidrs, hosts, err := st.RemoveTargets(network.IsIPv6)
 	for _, c := range cidrs {
@@ -784,8 +685,8 @@ func (idx *cidrIndex) lookup(ip string) string {
 // errHostNotMonitored is the error for a host that DINIS does not monitor.
 var errHostNotMonitored = errors.New("host not found")
 
-// UpdateHostMeta saves the alias and notes of a monitored host and applies them to the host
-// and its active alert, without rebuilding the target list. It returns the host with the new
+// UpdateHostMeta saves the alias and notes of a monitored host and applies them to the
+// host, without rebuilding the target list. It returns the host with the new
 // values. For a host that DINIS does not monitor, it saves nothing and returns
 // errHostNotMonitored.
 func (c *Coordinator) UpdateHostMeta(ip, alias, notes string) (*pinger.HostState, error) {
@@ -808,7 +709,7 @@ func (c *Coordinator) UpdateHostMeta(ip, alias, notes string) (*pinger.HostState
 	return h, nil
 }
 
-// applyHostMetaUnsafe applies saved metadata to the monitored hosts and their active alerts.
+// applyHostMetaUnsafe applies saved metadata to the monitored hosts.
 // A host without an alias shows the description of its CIDR. The caller holds rebuildMu.
 func (c *Coordinator) applyHostMetaUnsafe(metas []store.HostMeta) {
 	descriptions := make(map[string]string)
@@ -827,7 +728,6 @@ func (c *Coordinator) applyHostMetaUnsafe(metas []store.HostMeta) {
 			effective = descriptions[h.CIDR]
 		}
 		c.pinger.SetHostMeta(m.IP, effective, m.Notes)
-		c.alerts.UpdateAlertMetadata(m.IP, effective, h.CIDR)
 	}
 	c.invalidateSnapshots()
 }
@@ -1323,64 +1223,35 @@ func (c *Coordinator) discoveryLoop() {
 	}
 }
 
-// alertPersistLoop saves alert state while it changes, at most every alertSaveInterval.
-func (c *Coordinator) alertPersistLoop() {
-	ticker := time.NewTicker(alertSaveInterval)
+// downStateLoop saves the DOWN hosts while they change, at most every
+// downStateSaveInterval.
+func (c *Coordinator) downStateLoop() {
+	ticker := time.NewTicker(downStateSaveInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-c.stopChan:
 			return
 		case <-ticker.C:
-			c.saveAlertState()
+			c.saveDownState()
 		}
 	}
 }
 
-// saveAlertState writes active alerts and history to disk if they changed since the last save.
-// After a save that failed, the next call tries again: the error can come each alertSaveInterval.
-func (c *Coordinator) saveAlertState() {
-	v := c.alerts.Version()
-	if v == c.alertsSavedVersion.Load() {
+// saveDownState writes the DOWN hosts to the state file if they are not the hosts of the
+// file. A host that recovers, or that DINIS excludes or removes, is not DOWN any more, so
+// it leaves the file. After a save that failed, the next call tries again: the error can
+// come each downStateSaveInterval. Only one goroutine at a time calls this function.
+func (c *Coordinator) saveDownState() {
+	down := c.pinger.DownSince()
+	if c.downSaved != nil && maps.EqualFunc(down, c.downSaved, time.Time.Equal) {
 		return
 	}
-	if err := c.store.SaveAlertState(c.alerts.ExportState()); err != nil {
-		c.alertSaveErrors.log(fmt.Sprintf("Error saving alert state: %v", err))
+	if err := c.store.SaveDownState(down); err != nil {
+		c.stateSaveErrors.log(fmt.Sprintf("Error saving the state of the DOWN hosts: %v", err))
 		return
 	}
-	c.alertsSavedVersion.Store(v)
-}
-
-func (c *Coordinator) handleBeforeStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
-	switch newStatus {
-	case pinger.StatusDown:
-		alt := c.alerts.Trigger(h.IP, h.Alias, h.CIDR, h.LastError)
-		h.AlertActive = true
-		h.AlertID = alt.ID
-		h.AlertAcknowledged = alt.Acknowledged
-		h.AlertAckBy = alt.AcknowledgedBy
-		h.AlertAckNote = alt.AckNote
-		h.AlertAckAt = alt.AcknowledgedAt
-		h.AlertStartedAt = &alt.StartedAt
-	case pinger.StatusUp, pinger.StatusExcluded:
-		reason := alerts.ResolveRecovered
-		if newStatus == pinger.StatusExcluded {
-			reason = alerts.ResolveExcluded
-		}
-		c.alerts.Resolve(h.IP, reason)
-		h.AlertActive = false
-		h.AlertAcknowledged = false
-		h.AlertID = ""
-		h.AlertAckBy = ""
-		h.AlertAckNote = ""
-		h.AlertAckAt = nil
-		h.AlertStartedAt = nil
-	}
-}
-
-func (c *Coordinator) hasActiveAlert(ip string) bool {
-	_, exists := c.alerts.GetAlertForIP(ip)
-	return exists
+	c.downSaved = down
 }
 
 func (c *Coordinator) handleEngineStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
@@ -1393,20 +1264,9 @@ func (c *Coordinator) handleEngineStateChange(h *pinger.HostState, oldStatus, ne
 	})
 }
 
-func (c *Coordinator) handleStateChange(h *pinger.HostState, oldStatus, newStatus pinger.HostStatus) {
-	// Standalone entry point (used by manual calls/tests outside the engine probe cycle):
-	// synchronize alert manager and engine host state before broadcasting.
-	if (newStatus == pinger.StatusDown && !h.AlertActive) || ((newStatus == pinger.StatusUp || newStatus == pinger.StatusExcluded) && (h.AlertActive || c.hasActiveAlert(h.IP))) {
-		c.handleBeforeStateChange(h, oldStatus, newStatus)
-		c.pinger.SetHostAlertState(h.IP, h.AlertActive, h.AlertID, h.AlertAcknowledged, h.AlertAckBy, h.AlertAckNote, h.AlertAckAt, h.AlertStartedAt)
-	}
-
-	c.handleEngineStateChange(h, oldStatus, newStatus)
-}
-
 func (c *Coordinator) handleHostUpdated(h *pinger.HostState) {
 	// Per-packet SSE broadcasting is decoupled to enable 20,000+ host scalability.
-	// State transitions and associated alert lifecycle are handled authoritatively via handleStateChange.
+	// handleEngineStateChange broadcasts the state transitions.
 	// Aggregated metrics are broadcasted at 1s cadence via heartbeatLoop.
 }
 
@@ -2099,12 +1959,6 @@ func (s *Server) routes() {
 	// Exclusions
 	s.mux.HandleFunc("/api/exclusions", s.handleExclusions)
 
-	// Alerts
-	s.mux.HandleFunc("/api/alerts", s.handleAlerts)
-	s.mux.HandleFunc("/api/alerts/history", s.handleAlertHistory)
-	s.mux.HandleFunc("/api/alerts/acknowledge", s.handleAlertAcknowledge)
-	s.mux.HandleFunc("/api/alerts/acknowledge-all", s.handleAlertAcknowledgeAll)
-
 	// Settings
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
 
@@ -2639,9 +2493,6 @@ func getStatusWeight(h *pinger.HostState) int {
 		return 5
 	}
 	if h.Status == pinger.StatusDown {
-		if h.AlertAcknowledged {
-			return 2
-		}
 		return 1
 	}
 	if h.Status == pinger.StatusUp {
@@ -2705,11 +2556,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		if status != "" && status != "all" {
 			switch status {
 			case "down":
-				if h.Status != pinger.StatusDown || h.AlertAcknowledged || h.IsExcluded {
-					continue
-				}
-			case "ack":
-				if h.Status != pinger.StatusDown || !h.AlertAcknowledged || h.IsExcluded {
+				if h.Status != pinger.StatusDown || h.IsExcluded {
 					continue
 				}
 			case "up":
@@ -2890,8 +2737,6 @@ func (s *Server) buildSubnetsMatrix() []timeseries.SubnetMatrixBlock {
 			Status:        string(h.Status),
 			LatencyMs:     h.LatencyMs,
 			PacketLossPct: h.PacketLoss,
-			AlertActive:   h.AlertActive,
-			AlertAck:      h.AlertAcknowledged,
 			Alias:         h.Alias,
 		}
 		hostsBySubnet[subnetKey] = append(hostsBySubnet[subnetKey], cell)
@@ -3058,7 +2903,7 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 			return
 		}
-		// The rebuild stops monitoring the host and closes its alert (reason "removed")
+		// The rebuild stops monitoring the host
 		cidr := ""
 		err := s.coord.changeTargets(func() error {
 			// A single-IP CIDR entry would enroll the host again at once
@@ -3403,108 +3248,6 @@ func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 	}
-}
-
-func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	// One body for all clients: with many hosts DOWN, the list is large
-	body, err := s.coord.cachedSnapshotJSON("alerts", func() interface{} { return s.coord.alerts.GetActiveAlerts() })
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSONBytes(w, http.StatusOK, body)
-}
-
-func (s *Server) handleAlertHistory(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	limit, ok := queryLimit(w, r, 100)
-	if !ok {
-		return
-	}
-	history := s.coord.alerts.GetAlertHistory(limit)
-	writeJSON(w, http.StatusOK, history)
-}
-
-func (s *Server) handleAlertAcknowledge(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-
-	var req struct {
-		IP    string `json:"ip"`
-		ID    string `json:"id"`
-		AckBy string `json:"ackBy"`
-		Note  string `json:"note"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-
-	target := req.IP
-	if target == "" {
-		target = req.ID
-	}
-	if target == "" {
-		writeError(w, http.StatusBadRequest, "Target IP or alert ID required")
-		return
-	}
-	ackBy, err := checkAcknowledgement(req.AckBy, req.Note)
-	if err != nil {
-		writeTextError(w, err)
-		return
-	}
-
-	alert, err := s.coord.alerts.Acknowledge(target, ackBy, req.Note)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-
-	// Update host state in pinger engine only if the host is still DOWN with this alert ID
-	s.coord.pinger.SetHostAlertAck(alert.IP, alert.ID, alert.AcknowledgedBy, alert.AckNote, alert.AcknowledgedAt)
-	s.coord.invalidateSnapshots()
-
-	writeJSON(w, http.StatusOK, alert)
-}
-
-func (s *Server) handleAlertAcknowledgeAll(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-
-	var req struct {
-		AckBy string `json:"ackBy"`
-		Note  string `json:"note"`
-	}
-	// The body is optional. With a body that DINIS cannot read, DINIS acknowledges nothing.
-	// Before, DINIS ignored such a body and acknowledged all alerts with the default name.
-	if err := decodeOptionalJSON(r, &req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	ackBy, err := checkAcknowledgement(req.AckBy, req.Note)
-	if err != nil {
-		writeTextError(w, err)
-		return
-	}
-
-	ackAlerts := s.coord.alerts.AcknowledgeAll(ackBy, req.Note)
-	for _, a := range ackAlerts {
-		s.coord.pinger.SetHostAlertAck(a.IP, a.ID, a.AcknowledgedBy, a.AckNote, a.AcknowledgedAt)
-	}
-	s.coord.invalidateSnapshots()
-
-	writeJSON(w, http.StatusOK, ackAlerts)
 }
 
 const (

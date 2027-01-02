@@ -69,7 +69,7 @@ func TestMetricsEndpoint(t *testing.T) {
 	for _, want := range []string{
 		`dinis_build_info{version="9.9.9"} 1`,
 		`dinis_hosts{status="pending"}`,
-		`dinis_alerts{state="firing"} 0`,
+		`dinis_hosts{status="down"} `,
 		"# TYPE dinis_probes_total counter",
 		"dinis_probe_local_errors_total 0",
 		"# TYPE dinis_probe_late_replies_total counter",
