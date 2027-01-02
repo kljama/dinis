@@ -110,14 +110,20 @@ DINIS keeps its data in these locations:
 
   This deletes the start times that DINIS recorded since the update. A `DOWN` host that is not in the alert file starts as `PENDING`, and gets a new, later start time. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies now.
 
-  The alert file has the notes of the acknowledgements, so it can be large. With notes of 2000 letters, about 29,000 active alerts reach the limit. With notes of 2000 `<` characters, about 5,400 do. DINIS needs only `ip` and `startedAt` of each active alert. For a file that is too large, stop DINIS, keep a copy of the file, make a small file with [jq](https://jqlang.org/), and then delete the state file and start DINIS:
+  The alert file has the notes of the acknowledgements, so it can be large. With notes of 2000 letters, about 29,000 active alerts reach the limit. With notes of 2000 `<` characters, about 5,400 do. The file also has the history of alerts, so it reaches the limit with somewhat fewer active alerts. DINIS needs only `ip` and `startedAt` of each active alert. For a file that is too large, stop DINIS and make a small file with [jq](https://jqlang.org/). The paths are for a data file of your own (a binary that you start yourself, or your own volume): in the Compose stack, the files are in the volume `dinis-data`, not in `data/`. Run the two commands one at a time:
 
   ```bash
-  cp data/dinis.alerts.json data/dinis.alerts.json.orig
-  jq -c '{active: [.active[] | {ip, startedAt}]}' data/dinis.alerts.json.orig > data/dinis.alerts.json
+  cp -n data/dinis.alerts.json data/dinis.alerts.json.orig
+  cmp data/dinis.alerts.json data/dinis.alerts.json.orig &&
+    jq -c '{active: [.active[] | {ip, startedAt}]}' data/dinis.alerts.json.orig > data/dinis.alerts.json.small &&
+    cat data/dinis.alerts.json.small > data/dinis.alerts.json
   ```
 
-  Before you go back to 1.x, put the copy back: the small file has no acknowledgements and no history. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
+  The first command makes a copy. It does not overwrite a copy that is there. The second command changes the alert file only if the copy is the same as the alert file and `jq` succeeds. The alert file keeps its owner and mode. When the second command runs without a message, delete the state file and start DINIS.
+
+  If `cmp` reports a difference, the second command changes nothing. If the alert file is already the small file, you are done. If the copy is old or not complete, give it a different name, do not delete it, and run the two commands again.
+
+  If you made the small file, put the copy with all the alerts back before you go back to 1.x: the small file has no acknowledgements and no history. The command is `test -s data/dinis.alerts.json.orig && cat data/dinis.alerts.json.orig > data/dinis.alerts.json`. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
 - **Memory.** DINIS keeps a latency history in memory. After a restart, this history is empty. For each host, the history contains:
   - The last 128 raw samples.
   - 1-minute rollups for 2 hours.
