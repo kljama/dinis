@@ -257,9 +257,9 @@ func TestDashboardChecksFailedRequests(t *testing.T) {
 		}
 	}
 	for _, text := range []string{
-		"Zero outliers or degraded hosts detected!",
+		"No outliers.",
 		"No CIDRs configured. Add a subnet above.",
-		"No subnets configured yet. Click",
+		"No subnets. To add a subnet, click",
 		"No IP exclusion rules defined.",
 	} {
 		found := false

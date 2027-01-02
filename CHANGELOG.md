@@ -84,6 +84,16 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - The documentation is in `README.md` (first start) and in the manuals in `docs/`.
 - The documentation is in ASD-STE100 Simplified Technical English, but the released sections of this file did not change. The README gives the minimum Go version as "or a newer version".
 - The `search` parameter of `/api/hosts` also finds the name of the subnet. Thus, a search can give more hosts than before.
+- The dashboard has a new layout with four pages: Overview, Hosts, Subnets, and Settings. Each page has its own address, for example `#hosts`.
+- The dashboard has a light theme and a dark theme. By default, it uses the theme of your system. On the Settings page, you can select a different theme.
+- **Run discovery**, **Exclusions**, and **Add subnet** are on the Subnets page. The settings are on the Settings page. To set the API token, click **Set token** on that page.
+- The name of the button **Un-enroll Host** is now **Stop monitoring**. The name of the button **Probe Now (Manual Ping)** is now **Probe now**.
+- The dashboard uses the word "probe" for each ICMP echo request, and not "ping".
+- On the Settings page, **Save** sends only the fields that you changed. Thus it does not overwrite changes of other users in the other fields.
+- The Settings page keeps the changes that you did not save when you go to a different page. Then the text **(not saved)** shows next to **Settings**. Before you reload or close the page, the browser asks you.
+- An open dialog can have changes that you did not save. If you then go to a different page of the dashboard, the dashboard asks you first. If you continue, it discards the changes. The token dialog stays open, and the dashboard does not ask about it.
+- Before you reload or close the page, or leave the dashboard, the browser asks you about these changes. When you close the dialog **Subnets** or **Exclusions**, the text stays in its fields. The browser does not ask you about a closed dialog.
+- In one browser tab, you cannot import a configuration while a Save of the settings is not complete. A Save in a different tab, or by a different user, does not stop an import.
 
 ### Removed
 

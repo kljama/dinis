@@ -48,12 +48,12 @@ For other networks, read [Security](docs/security.md). Before you use a reverse 
    The first start builds the DINIS image.
 
 4. Open `https://<server-ip>` in a browser. The browser shows a warning, because the certificate is [self-signed](docs/installation.md#https-certificate).
-5. Click the key button in the header. Then enter the value of `DINIS_API_TOKEN`.
+5. Open the **Settings** page. Click **Set token**. Then enter the value of `DINIS_API_TOKEN`.
 
 ### Add your first target
 
-1. In the dashboard, click **Add CIDR / Subnet**.
-2. Enter a range or an address, for example `192.168.1.0/24`. Click **Add Subnet**. DINIS then finds the hosts that reply.
+1. In the dashboard, open the **Subnets** page. Then click **Add subnet**.
+2. Enter a range or an address, for example `192.168.1.0/24`. Click **Add subnet**. DINIS then finds the hosts that reply.
 3. If you do not want probes to `1.1.1.1` and `8.8.8.8`, delete the entries `1.1.1.1/32` and `8.8.8.8/32`. Use the same window.
 
 ### Change the InfluxDB token
