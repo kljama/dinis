@@ -8,7 +8,7 @@ This manual is for the person who installs, updates, and backs up DINIS. Back to
 
 To build DINIS from the source code, you must have Go. Use the version that the README gives in [Prerequisites](../README.md#prerequisites), or a newer one. This version is the `go` line of `go.mod`. CI uses `govulncheck` with this version for each change and one time each week. The run has a failure if this version has a known vulnerability in code that DINIS calls.
 
-If the Go on your system is a previous version (1.21 or newer), the `go` command downloads this version and builds with it. This occurs with `GOTOOLCHAIN=auto`, which is the default. If `GOTOOLCHAIN` is `local`, the command does not download. It stops with the message `go.mod requires go >= ...`.
+If your system has a Go version before this one (1.21 or newer), the `go` command downloads this version and builds with it. This occurs with `GOTOOLCHAIN=auto`, which is the default. If `GOTOOLCHAIN` is `local`, the command does not download. It stops with the message `go.mod requires go >= ...`.
 
 The `go` line sets only the minimum version that is permitted. We recommend that you build with the newest patch release of a Go that has this version or a newer one. The patch release is the third number of the version.
 
@@ -36,7 +36,7 @@ At the start, DINIS writes the method to the log (`ICMP probes use ...`). The me
 
 These settings are necessary only for a large number of hosts.
 
-- **Neighbor (ARP) table.** Linux keeps an ARP entry for each host in a network that connects directly to the DINIS system. With Docker, these are the networks of the Docker host. By default, Linux can delete stale entries when the table has more than 128 entries. By default, it accepts a maximum of 1024 entries. Then probes can wait for a new ARP request, or have a failure with `neighbour table overflow` in the kernel log.
+- **Neighbor (ARP) table.** Linux keeps an ARP entry for each host in a network that connects directly to the DINIS system. With Docker, these are the networks of the Docker host. By default, Linux can delete expired entries when the table has more than 128 entries. By default, it accepts a maximum of 1024 entries. Then probes can wait for a new ARP request, or have a failure with `neighbour table overflow` in the kernel log.
 
   If DINIS monitors more than approximately 100 directly connected hosts, set limits that are more than this number of hosts:
   ```
@@ -49,7 +49,7 @@ These settings are necessary only for a large number of hosts.
 
 ## Install with Docker Compose
 
-Do the steps of [Start with Docker Compose](../README.md#start-with-docker-compose) in the README. This section has the details.
+Do the steps of [Start with Docker Compose](../README.md#start-with-docker-compose) in the README. This section has more information.
 
 The stack has four containers and two start jobs:
 
@@ -62,7 +62,7 @@ The stack has four containers and two start jobs:
 | dinis-data | — | Start job. It gives the files in the `dinis-data` volume to the user of DINIS, then it stops. |
 | nginx-certs | — | Start job. If there is no certificate, it makes a self-signed certificate. Then it stops. Refer to [HTTPS certificate](#https-certificate). |
 
-Before the first start, set your secrets. For the safe settings, refer to [Security](security.md).
+Before the first start, set secrets that you make. For the safe settings, refer to [Security](security.md).
 
 **NOTES:**
 
@@ -81,11 +81,11 @@ If your Docker sets a proxy, do these steps:
 2. Make the containers again with `docker compose up -d --force-recreate`. A `docker compose restart` is not sufficient.
 3. If you do not trust the proxy, [change the token](security.md#change-the-influxdb-token).
 
-### A Go image of a previous version
+### A Go version that is too low
 
 Docker builds the DINIS image at the first start. If the build stops with the message `go.mod requires go >= ...`, the Go image of the build has a Go version that is too low. Docker can have it from a previous build. Do these steps:
 
-1. Get the new images and build again with `docker compose build --pull`.
+1. Enter `docker compose build --pull`. This command gets the new images and builds again.
 2. Enter `docker compose up -d`.
 
 If the message comes again, the registry that your Docker uses (for example, a mirror) does not have the new Go image at this time.
@@ -124,7 +124,7 @@ To get a new self-signed certificate, for example after you change `TLS_SELF_SIG
 1. Remove the two files.
 2. Enter `docker compose up -d --force-recreate nginx-certs nginx`.
 
-Do not set `NGINX_CERT_DIR` to a Let's Encrypt `live/` directory. The files in that directory are symbolic links to `../../archive/`, and the container cannot open the files through these links. Copy the files as an alternative.
+Do not set `NGINX_CERT_DIR` to a Let's Encrypt `live/` directory. The files in that directory are symbolic links to `../../archive/`, and the container cannot open the files through these links. Copy the files into a different directory.
 
 **NOTE:** Port 8181 (InfluxDB) does not go through Nginx and has no TLS. Grafana and other clients send the InfluxDB token on this port without encryption.
 
@@ -140,13 +140,13 @@ Do not set `NGINX_CERT_DIR` to a Let's Encrypt `live/` directory. The files in t
    ```
 2. Open `https://localhost:8888`.
 
-If a different program on your computer uses port 8888, use `-L 9888:127.0.0.1:8888` and open `https://localhost:9888`. The browser shows a warning if the certificate does not have the name `localhost`.
+If a different program on your computer uses port 8888, use `-L 9888:127.0.0.1:8888`. Then open `https://localhost:9888`. The browser shows a warning if the certificate does not have the name `localhost`.
 
 #### Grafana on a different system
 
 **CAUTION:** Do this only in a network that you trust. The port has no TLS, and Grafana sends the token without encryption.
 
-1. Make sure that InfluxDB has your secret token: not an empty token, and not the token of `.env.example`. To set or change the token, refer to [Change the InfluxDB token](security.md#change-the-influxdb-token).
+1. Make sure that InfluxDB has a secret token that you made. An empty token and the token of `.env.example` are not permitted. To set or change the token, refer to [Change the InfluxDB token](security.md#change-the-influxdb-token).
 2. Set `INFLUXDB3_PORT` to the address of the server in your network, for example `192.168.1.10:8181`.
 3. Enter `docker compose up -d`.
 
@@ -154,7 +154,7 @@ Programs on the server must then also use this address, and not `localhost`.
 
 #### A value with only a port
 
-A value with only a port, for example `8181`, usually opens the port on all addresses of the server. An `.env` from a previous version of DINIS has such a value, and an update does not change it. On Linux, Docker can open a port also if a firewall such as `ufw` has a rule against it.
+A value with only a port, for example `8181`, usually opens the port on all addresses of the server. An `.env` from some previous versions of DINIS has such a value, and an update does not change it. On Linux, Docker can open a port also if a firewall such as `ufw` has a rule against it.
 
 If no other system uses the two ports, do these steps:
 
@@ -173,6 +173,9 @@ To change the network, do these steps:
 1. If you connected a different container (for example, Grafana) to the network of the stack, disconnect it first. Refer to [Connect an external Grafana instance](influxdb-grafana.md#connect-an-external-grafana-instance).
 2. In `.env`, set `DINIS_SUBNET` to a private network that no other network uses, for example `DINIS_SUBNET=10.213.77.0/24`.
 3. If your `.env` has a value for `DINIS_TRUSTED_PROXIES`, remove the value or change it too. DINIS must trust the new network.
+
+**CAUTION:** If the stack operates, always use `--force-recreate`. Without it, Docker Compose shows no error, but DINIS does not find the name `influxdb3` in the new network. The probe results then do not go to InfluxDB. The data in the Docker volumes stays.
+
 4. Make the containers again:
    ```bash
    docker compose up -d --force-recreate
@@ -180,11 +183,11 @@ To change the network, do these steps:
 
 If the value of `DINIS_TRUSTED_PROXIES` does not contain the new network, DINIS gets the address of Nginx for all users. They are then one client for the [limits](api.md#limits-for-one-client). If you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can reject all of them.
 
-**CAUTION:** Always use `--force-recreate` if the stack operates. Without it, Docker Compose shows no error, but DINIS does not find the name `influxdb3` in the new network. The probe results then do not go to InfluxDB. The data in the Docker volumes stays.
-
 ## Install the standalone binary
 
 The [System requirements](#system-requirements) are applicable.
+
+**CAUTION:** Read [Security](security.md) before you connect DINIS to a network that is not safe. By default, DINIS listens on all interfaces and does not use authentication. The default address `0.0.0.0` includes IPv6 if the system has IPv6.
 
 1. Get the source code:
    ```bash
@@ -203,8 +206,6 @@ The [System requirements](#system-requirements) are applicable.
 
 A new data file has three targets, and two of them are public. Refer to [Limits](how-it-works.md#limits). For all flags, refer to [Command-line flags](configuration.md#command-line-flags).
 
-**CAUTION:** Read [Security](security.md) before you connect DINIS to a network that is not safe. By default, DINIS listens on all interfaces and does not use authentication. The default address `0.0.0.0` includes IPv6 if the system has IPv6.
-
 In this installation, the InfluxDB export is off. To set the export to on, use the `-influxdb-url` flag.
 
 ## Reverse proxy
@@ -220,7 +221,7 @@ These rules are applicable to the proxy and to its headers:
 - **Two proxies in a row.** `DINIS_TRUSTED_PROXIES` must have the addresses of the two proxies. If it has only the last one, DINIS uses the address of the outer proxy for all users. If all addresses are trusted proxies, DINIS uses the first one of the list.
 - **An item that is not an address.** If DINIS finds such an item (for example, `unknown`), it does not know the client, and `DINIS_ALLOWED_CLIENT_IPS` rejects the request.
 - **Loopback addresses.** The filter always accepts the loopback addresses of the server. If the proxy connects to DINIS from such an address and sends no address of the client, all of its users go through the filter.
-- **Replace the `X-Forwarded-Host` header.** The proxy must also replace the `X-Forwarded-Host` header of the client. DINIS uses this header as an alternative to the `Host` header. If the proxy sends the header of the client, `DINIS_ALLOWED_HOSTS` gives no protection. For Nginx, use `proxy_set_header X-Forwarded-Host $http_host;`. For HAProxy, use `http-request set-header X-Forwarded-Host %[req.hdr(Host)]`.
+- **Replace the `X-Forwarded-Host` header.** The proxy must also replace the `X-Forwarded-Host` header of the client. DINIS uses this header and not the `Host` header. If the proxy sends the header of the client, `DINIS_ALLOWED_HOSTS` gives no protection. For Nginx, use `proxy_set_header X-Forwarded-Host $http_host;`. For HAProxy, use `http-request set-header X-Forwarded-Host %[req.hdr(Host)]`.
 - **The `docker` and `private` presets.** These presets trust all private addresses. A client with a private address can then send an incorrect `X-Forwarded-For` header and go through the filter. This is possible if the client can connect to DINIS directly. It is also possible if the proxy adds its address to the header of the client and does not replace the header.
 - **The Docker Compose stack.** The default is the Compose network (`DINIS_SUBNET`, `172.30.0.0/24`). Nginx replaces the `X-Forwarded-For` header of the client with the address that it receives the connection from.
 - **One Docker address for all clients.** In some Docker configurations (for example, rootless Docker), Nginx receives all connections from the same Docker address. All users are then one client for the [limits for one client](api.md#limits-for-one-client). If you set `DINIS_ALLOWED_CLIENT_IPS` in such a configuration, DINIS rejects all clients.
@@ -228,7 +229,9 @@ These rules are applicable to the proxy and to its headers:
 
 ## Update
 
-For the Compose stack, enter the commands of [Update](../README.md#update) in the README. Read the part "Before you update" of the new version in [CHANGELOG.md](../CHANGELOG.md) first.
+**CAUTION:** In the Compose stack, do not use only `git pull` and `docker compose up -d`. DINIS then continues to operate from the previous image, and Nginx can continue to use its previous configuration. Docker shows no message about it.
+
+For the Compose stack, first read the part "Before you update" of the new version in [CHANGELOG.md](../CHANGELOG.md). Then enter the commands of [Update](../README.md#update) in the README.
 
 For the standalone binary, do these steps:
 
@@ -239,21 +242,19 @@ For the standalone binary, do these steps:
    git pull && go build -o dinis .
    ```
 4. If you gave the binary the capability with `setcap` (refer to [Permission for ICMP sockets](#permission-for-icmp-sockets)), enter that command again. A new build removes the capability.
-5. Stop DINIS and start it again. The data file stays.
+5. Stop DINIS. Then start it again. The data file stays.
 
 ### Notes for the Compose stack
 
 #### The version that you get
 
-`git pull` gets the newest commit of the branch `main`. To use only published versions, enter `git fetch --tags && git checkout vX.Y.Z` as an alternative to `git pull`. Replace `vX.Y.Z` with the number of the version, which is on the [page of the releases](https://github.com/kljama/dinis/releases). `git checkout main && git pull` goes back to the branch.
+`git pull` gets the newest commit of the branch `main`. To use only published versions, enter `git fetch --tags && git checkout vX.Y.Z` and not `git pull`. Replace `vX.Y.Z` with the number of the version, which is on the [page of the releases](https://github.com/kljama/dinis/releases). `git checkout main && git pull` goes back to the branch.
 
 To see the version that operates, use `docker compose exec dinis dinis -version`.
 
 #### Commands with errors
 
-If a command stops with an error, the commands after it do not start. For example, `git pull` can stop if you changed a file of the repository. Correct the problem, then enter all commands again.
-
-**CAUTION:** Do not use only `git pull` and `docker compose up -d`. DINIS then continues to operate from the previous image, and Nginx can continue to use its previous configuration. Docker shows no message about it.
+If a command stops with an error, the commands after it do not start. For example, `git pull` can stop if you changed a file of the repository. Correct the problem. Then enter all commands again.
 
 #### Data and settings
 
@@ -277,11 +278,11 @@ Do this after DINIS stops, because a previous version that continues to operate 
 
 ### Update from DINIS 1.x
 
-After an update from DINIS 1.x, there is no state file. DINIS then reads the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It does not change or delete that file. Thus, you can go back to 1.x. If DINIS cannot read the file, it writes a warning to the log and starts without these times.
+After an update from DINIS 1.x, there is no state file. DINIS then reads the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. DINIS always keeps that file without changes. Thus, you can go back to 1.x. If DINIS cannot read the file, it writes a warning to the log and starts without these times.
 
 DINIS reads an alert file of a maximum of 64 MiB (67,108,864 bytes). The file has the notes of the acknowledgements, and thus it can be large. With notes of 2000 letters, approximately 29,000 active alerts give a file of this size. With notes of 2000 `<` characters, approximately 5,400 active alerts are sufficient. The file also has the history of alerts. Thus, the file is at the limit with a smaller number of active alerts.
 
-If the file is larger, DINIS writes a warning to the log and starts without the previous start times. The `DOWN` hosts get new start times. DINIS does not change the alert file.
+If the file is larger, DINIS writes a warning to the log and starts without the start times of this file. The `DOWN` hosts get new start times. DINIS does not change the alert file.
 
 DINIS writes the state file also after such a warning. Thus, a subsequent start does not read the alert file again. It is possible to try again if you can correct the cause without a change of the content of the file. An example of such a cause is the permission of the file.
 
@@ -295,6 +296,8 @@ DINIS writes the state file also after such a warning. Thus, a subsequent start 
 After these steps, a `DOWN` host that is not in the alert file starts as `PENDING`. It gets a new start time that is after the deleted one. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies at this time. Refer to [the decision record](adr/0002-remove-alerting.md).
 
 ## Backup
+
+**CAUTION:** If you want to keep your data, do not use `docker compose down -v`. This command deletes the volumes with all data.
 
 Make a backup before each update. These are the parts:
 
@@ -351,7 +354,7 @@ For the standalone binary:
    ```bash
    mkdir -p data && cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/
    ```
-   If you use a different `-data` value, copy that data file and its state file back into the directory of the data file. Before you copy, make sure that this directory is there. If it is not there, make it.
+   If you use a different `-data` value, copy that data file and its state file back. Put them into the directory of the data file. Before you copy, make sure that this directory is there. If it is not there, make it.
 3. Start DINIS.
 
 The latency history in memory is not part of the backup.
@@ -370,5 +373,3 @@ The CSV import changes only hosts that DINIS monitors. The CSV file has a row fo
 - A promoted host comes back only as a discovered host, if the sweep finds it.
 
 If you restore the data directory, you get all of them back.
-
-**CAUTION:** Do not use `docker compose down -v` if you want to keep your data. This command deletes the volumes with all data.

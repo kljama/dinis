@@ -53,7 +53,7 @@ DINIS calculates the time slot from the IP address. Adjacent addresses get time 
 
 After a probe failure, DINIS does not wait for the next time slot of the host. It sends the next probe after `confirmProbeSec` seconds. The default is 10 seconds. DINIS continues until the host replies or its status is `DOWN`. Then the host goes back to its time slot.
 
-With the default settings, the status changes to `DOWN` approximately 10 to 70 seconds after an outage starts. This rule is applicable only if the interval is longer than `confirmProbeSec`. To send probes only at the time slots, set `confirmProbeSec` to `0`.
+With the default settings, the status changes to `DOWN` approximately 10 to 70 seconds after an outage starts. The rules of this section are applicable only if the interval is longer than `confirmProbeSec`. To send probes only at the time slots, set `confirmProbeSec` to `0`.
 
 ### Timeout
 
@@ -76,21 +76,21 @@ A manual probe (`POST /api/hosts/{ip}/ping`) is not part of them. But it changes
 
 A manual probe also counts for `failThreshold` and `recoveryThreshold`. Thus, some manual probes without a reply can set a host to `DOWN`.
 
-The packet loss of a host is the total loss from the time when DINIS started to monitor it. It starts again after DINIS starts again. It also starts again if DINIS stops to monitor the host and then starts to monitor it again. An example is when you disable and enable its CIDR.
+The packet loss of a host is the total loss from the time when DINIS started to monitor it. It starts again after DINIS starts again. It also starts again if you stop the monitoring of the host and then start it again. An example is when you disable and enable its CIDR.
 
 The average latency of a host is the mean of the replies to its last 25 probes.
 
 ## Measurement
 
-All scheduled and manual probes use one ICMP socket, and one reader receives their replies. Each discovery sweep opens a second socket with its reader, and closes it at the end. This section is not applicable to the `ping` command method (refer to [Permission for ICMP sockets](installation.md#permission-for-icmp-sockets)).
+All scheduled and manual probes use one ICMP socket, and one reader receives their replies. Each discovery sweep opens a second socket with a second reader. It closes this socket at the end of the sweep. This section is not applicable to the `ping` command method (refer to [Permission for ICMP sockets](installation.md#permission-for-icmp-sockets)).
 
 ### Time of a sample
 
-Each sample in the history and in the InfluxDB export has the time when DINIS sent the probe. This is also applicable to a probe that had a timeout. Thus, the samples of a host are on its time slots, and the timeout does not move the start or the end of an outage. DINIS writes a failure sample when its timeout ends. Thus, InfluxDB receives the sample a maximum of `timeoutMs` after its timestamp.
+Each sample in the history and in the InfluxDB export has the time when DINIS sent the probe. This is also applicable to a probe that had a timeout. Thus, the samples of a host are on its time slots, and the timeout does not move the start or the end of an outage. DINIS writes a failure sample when its timeout is completed. Thus, InfluxDB receives the sample a maximum of `timeoutMs` after its timestamp.
 
 ### Round-trip time
 
-The round-trip time starts immediately before DINIS sends the request. It ends at the time when the Linux kernel received the reply. Thus, a busy DINIS process does not increase the measured latency.
+The round-trip time starts immediately before DINIS sends the request. It stops at the time when the Linux kernel received the reply. Thus, the quantity of work of the DINIS process does not increase the measured latency.
 
 ### Errors
 
@@ -104,7 +104,7 @@ A probe to a host that does not reply uses a worker for the full timeout. A work
 
 With the default settings, approximately 45,000 hosts can be unavailable at the same time, and all probes stay at their scheduled times. These settings are 1000 workers, a timeout of 1000 ms, and an interval of 60 seconds. Each probe without a reply uses a worker for `timeoutMs`. Thus, a shorter timeout or more workers increase this number.
 
-By default, DINIS sends probes to `DOWN` hosts at their usual interval. Thus, DINIS finds a recovery in one interval or less, and the probe data in InfluxDB has no gaps during an outage.
+By default, DINIS sends probes to `DOWN` hosts at their usual interval. Thus, DINIS finds a recovery in one interval or less, and InfluxDB gets probe data during all of the outage.
 
 ### Optional back-off
 
@@ -115,11 +115,11 @@ You can set `downProbeIntervalSec` to a value that is longer than the usual inte
 
 DINIS then sends a probe to such a host only each `downProbeIntervalSec` seconds. This decreases the number of probes during long outages. But DINIS finds a recovery a maximum of `downProbeIntervalSec` seconds after it occurs. Thus, outages in DINIS and in InfluxDB are longer than the outages of the hosts. The [query for alerts](influxdb-grafana.md#alerts-with-grafana) must then also have a longer time range. Use the back-off only if more hosts are unavailable at the same time than the workers can send probes to.
 
-Versions before data file version 2 had a default of 300 seconds. When DINIS loads a data file of a previous version that continues to have 300, it sets the value to `0`. Other values do not change. The import of a previous [configuration file](configuration.md#configuration-file) does the same.
+Versions before data file version 2 had a default of 300 seconds. When DINIS loads a data file with a data file version before 2 that has 300, it sets the value to `0`. Other values do not change. The import of a [configuration file](configuration.md#configuration-file) does the same if its `schemaVersion` is less than 2 or is missing.
 
 ## Outages
 
-A host with the status `DOWN` has the field `downSince` in the API. This field gives the time when its status changed to `DOWN`. The dashboard shows this time. The field stays until the host is `UP` again. DINIS also removes it if it excludes the host or stops to monitor it.
+A host with the status `DOWN` has the field `downSince` in the API. This field gives the time when its status changed to `DOWN`. The dashboard shows this time. The field stays until the host is `UP` again. DINIS also removes it if it excludes the host or stops the monitoring of the host.
 
 DINIS does not keep a history of outages, and it does not send email, webhook messages, or other notifications. The InfluxDB export has each probe result. Refer to [Alerts with Grafana](influxdb-grafana.md#alerts-with-grafana).
 
@@ -131,7 +131,7 @@ The procedure is different for each type of target.
 
 To remove the target, delete its CIDR entry.
 
-If a different CIDR entry also contains the address, DINIS keeps the host as a static target. The host stays a static target also after you delete that entry. Then un-enroll the host (`DELETE /api/hosts/{ip}/enrollment`, or **Un-enroll** in the dashboard).
+If a different CIDR entry also contains the address, DINIS keeps the host as a static target. The host stays a static target also after you delete that different entry. Then un-enroll the host (`DELETE /api/hosts/{ip}/enrollment`, or **Un-enroll** in the dashboard).
 
 To stop the probes but keep the settings, disable the CIDR entry. If an enabled larger CIDR also contains the address, DINIS continues to monitor the host as part of that range.
 

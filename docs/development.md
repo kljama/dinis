@@ -30,6 +30,8 @@ go tool -modfile=tools/go.mod govulncheck ./...
 - `go test` also includes `scripts/stecheck`. Refer to [Documentation language](#documentation-language).
 - The two `go tool` commands download the tools the first time.
 
+**CAUTION:** Use `verify_e2e.py` only on a test installation. It changes the configuration of the DINIS that it examines, and does not restore it.
+
 For some tests, `go test` is not sufficient:
 
 | Command | Subject of the test | Requirements |
@@ -42,8 +44,6 @@ For some tests, `go test` is not sufficient:
 | `scripts/docker-user-test.sh` | The user of the DINIS container, and an update from a version that operated as root | Docker |
 | `python3 verify_e2e.py` | The API of a DINIS that operates | Python 3. The variables are in the first lines of the script. It sends no API token. |
 
-**CAUTION:** Use `verify_e2e.py` only on a test installation. It changes the configuration of the DINIS that it tests, and does not restore it.
-
 ## Benchmarks
 
 ```bash
@@ -55,40 +55,41 @@ This compares the benchmarks of `origin/main` and of your last commit, and gives
 ## Rules that CI checks
 
 - The README has the Go version of the `go` line of `go.mod`.
-- The first section of `CHANGELOG.md` is the version in `main.go`. With a version that ends with `-dev`, its name is `Unreleased`.
+- The first section of `CHANGELOG.md` is the version in `main.go`. With a version that has `-dev` at the end, its name is `Unreleased`.
 
 ## Documentation language
 
 All documentation must be in ASD-STE100 Simplified Technical English (STE). This rule is applicable to all Markdown files. In `CHANGELOG.md`, it is not applicable to the sections of released versions, which do not change.
 
-We use Issue 9 of the standard (January 2025). You can get a free copy from the [official website](https://www.asd-ste100.org). The copy has the rules and the dictionary. Do not use your memory: find each word in the dictionary.
+We use Issue 9 of the standard (January 2025). You can get a free copy from the [official website](https://www.asd-ste100.org). The copy has the rules and the dictionary. Do not use your memory. Find each word in the dictionary.
 
 ### Checks of the program
 
 The test in `scripts/stecheck` does these checks:
 
 - A procedural sentence has a maximum of 20 words. A sentence is procedural if one of these conditions occurs:
-  - It is in a numbered list.
+  - It is a part of a numbered step, also after a code block.
   - It is in a `CAUTION` or a `WARNING`.
-  - It starts with one of the usual instruction verbs.
+  - It has one of the usual instruction verbs at its start or after a condition.
 - A descriptive sentence has a maximum of 25 words.
 - A paragraph or a list item has a maximum of 6 sentences.
 - There are no contractions and no semicolons.
 - No word is on the list of words that are not approved. The list is not the full dictionary.
-- A word that ends with "-ing" is permitted only if it is on the list of the program.
+- "work", "test", "end", and "restart" are not verbs. The program finds only the usual constructions.
+- A word with "-ing" at the end is permitted only if it is on the list of the program.
 - There is no perfect tense after "has", "have", or "had".
 - There is no passive voice with "by" and an agent.
 
-The program does not read code blocks, code spans, HTML comments, link targets, and quoted text.
+The program does not read code blocks, code spans, HTML comments, link targets, and quoted text. A code block has fences or an indent.
 
-If a check gives a problem for a correct text, change the list in `scripts/stecheck` and give the cause in the pull request. Add a word to that list only after you find its "not approved" entry in the dictionary.
+If a check gives a problem for a correct text, change the list in `scripts/stecheck`. Then give the cause in the pull request. Add a word to that list only after you find its "not approved" entry in the dictionary.
 
 ### Checks by a person
 
 A test without a failure does not show that a text is in STE. A person must do these checks:
 
 - Each word has its "approved meaning" and part of speech of the dictionary, or it is a technical noun or verb.
-- One term is used for one thing.
+- Each thing has only one term.
 - No noun cluster has more than three words.
 - A procedure uses the imperative, and each sentence has only one instruction.
 - A description does not use the imperative, and uses the passive voice only if the agent is unknown.
@@ -96,6 +97,7 @@ A test without a failure does not show that a text is in STE. A person must do t
 - Articles are there where they are necessary.
 - A `WARNING` is for a risk of injury, and a `CAUTION` is for a risk of damage. Each one starts with a command or a condition, is before its step, and gives the risk.
 - A note gives information only.
+- "as" is not a conjunction.
 - Each sentence is correct for the software.
 
 ### Term list
@@ -118,6 +120,8 @@ Use these technical nouns (rule 1.5) for these things. Use only one term for eac
 | exclusion rule | An address or a range to which DINIS sends no probes. |
 | stack | The containers and the network of `docker-compose.yml`. |
 | export | The data that DINIS writes to InfluxDB or to a file. |
+| monitoring | The probes that DINIS sends to a host at its interval, and their results. |
+| intentional regression | A change that makes the code slower or larger, and that you want. |
 | run | One operation of a script, a CI job, or a benchmark. |
 | failure | A performance error, or a loss of serviceability. |
 | size | The quantity of bytes of a file or a request. |
@@ -159,7 +163,7 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
 ├── data/                 # Default directory for the data file and the state file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
-├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits). doccheck/ checks the links of the Markdown files.
+├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits). doccheck/ checks the links of the Markdown files. stecheck/ checks them for some rules of ASD-STE100.
 ├── docs/                 # The manuals. adr/ has the decisions about the project, with their reasons.
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
 ├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test, benchmarks of a pull request against its base. go-line.yml opens a pull request if the oldest permitted Go release has a vulnerability.

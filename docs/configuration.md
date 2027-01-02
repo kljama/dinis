@@ -9,7 +9,7 @@ This manual gives the flags, the environment variables, the settings, and the fi
 | `-port` | `DINIS_PORT` | `8080` | The HTTP port for the API and the dashboard, 0 to 65535. With `0`, the system gives DINIS a free port, and the log shows it. For a different number, DINIS does not start. |
 | `-host` | `DINIS_HOST` | `0.0.0.0` | The HTTP listen address. The default is all interfaces. With `0.0.0.0`, DINIS also accepts IPv6 connections if the system has IPv6. An IPv6 address can have brackets or not: `::1` and `[::1]` are the same. If DINIS cannot listen on this address and the port, it does not start. |
 | `-data` | `DINIS_DATA` | `data/dinis.json` | The path of the JSON data file. If there is no file, DINIS makes the file and adds the default targets. |
-| `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files as an alternative to the built-in files, and it sends no `Content-Security-Policy` for them. |
+| `-static` | `DINIS_STATIC` | `""` | A directory with dashboard files. DINIS uses these files and not the built-in files. It sends no `Content-Security-Policy` for them. |
 | `-api-token` | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `-allowed-hosts` | `DINIS_ALLOWED_HOSTS` | `""` | A list of accepted `Host` header values, with commas between the items. This gives protection against DNS rebinding. DINIS always accepts `localhost`, `127.0.0.1`, and `::1`. The value `*` accepts all hosts. If the value has no item (for example, `,`), DINIS does not start. |
 | `-allowed-client-ips` | `DINIS_ALLOWED_CLIENT_IPS` | `""` | A list of client IPs and CIDRs that can use the dashboard and the API, with commas between the items. DINIS always accepts loopback addresses. If an item is not an IP address or a CIDR, DINIS does not start. If the value has no item (for example, `,`), DINIS does not start. |
@@ -51,7 +51,7 @@ In the Compose stack, DINIS always uses port 8080 in its container, and Nginx se
 | `TLS_SELF_SIGNED_CN` | `localhost` | The common name of the self-signed certificate. |
 | `TLS_SELF_SIGNED_SAN` | `DNS:localhost,IP:127.0.0.1` | The names and IPs of the self-signed certificate. |
 | `INFLUXDB3_PORT` | `8181` (`.env.example`: `127.0.0.1:8181`) | The host port for InfluxDB 3 Core (HTTP API and Flight SQL). Docker publishes this port directly. It can have an address before the port. Refer to [Access from other systems](installation.md#access-from-other-systems). |
-| `DINIS_DATA` | `/data/dinis.json` | The path of the data file in the container, on the `dinis-data` volume. It must be in `/data`, because DINIS cannot write to other directories. It then does not start. |
+| `DINIS_DATA` | `/data/dinis.json` | The path of the data file in the container, on the `dinis-data` volume. It must be in `/data`, because DINIS cannot write to other directories. If the path is not in `/data`, DINIS does not start. |
 | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `DINIS_ALLOWED_HOSTS` | `""` | The accepted `Host` header values. |
 | `DINIS_ALLOWED_CLIENT_IPS` | `""` | The client IPs and CIDRs that can use DINIS. |
@@ -113,7 +113,7 @@ At the start, DINIS changes each saved setting that is out of range to a value i
 `PUT /api/config` replaces the configuration with a file:
 
 - The file replaces all CIDRs and all exclusion rules. DINIS deletes the CIDRs and the rules that are not in the file. The file must contain `cidrs` and `exclusions`. An empty list deletes all entries.
-- A setting that is not in the file keeps its value. DINIS changes values that are out of range to the nearest permitted value, as for `/api/settings`.
+- A setting that is not in the file keeps its value. DINIS changes values that are out of range to the nearest permitted value. `/api/settings` does the same.
 - `schemaVersion` tells the defaults that were applicable when a program wrote the file. Refer to [The field `schemaVersion`](#the-field-schemaversion).
 - If a deleted CIDR is a single IP address, DINIS also deletes its static host.
 - CIDRs and rules that stay keep the time when you made them.
@@ -123,7 +123,7 @@ At the start, DINIS changes each saved setting that is out of range to a value i
 
 ### The field `schemaVersion`
 
-A file without `schemaVersion` is from a DINIS version before 2. If such a file has `downProbeIntervalSec` set to `300` (the previous default), DINIS uses the default `0`, and the preview gives this in `notes`. Thus, you can import a previous file after an upgrade without changes to it.
+A file without `schemaVersion` is from a DINIS version before 2. If such a file has `downProbeIntervalSec` set to `300` (the previous default), DINIS uses the default `0`, and the preview gives this in `notes`. Thus, you can import a file from a previous version after an upgrade without changes to it.
 
 If you write a file manually and want to keep the back-off at 300 seconds, add `"schemaVersion": 2`.
 
@@ -137,7 +137,7 @@ If you write a file manually and want to keep the back-off at 300 seconds, add `
 
 ### Commands
 
-For the Compose stack, change these commands as [Address for the examples](api.md#address-for-the-examples) tells.
+For the Compose stack, change these commands. For the changes, refer to [Address for the examples](api.md#address-for-the-examples).
 
 ```bash
 curl -o dinis-config.json http://localhost:8080/api/config
@@ -145,14 +145,14 @@ curl -X POST -H "Content-Type: application/json" --data-binary @dinis-config.jso
 curl -X PUT -H "Content-Type: application/json" --data-binary @dinis-config.json http://localhost:8080/api/config
 ```
 
-In the dashboard, open the settings and use **Export** or **Import** in the section **Configuration File**. The dashboard shows the changes first. Then you accept the import.
+In the dashboard, open the settings. Then use **Export** or **Import** in the section **Configuration File**. The dashboard shows the changes first. Then you accept the import.
 
 ## Host aliases and notes as CSV
 
 `GET /api/hosts/export` gives all monitored hosts as a CSV file. The columns are `ip`, `alias`, `notes`, `subnet`, `status`, `static`, and `last_reply`.
 
 - The file starts with a UTF-8 byte order mark. Excel then shows special characters (for example, umlauts) correctly.
-- To get semicolons as an alternative to commas, add `?delimiter=semicolon`. Excel with a comma as the decimal separator (for example, German) uses semicolons.
+- To get semicolons and not commas, add `?delimiter=semicolon`. Excel with a comma as the decimal separator (for example, German) uses semicolons.
 - In the dashboard, click **Export CSV** in the explorer view. The dashboard selects the delimiter from the language settings of the browser.
 
 `POST /api/hosts/import` sets the alias and the notes of monitored hosts from a CSV file. Send the file as the request body.
@@ -167,9 +167,9 @@ In the dashboard, open the settings and use **Export** or **Import** in the sect
 - With `?dryRun=true`, DINIS only shows the result. It does not change data.
 - The maximum file size is 16 MB.
 
-To use the dashboard, click **Import CSV** in the explorer view. The dashboard shows the result of a dry run first. Then you accept the import.
+In the dashboard, click **Import CSV** in the explorer view. The dashboard shows the result of a dry run first. Then you accept the import.
 
-For the Compose stack, change these commands as [Address for the examples](api.md#address-for-the-examples) tells.
+For the Compose stack, change these commands. For the changes, refer to [Address for the examples](api.md#address-for-the-examples).
 
 ```bash
 curl -o dinis-hosts.csv "http://localhost:8080/api/hosts/export?delimiter=semicolon"

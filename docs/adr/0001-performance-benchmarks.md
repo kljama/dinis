@@ -4,13 +4,12 @@ Date: 2027-01-01. Status: accepted.
 
 ## Context
 
-DINIS monitors a maximum of some ten thousand hosts. A change can make DINIS much slower, or
-make it use much more memory, while no test has a failure. The tests of DINIS examine
-results, not the time or the memory that a change uses.
+DINIS can monitor some tens of thousands of hosts. A change can make DINIS much slower, or
+make it use much more memory. But no test has a failure then. The tests of DINIS examine
+results. They do not examine the time or the memory that a change uses.
 
 The runners of GitHub are shared virtual machines with different CPUs. You cannot compare a
-time from one runner with a time from a
-different runner. Thus, a baseline that you keep in a file is not satisfactory.
+time from one runner with a time from a different runner. Thus, a baseline that you keep in a file is not satisfactory.
 
 ## Decision
 
@@ -32,7 +31,8 @@ Most of them operate with 1,000 and with 10,000 entries.
   hosts have the start time of their outage.
 - For an outage, there are benchmarks of probe failures and of a host that goes DOWN and
   comes back. The benchmark of the target list operates with DOWN hosts.
-- No benchmark sends a packet to a different host. For no benchmark is a specified time of day necessary.
+- No benchmark sends a packet to a different computer. It is not necessary to start a benchmark
+  at a specified time of day.
 - No benchmark skips, also not for one platform. A skip causes a failure of the job.
 
 ### Job
@@ -45,7 +45,7 @@ The script does these steps:
 
 1. It builds the test binaries of the two commits.
 2. It runs them one after the other, 8 times each. Each benchmark gets 100 ms in each run, on
-   one CPU (`-cpu=1`). The two commits change places in each run. The files of the benchmarks
+   one CPU (`-cpu=1`). In each run, the script changes the sequence of the two commits. The files of the benchmarks
    are in memory (`/dev/shm`).
 3. `scripts/benchgate` compares the medians of the 8 runs.
 
@@ -53,14 +53,14 @@ The job is not a mandatory check.
 
 We did not use `benchstat` (golang.org/x/perf). It compares the results, but it has no limit and
 no exit status for a regression. With it, a script must read its text, and `tools/go.mod` gets
-more modules. `scripts/benchgate` is small, uses only the standard library, and has tests
-for each method to get a failure. It uses the same statistical test as `benchstat`
+more modules. `scripts/benchgate` is small, uses only the standard library, and has a test
+for each type of failure. It uses the same statistical test as `benchstat`
 (Mann-Whitney U), and it calculates it accurately.
 
 ## Limits
 
 A benchmark has a failure if one of these conditions occurs, and the change does not accept
-this value (refer to [Accept a necessary regression](#accept-a-necessary-regression)):
+this value (refer to [Accept an intentional regression](#accept-an-intentional-regression)):
 
 | Value | Failure if the median of the head is |
 |---|---|
@@ -102,7 +102,7 @@ We made all measurements on `ubuntu-latest` runners of GitHub. We made them befo
 
 In an A/A measurement, the same commit is the base and the head. We used
 [5 jobs of one run](https://github.com/kljama/dinis/actions/runs/53175967641), with 53 results
-in each job (265 comparisons). It is the run of commit `d56fd7f`, with the benchmarks and the
+in each job (265 in total). It is the run of commit `d56fd7f`, with the benchmarks and the
 fixtures of this decision. All 5 jobs had no failure.
 
 | Value | Change of the median from base to head | Limit |
@@ -111,7 +111,7 @@ fixtures of this decision. All 5 jobs had no failure.
 | B/op | -0.1% to +0.2% | +10% and 64 bytes |
 | allocs/op | 0% (a maximum of 0.01%) | +5% and 1 |
 
-Three comparisons had more than 5% in ns/op with p < 0.01: `PlanHostImport` +6.8% and +8.0%,
+Three of these results had more than 5% in ns/op with p < 0.01: `PlanHostImport` +6.8% and +8.0%,
 and `BroadcastEvent/clients=100` +17.3%. Thus, the time of the same code can be different with
 a small p. The limit of 30% prevents a failure because of this noise. The p-value is not sufficient for this. The highest of these
 values is 13 points below the limit. These are the numbers of one day.
@@ -121,13 +121,13 @@ values is 13 points below the limit. These are the numbers of one day.
 The benchmarks of the JSON responses operate without garbage collection. A
 [previous A/A run](https://github.com/kljama/dinis/actions/runs/53164930522) showed the cause.
 The garbage collection removed the data from the buffer pool of `encoding/json` at random times, and
-`HostsJSON/hosts=10000` had 9.1, 10.3, or 11.9 MB for each operation. The increase from 9.1 to
-11.9 MB is +30%, which is an incorrect failure.
+`HostsJSON/hosts=10000` had 9.1, 10.3, or 11.9 MB for each operation. From 9.1 to 11.9 MB, the
+value increases by 30%. This causes an incorrect failure.
 
 ### Intentional regressions
 
-Code that is slower or uses more memory by intention causes a failure of the job. These runs
-used previous benchmarks and the same limits:
+An intentional regression makes the code slower, or makes it use more memory. It causes a
+failure of the job. These runs used previous versions of the benchmarks and the same limits:
 
 - [A pull request run](https://github.com/kljama/dinis/actions/runs/53166711891):
   `StoreRecord` +139% ns/op, `GetActiveAlertsCleanupBaseline` +100% allocs/op.
@@ -157,7 +157,7 @@ The job was completed in 2 to 4 minutes.
   lists come from the head of the pull request. A review must examine these changes.
 
 A change of a benchmark also changes its numbers. If you cannot compare the previous and the
-new numbers, give the benchmark a new name, and add a line for the previous one.
+new numbers, give the benchmark a new name. Then add a line for the previous name.
 
 ## Remove or rename a benchmark
 
@@ -168,8 +168,8 @@ benchmark name to `scripts/bench-removed.txt`, with the package, the name, and t
 pkg/example SomeWork/hosts=1000 the package example is removed in 9.0.0
 ```
 
-The package and the name are the ones of the report. Start the job or the script, and copy
-them from the `GONE` lines. A review reads each new line. The job then has no failure, and its report
+The package and the name are the ones of the report. Start the job or the script. Then
+copy them from the `GONE` lines. A review reads each new line. The job then has no failure, and its report
 has the line and the cause. For a new name, add a line for the previous name.
 
 The list accepts only these conditions:
@@ -184,9 +184,9 @@ The list accepts only these conditions:
   its sub-benchmarks. A parent can have a result in the head, but no result in the base. Then it
   returned before its sub-benchmarks, and their lines do not count.
 
-## Accept a necessary regression
+## Accept an intentional regression
 
-Some necessary changes increase time or memory. The pull request then adds one line
+Some changes increase time or memory, and you want this. The pull request then adds one line
 for each benchmark and value to `scripts/bench-accepted.txt`, with the package, the name, the
 value, and the cause:
 
@@ -210,7 +210,7 @@ The list accepts only these conditions:
 - A new line that is not necessary does not cause a failure of the job. The cause is that ns/op has
   much noise, and one run can be below the limit. The report gives the line.
 
-A line does not tell how large the increase can be. A review must read the number in the
+A line does not tell how much the value can increase. A review must read the number in the
 report.
 
 For the two lists, we did not use a label of the pull request or a variable of the workflow.

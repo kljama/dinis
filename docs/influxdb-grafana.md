@@ -14,7 +14,7 @@ DINIS writes each probe result as one point:
 | Tag | `alias` | string | The alias of the host. If the host has no alias, the description of the CIDR. |
 | Field | `latency_ms` | float | The round-trip time. If the probe had a failure, the value is `0`. |
 | Field | `success` | integer | `1`: DINIS received a reply. `0`: the probe had a failure. |
-| Time | — | ns | The time when DINIS sent the probe, also for a probe without a reply. DINIS writes the point of a probe failure when its timeout ends. Thus, InfluxDB receives the point a maximum of `timeoutMs` after its time. |
+| Time | — | ns | The time when DINIS sent the probe, also for a probe without a reply. DINIS writes the point of a probe failure when its timeout is completed. Thus, InfluxDB receives the point a maximum of `timeoutMs` after its time. |
 
 InfluxDB does not accept all texts as a tag. Thus, the `alias` tag has no backslashes at the end, and it has a space as a replacement for each control character.
 
@@ -22,7 +22,7 @@ InfluxDB does not accept all texts as a tag. Thus, the `alias` tag has no backsl
 
 DINIS sends the points to InfluxDB in batches. DINIS sends a batch each 5 seconds or after 100 points. If InfluxDB is not available, DINIS keeps a maximum of 10 MB of points and sends them again subsequently.
 
-If this buffer is full, DINIS discards the new points. If a write has a failure and the buffer has no space for its points, DINIS discards those of them that it got first. During a write, new points can go into the buffer. Thus, `dinis_influxdb_buffer_bytes` can be more than 10 MB for a short time.
+If this buffer is full, DINIS discards the new points. If the buffer has no space for all points of a write with a failure, DINIS keeps the newest of these points. It discards the others. During a write, new points can go into the buffer. Thus, `dinis_influxdb_buffer_bytes` can be more than 10 MB for a short time.
 
 If InfluxDB rejects points (a status of 400 to 499, but not 429), DINIS discards them and writes a line to its log. The metric `dinis_influxdb_lines_dropped_total` counts all discarded points.
 
@@ -46,7 +46,7 @@ Before DINIS writes the first point, it sets a retention period on the database.
 - If there is no database, DINIS makes it with this retention period.
 - If there is a database, DINIS changes its retention period to this value. This is also applicable to a database from a previous version of DINIS. InfluxDB then deletes the data that is not in the retention period.
 - If InfluxDB is not available, DINIS keeps the points in its buffer and tries again at the next batch. DINIS sends no point before it sets the retention period.
-- If InfluxDB rejects the retention period, DINIS writes a warning to the log. Then DINIS writes the points, and the database keeps its retention period. For example, a previous InfluxDB version cannot change the retention period of a database.
+- If InfluxDB rejects the retention period, DINIS writes a warning to the log. Then DINIS writes the points, and the database keeps its retention period. For example, some previous InfluxDB versions cannot change the retention period of a database.
 - If `INFLUXDB3_RETENTION_DAYS` is `0`, DINIS does not change the database. If InfluxDB makes the database at the first write, InfluxDB does not delete the data.
 
 ### Settings of InfluxDB
@@ -64,9 +64,11 @@ With the InfluxDB defaults, the history windows of more than approximately 72 ho
 
 **NOTE:** A query of many days reads many files. For example, a query of 60 days reads a maximum of 17,280 files. Such a query is slow and uses much memory in the InfluxDB container. The 30-day and 60-day windows of the dashboard chart are such queries.
 
-For the method that DINIS uses to read them, refer to [History windows](api.md#history-windows).
+For the method that DINIS uses to read history windows, refer to [History windows](api.md#history-windows).
 
 ## InfluxDB 3 Explorer
+
+**CAUTION:** Set a limit on the access to port 8888. The Explorer operates in admin mode and has no login. The configured connection uses the InfluxDB admin token. Because of this, all persons who can connect to port 8888 have admin access to InfluxDB.
 
 Use InfluxDB 3 Explorer to examine the tables and to run SQL queries without Grafana. Open `https://localhost:8888` in a browser on the server, or use an SSH tunnel. Refer to [Access from other systems](installation.md#access-from-other-systems).
 
@@ -81,9 +83,7 @@ In the Docker Compose stack, Explorer starts with a configured connection with t
 
 Docker Compose gives these values to the Explorer container as environment variables. Their names are `DEFAULT_SERVER_NAME`, `DEFAULT_INFLUX_SERVER`, `DEFAULT_API_TOKEN`, and `DEFAULT_INFLUX_DATABASE`. After you change a value in `.env`, enter `docker compose up -d` again. For the token, refer to [Change the InfluxDB token](security.md#change-the-influxdb-token).
 
-Explorer keeps its settings and saved connections on the `influxdb-explorer-data` volume. After Explorer starts again, it can read these settings only with the same session key. Set `INFLUXDB3_EXPLORER_SESSION_KEY` in `.env` one time, and do not change it. To make a key, use `openssl rand -hex 32`. If the variable is empty, Docker Compose uses a constant default key.
-
-**CAUTION:** Set a limit on the access to port 8888. The Explorer operates in admin mode and has no login. The configured connection uses the InfluxDB admin token. Because of this, all persons who can connect to port 8888 have admin access to InfluxDB.
+Explorer keeps its settings and saved connections on the `influxdb-explorer-data` volume. After Explorer starts again, it can read these settings only with the same session key. Set `INFLUXDB3_EXPLORER_SESSION_KEY` in `.env` one time. Do not change it after that. To make a key, use `openssl rand -hex 32`. If the variable is empty, Docker Compose uses a constant default key.
 
 ## Connect an external Grafana instance
 
@@ -97,22 +97,24 @@ The URL of InfluxDB is different for each location of Grafana. The table is for 
 
 ### Grafana in a container
 
-Connect the container to the network of the stack with `docker network connect dinis_default <grafana-container>`. The name of the network starts with the name of the directory of `docker-compose.yml`. The command `docker network ls` shows it. Do this again each time you make the Grafana container again. As an alternative, add the network to the Compose file of Grafana as an external network.
-
 **CAUTION:** Connect only containers that you trust. DINIS trusts the containers in the network of the stack as proxies (`DINIS_TRUSTED_PROXIES`). These containers can also connect to InfluxDB Explorer, which has no login.
+
+Connect the container to the network of the stack with `docker network connect dinis_default <grafana-container>`. The name of the network starts with the name of the directory of `docker-compose.yml`. The command `docker network ls` shows it. Do this again each time you make the Grafana container again. As an alternative, add the network to the Compose file of Grafana as an external network.
 
 **CAUTION:** Disconnect the container before you change `DINIS_SUBNET`, and before `docker compose down`. Docker Compose cannot remove a network that has a container of a different project. With a new `DINIS_SUBNET`, `docker compose up -d --force-recreate` then stops with an error, and the containers of DINIS stay stopped.
 
 Use this sequence:
 
 1. `docker network disconnect dinis_default <grafana-container>`
-2. Change `.env`, and enter `docker compose up -d --force-recreate`.
+2. Change `.env`. Then enter `docker compose up -d --force-recreate`.
 3. `docker network connect dinis_default <grafana-container>`
 
-If the error occurred before you disconnected the container, do these steps:
+If the error occurred before you disconnected the container, do the steps that follow.
+
+**CAUTION:** Do not add `-v` to `down`, because it deletes your data.
 
 1. Do step 1 of the previous sequence.
-2. Enter `docker compose down`. Do not add `-v` to `down`, because it deletes your data.
+2. Enter `docker compose down`.
 3. Enter `docker compose up -d`.
 4. Do step 3 of the previous sequence.
 
@@ -138,7 +140,7 @@ Use alternative A if it is possible.
    - **URL:** the URL from the previous table
    - **Database:** `dinis`, or the value of `INFLUXDB3_BUCKET`
    - **HTTP Method:** `POST`
-3. If you set `INFLUXDB3_TOKEN`, go to **Custom HTTP Headers** and click **Add header**.
+3. If you set `INFLUXDB3_TOKEN`, go to **Custom HTTP Headers**. Then click **Add header**.
 4. Set these values for the header:
    - **Header:** `Authorization`
    - **Value:** `Bearer <your_INFLUXDB3_TOKEN>`
@@ -199,7 +201,7 @@ DINIS sends no more probes to removed and excluded hosts, thus no new points com
 
 ### DINIS is down
 
-If DINIS is down, no new points come. The first query continues to show the hosts that were down until 5 minutes after their last probe. After that, it gives no row. This is the same result as when all hosts are up. The query with the name has the same conditions.
+If DINIS is down, no new points come. The first query continues to show the hosts that were down until 5 minutes after their last probe. After that, it gives no row. This is also the result when all hosts are up. The query with the name has the same conditions.
 
 The same occurs if DINIS cannot write to InfluxDB. Thus, add a second rule that fires when this query gives `0`:
 
