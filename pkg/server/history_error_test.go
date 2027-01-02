@@ -177,6 +177,12 @@ func TestHistoryRequestThatTheClientStopsIsNotLogged(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	release := make(chan struct{})
 	influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["db"] == "_internal" {
+			_, _ = w.Write([]byte("[]")) // the request for the retention period
+			return
+		}
 		cancel() // the client goes away while InfluxDB works
 		<-release
 	}))

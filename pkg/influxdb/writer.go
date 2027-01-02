@@ -34,7 +34,9 @@ type Writer struct {
 	bucket    string
 	token     string
 	retention string
-	client    *http.Client
+	// keepExisting: retention is only for a new database (Config.KeepExisting)
+	keepExisting bool
+	client       *http.Client
 
 	// dbReady is set once the database is set up (see ensureDatabase); no write is sent
 	// before, so InfluxDB cannot create the database without its retention period.
@@ -60,8 +62,12 @@ type Writer struct {
 	batchSize     int
 	flushSignal   chan struct{}
 	stopChan      chan struct{}
-	stopOnce      sync.Once
-	wg            sync.WaitGroup
+	// The requests for the log line of a kept database. lookupCancel ends them.
+	lookupCtx    context.Context
+	lookupCancel context.CancelFunc
+	lookups      sync.WaitGroup
+	stopOnce     sync.Once
+	wg           sync.WaitGroup
 }
 
 // Stats is a snapshot of the writer for health checks and metrics.
@@ -73,7 +79,7 @@ type Stats struct {
 	Started             time.Time
 	WriteErrors         uint64 // writes and database setups that failed after their retries
 	DroppedLines        uint64 // probe results dropped (buffer full, or refused by InfluxDB)
-	DatabaseReady       bool   // the database has its retention period (or none is configured)
+	DatabaseReady       bool   // the setup of the database is complete (or it has no setup)
 }
 
 // Stats returns a snapshot of the writer.
@@ -107,8 +113,11 @@ type Config struct {
 	// database is created with it, or an existing database is updated. Empty leaves the
 	// database as it is, and InfluxDB creates a missing database on the first write.
 	RetentionPeriod string
-	FlushInterval   time.Duration
-	BatchSize       int
+	// KeepExisting gives RetentionPeriod only to a new database. An existing database keeps
+	// its period: a smaller period makes InfluxDB delete data.
+	KeepExisting  bool
+	FlushInterval time.Duration
+	BatchSize     int
 }
 
 // NewWriter creates a new InfluxDB line-protocol writer.
@@ -132,10 +141,11 @@ func NewWriter(cfg Config) *Writer {
 	}
 
 	w := &Writer{
-		url:       strings.TrimRight(cfg.URL, "/"),
-		bucket:    cfg.Bucket,
-		token:     cfg.Token,
-		retention: cfg.RetentionPeriod,
+		url:          strings.TrimRight(cfg.URL, "/"),
+		bucket:       cfg.Bucket,
+		token:        cfg.Token,
+		retention:    cfg.RetentionPeriod,
+		keepExisting: cfg.KeepExisting,
 		client: &http.Client{
 			Transport: transport,
 			Timeout:   10 * time.Second,
@@ -146,6 +156,7 @@ func NewWriter(cfg Config) *Writer {
 		stopChan:      make(chan struct{}),
 		started:       time.Now(),
 	}
+	w.lookupCtx, w.lookupCancel = context.WithCancel(context.Background())
 	if w.retention == "" {
 		w.dbReady.Store(true)
 	}
@@ -207,6 +218,9 @@ func (w *Writer) Stop() {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushWait)
 		defer cancel()
 		w.flushWithContext(ctx, 1)
+		// After the last write
+		w.lookupCancel()
+		w.lookups.Wait()
 	})
 }
 
@@ -304,8 +318,8 @@ func (w *Writer) retainFailedPayload(payload []byte) {
 	w.buf = newBuf
 }
 
-// ensureDatabase creates the database with the retention period, or sets the retention period
-// of an existing database. It returns an error only if InfluxDB is not reachable or fails, so
+// ensureDatabase creates the database with the retention period. For an existing database, it
+// sets the retention period, but not with keepExisting. It returns an error only if InfluxDB is not reachable or fails, so
 // the call is repeated; other problems are logged and writes start anyway.
 func (w *Writer) ensureDatabase(ctx context.Context) error {
 	body, _ := json.Marshal(map[string]string{"db": w.bucket, "retention_period": w.retention})
@@ -316,6 +330,11 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 	switch {
 	case status >= 200 && status < 300:
 		log.Printf("[INFLUXDB] Created database %q with retention period %s", w.bucket, w.retention)
+		return nil
+	case status == http.StatusConflict && w.keepExisting:
+		// The request for the log line runs apart from the writes: they do not wait for it
+		w.lookups.Add(1)
+		go w.logKeptDatabase()
 		return nil
 	case status == http.StatusConflict:
 		// The database exists: apply the retention period to it
@@ -334,6 +353,25 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 	log.Printf("[INFLUXDB] Warning: could not set retention period %s on database %q (status %d: %q); writing without it", w.retention, w.bucket, status, shortText(msg))
 	return nil
 }
+
+// logKeptDatabase writes the log line of a database that DINIS does not change. A database
+// without a retention period grows without a limit, so the line then says this. Stop ends the
+// request for the period, and the line is then the one without it.
+func (w *Writer) logKeptDatabase() {
+	defer w.lookups.Done()
+	ctx, cancel := context.WithTimeout(w.lookupCtx, retentionLookupWait)
+	defer cancel()
+	q := &Querier{url: w.url, db: w.bucket, token: w.token, client: w.client}
+	// If DINIS cannot read the period, the second line is also correct
+	if period, found, err := q.RetentionPeriod(ctx); err == nil && found && period == 0 {
+		log.Printf("[INFLUXDB] Database %q is there and has no retention period: InfluxDB keeps all data. DINIS does not change it. To set a period, set INFLUXDB3_RETENTION_DAYS or -influxdb-retention-days, and start DINIS again (with Docker Compose: docker compose up -d, because docker compose restart does not read .env again). InfluxDB then deletes the data that is not in the period", w.bucket)
+		return
+	}
+	log.Printf("[INFLUXDB] Database %q is there. DINIS does not change its retention period, because INFLUXDB3_RETENTION_DAYS and -influxdb-retention-days are not set", w.bucket)
+}
+
+// retentionLookupWait: the longest time of the request for the retention period.
+const retentionLookupWait = 5 * time.Second
 
 func (w *Writer) configureDatabase(ctx context.Context, method string, body []byte) (int, string, error) {
 	req, err := newRequest(ctx, method, w.url, "/api/v3/configure/database", body)

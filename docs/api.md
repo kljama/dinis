@@ -254,10 +254,10 @@ A [history window](#history-windows) of more than 2 hours with the InfluxDB expo
 - A subsequent query waits for a maximum of 10 seconds. After that, DINIS returns `503` with the header `Retry-After`. The chart of the dashboard shows the cause, and the dashboard tries again.
 - A maximum of 32 queries run or wait. For one more, DINIS returns `503` immediately.
 - For requests with the same host and window at the same time, DINIS does only one query.
-- There is no limit for each client. One client can cause all 32 queries. Then other clients get `503` for a different host or window.
+- There is no limit for each client. One client can cause all 32 queries. Then DINIS returns `503` for each request that makes one more query necessary. If DINIS keeps a response for a request, the request gets that response. Refer to [Longer windows with the InfluxDB export](#longer-windows-with-the-influxdb-export).
 - When the last client of a query closes its connection, DINIS stops the query. InfluxDB 3 Core then also stops its work for this query.
 
-Also with this limit, the kernel can stop InfluxDB if one of these conditions occurs:
+This limit is not sufficient in all conditions. The kernel can stop InfluxDB if one of these conditions occurs:
 
 - Other programs, for example Grafana or InfluxDB 3 Explorer, send large queries.
 - One query uses more memory than InfluxDB has.
@@ -306,12 +306,17 @@ For a window of 2 hours or less, DINIS returns 1-minute rollups from memory. The
 For a longer window with the InfluxDB export, DINIS reads the history from InfluxDB:
 
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
-- The maximum window is the retention period (`INFLUXDB3_RETENTION_DAYS`), but not less than 30 days. With a value of `0` or less, the maximum is 365 days. DINIS makes a longer window shorter.
+- The maximum window is the retention period of the database. DINIS makes a longer window shorter.
+- The response header `X-History-Window` gives the window that DINIS used, for example `168h0m0s`.
+- For these windows, DINIS reads the retention period from InfluxDB a maximum of one time each minute. If there is a database and you set no value, it also reads the period for a log line. It does this at the first write after a start. These rules are applicable to the maximum window:
+  - If the database has no retention period, the maximum is 365 days.
+  - If DINIS cannot read the period, or if there is no database, the maximum is the value of `INFLUXDB3_RETENTION_DAYS` (or `-influxdb-retention-days`). Without a value, or with a value of `0` or less, it is 365 days.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
 - The first point and the last point have `"partial": true`. They contain only a part of their period.
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all probes with a reply in the point.
 - `jitterMs` is the mean difference between two probes with a reply in sequence. The first probe with a reply in the window has no previous probe.
-- DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
+- DINIS keeps a response with the status `200` for a maximum of 60 seconds. While DINIS keeps it, a request with the same host and window gets the same response.
+- DINIS keeps a maximum of 512 of these responses. Before it keeps one more, it removes all 512.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
 - The queries in InfluxDB have a limit. If there are too many of them at the same time, DINIS returns `503`. Refer to [History queries of InfluxDB](#history-queries-of-influxdb).
 
@@ -334,7 +339,7 @@ For a longer window without the InfluxDB export, DINIS returns 1-hour rollups fr
 
 #### Dashboard
 
-The dashboard shows the last 25 probes of a host (**Live**) and the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days.
+The dashboard shows the last 25 probes of a host (**Live**) and the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days. If the retention period is shorter than the window of the chart, the chart has data only for the retention period.
 
 ### Probe response
 
@@ -401,7 +406,7 @@ scrape_configs:
 | `dinis_influxdb_buffer_bytes` | The probe data that InfluxDB does not have at this time. |
 | `dinis_influxdb_write_errors_total` | The InfluxDB writes and database setups that had a failure after all retries. |
 | `dinis_influxdb_lines_dropped_total` | The probe results that DINIS did not write to InfluxDB (buffer full, or rejected by InfluxDB). |
-| `dinis_influxdb_database_ready` | `1` when the database has its retention period. |
+| `dinis_influxdb_database_ready` | `1` after the setup of the database, or if there is no setup (a retention value of `0` or less). It does not show the retention period of the database. |
 | `dinis_influxdb_last_write_timestamp_seconds` | The last InfluxDB write without a failure (Unix time). |
 | `dinis_build_info{version}`, `dinis_start_time_seconds` | The version and the start time of DINIS. |
 | `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | The Go runtime values. |

@@ -148,6 +148,7 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
 
 - [ADR 0001: Performance benchmarks in pull requests](adr/0001-performance-benchmarks.md)
 - [ADR 0002: Remove alerting](adr/0002-remove-alerting.md)
+- [ADR 0003: Keep the probe results for 7 days by default](adr/0003-retention-7-days.md)
 
 ## Project structure
 

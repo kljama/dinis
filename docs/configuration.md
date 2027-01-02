@@ -19,7 +19,7 @@ This manual gives the flags, the environment variables, the settings, and the fi
 | `-influxdb-url` | `INFLUXDB3_URL` | `""` | The URL of InfluxDB 3 Core, for example `http://localhost:8181`. If it is empty, the export is off. The rules for special characters follow this table. If the format of the URL is not correct, DINIS does not start, and the log gives the cause. The log does not show the user name and the password. |
 | `-influxdb-bucket` | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. |
 | `-influxdb-token` | `INFLUXDB3_TOKEN` | `""` | The InfluxDB token. DINIS sends it as `Authorization: Bearer`. |
-| `-influxdb-retention-days` | `INFLUXDB3_RETENTION_DAYS` | `60` | The retention period in days that DINIS sets on the InfluxDB database. `0` does not change the database. Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range). |
+| `-influxdb-retention-days` | `INFLUXDB3_RETENTION_DAYS` | `7`, only for a new database | The retention period in days that DINIS sets on the InfluxDB database. Without a value, a database that is there keeps its period. `0` does not change the database. Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range). |
 | `-version` | — | `false` | Shows the version, then DINIS stops. |
 
 In the InfluxDB URL, write each special character of a user name or a password as a percent code. For example, use `%25` for `%`, `%23` for `#`, `%2F` for `/`, `%3F` for `?`, and `%3A` for `:`. In a path, write `@` as `%40`.
@@ -63,7 +63,7 @@ In the Compose stack, DINIS always uses port 8080 in its container, and Nginx se
 | `INFLUXDB3_BUCKET` | `dinis` | The name of the InfluxDB database. The Explorer connection also uses this value. |
 | `INFLUXDB3_TOKEN` | `""` | The InfluxDB admin token. InfluxDB accepts only tokens that start with `apiv3_`. The Explorer connection also uses this value. **If the token is empty, InfluxDB operates without authentication.** For a subsequent change, more steps are necessary. Refer to [Change the InfluxDB token](security.md#change-the-influxdb-token). |
 | `INFLUXDB3_NODE_ID` | `dinis-node` | The node identifier of InfluxDB 3. |
-| `INFLUXDB3_RETENTION_DAYS` | `60` | The number of days that InfluxDB keeps the probe results. All of these days stay available for queries. The `influxdb3` service also reads this value. Refer to the rules that follow this table. `0` does not change the database. Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range). |
+| `INFLUXDB3_RETENTION_DAYS` | `""` | The number of days that InfluxDB keeps the probe results. If it is empty, a new database gets 7 days, and a database that is there keeps its period. `.env.example` has `7`. All of these days stay available for queries. The `influxdb3` service also reads this value. Refer to the rules that follow this table. `0` does not change the database. Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range). |
 | `INFLUXDB3_EXPLORER_SESSION_KEY` | `""` | The session key of InfluxDB 3 Explorer. Explorer keeps its saved settings only while this key does not change. If it is empty, Docker Compose uses a constant default key. |
 
 With a value of `INFLUXDB3_RETENTION_DAYS` that is not a whole number, such as `60d`, InfluxDB and DINIS do not start. InfluxDB also does not start with a number of more than 15 digits. Zeros before the number do not count. The log of the `influxdb3` service gives the value.
