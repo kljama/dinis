@@ -20,4 +20,4 @@ Only the newest version gets corrections. [CHANGELOG.md](CHANGELOG.md) has the c
 
 ## Known limits
 
-The default settings are for a safe test network: for example, DINIS has no authentication without `DINIS_API_TOKEN`. The section [Security](README.md#security) of the README has the settings for other networks. A default that this section describes is not a vulnerability. A way around one of these settings is one.
+The default settings are for a safe test network: for example, DINIS has no authentication without `DINIS_API_TOKEN`. The [security manual](docs/security.md) has the settings for other networks. A default that this manual or the section [Security](README.md#security) of the README describes is not a vulnerability. A way around one of these settings is one.

@@ -6,7 +6,7 @@ This manual is for the person who installs, updates and backs up DINIS. Back to 
 
 ### Go for a build from the source code
 
-**Go 1.27.5 or a later version.** A build of DINIS from the source code needs this version or a later one. It is the `go` line of `go.mod`. CI runs `govulncheck` with this version for each change and one time each week, and the run fails if this version has a known vulnerability in code that DINIS calls. If the Go on your system is older (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`. The `go` line sets only the oldest version that is permitted. It is best to build with the newest patch release (the third number: Go 1.27.5 is newer than Go 1.27.4) of a Go that is not older than this version. Install that release yourself: this automatic download gets exactly the version of the `go` line, also when a newer patch release exists. `go.mod` also permits the first release of a later Go (for example, Go 1.28.0), which can have a vulnerability that a later patch release corrects.
+A build of DINIS from the source code needs the Go version that the README gives in [Prerequisites](../README.md#prerequisites), or a later one. It is the `go` line of `go.mod`. CI runs `govulncheck` with this version for each change and one time each week, and the run fails if this version has a known vulnerability in code that DINIS calls. If the Go on your system is older (1.21 or later), the `go` command downloads this version and builds with it (`GOTOOLCHAIN=auto`, the default). If `GOTOOLCHAIN` is `local`, it does not download: it stops with the message `go.mod requires go >= ...`. The `go` line sets only the oldest version that is permitted. It is best to build with the newest patch release (the third number of the version) of a Go that is not older than this version. Install that release yourself: this automatic download gets exactly the version of the `go` line, also when a newer patch release exists. `go.mod` also permits the first release of a later Go line, which can have a vulnerability that a later patch release corrects.
 
 ### Permission for ICMP sockets
 
@@ -39,15 +39,7 @@ These settings are necessary only for many hosts:
 
 ## Install with Docker Compose
 
-1. Copy the example file for the environment variables:
-   ```bash
-   cp .env.example .env
-   ```
-2. Edit `.env`. Set `INFLUXDB3_TOKEN`, `DINIS_API_TOKEN`, and `INFLUXDB3_EXPLORER_SESSION_KEY`.
-3. Start the containers:
-   ```bash
-   docker compose up -d
-   ```
+Do the steps of [Start with Docker Compose](../README.md#start-with-docker-compose) in the README. This section has the details.
 
 The stack has four containers and two start jobs:
 
@@ -63,10 +55,8 @@ The stack has four containers and two start jobs:
 **NOTES:**
 
 - In the Compose stack, the InfluxDB export is always on. The default value of `INFLUXDB3_URL` is `http://influxdb3:8181`.
-- With `.env.example`, only programs on the server can connect to ports 8181 and 8888. Refer to [Access from other systems](#access-from-other-systems).
-- If `INFLUXDB3_TOKEN` is empty, InfluxDB operates without authentication. Docker also publishes port 8181 on the host in this condition.
-- `.env.example` contains a placeholder token (`apiv3_dinis_secret_token`). Replace this token with a new secret value before the first start. After the first start, refer to [Change the InfluxDB token](security.md#change-the-influxdb-token).
-- InfluxDB keeps the probe results for `INFLUXDB3_RETENTION_DAYS` days. The default is 60. Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range).
+- Before the first start, set your own secrets. For the safe settings, refer to [Security](security.md).
+- InfluxDB deletes old probe results. Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range).
 - Docker keeps a maximum of five log files of 10 MB for each container.
 - When DINIS stops, it has 30 seconds to save its data and to send the last points to InfluxDB.
 - If your Docker sets a proxy in each container (`proxies` in `~/.docker/config.json`), add `influxdb3` to `noProxy` there. DINIS uses the variables `http_proxy` and `no_proxy` for the InfluxDB export, and a proxy cannot find the name `influxdb3`. Without this entry, DINIS also sends the InfluxDB token to the proxy: if you do not trust the proxy, [change the token](security.md#change-the-influxdb-token) after you correct `noProxy`. After the change of `noProxy`, make the containers again with `docker compose up -d --force-recreate`: a restart is not sufficient.
@@ -134,15 +124,24 @@ Do not omit `--force-recreate` if the stack runs. Without it, Docker Compose sho
 
 ## Install the standalone binary
 
-1. Build DINIS from the source code:
+The system needs what [System requirements](#system-requirements) lists.
+
+1. Get the source code:
+   ```bash
+   git clone https://github.com/kljama/dinis.git
+   cd dinis
+   ```
+2. Build DINIS:
    ```bash
    go build -o dinis .
    ```
-2. Start DINIS:
+3. Start DINIS:
    ```bash
    ./dinis -port 8080 -data data/dinis.json
    ```
-3. Open the dashboard at `http://localhost:8080`.
+4. Open the dashboard at `http://localhost:8080`.
+
+A new data file has three targets, and two of them are public. Refer to [Limits](how-it-works.md#limits). For all flags, refer to [Command-line flags](configuration.md#command-line-flags).
 
 **CAUTION:** Read [Security](security.md) before you connect DINIS to a network that is not safe. By default, DINIS listens on all interfaces (`0.0.0.0`, which includes IPv6 if the system has IPv6) and does not use authentication.
 
@@ -162,14 +161,11 @@ Do not omit `--force-recreate` if the stack runs. Without it, Docker Compose sho
 
 ## Update
 
-Read the part "Before you update" of the new version in [CHANGELOG.md](../CHANGELOG.md). Then get the new version, and make the containers again:
+For the Compose stack, run the commands of [Update](../README.md#update) in the README. Read the part "Before you update" of the new version in [CHANGELOG.md](../CHANGELOG.md) first.
 
-```bash
-git pull &&
-docker compose pull --ignore-buildable &&
-docker compose build --pull &&
-docker compose up -d --force-recreate
-```
+For the standalone binary, get the new version, build it again (refer to [Install the standalone binary](#install-the-standalone-binary)), and start DINIS again. The data file stays.
+
+Notes for the Compose stack:
 
 - `git pull` gets the newest state of the branch `main`. To use only published versions, run `git fetch --tags && git checkout vX.Y.Z` (with the number of the version, which is on the [page of the releases](https://github.com/kljama/dinis/releases)) in place of `git pull`. `git checkout main && git pull` goes back to the branch.
 - To see the version that runs, use `docker compose exec dinis dinis -version`.
@@ -180,7 +176,7 @@ docker compose up -d --force-recreate
 - DINIS does not monitor the hosts while Docker makes the containers again.
 - In earlier versions, DINIS ran as root in its container. The `dinis-data` job changes the owner of the data at the update, and no other step is necessary. If you use your own Compose file, copy the settings of the `dinis` service and the `dinis-data` job: without the job, DINIS cannot open the files of root and does not start, and without the `sysctls` entry, DINIS possibly cannot send probes. If you use a different directory for `/data`, stop DINIS (`docker compose stop dinis`), and then change the owner of the directory: `chown -R 10001:10001 <directory>`. An earlier version that still runs makes new files of root.
 
-## Update from DINIS 1.x
+### Update from DINIS 1.x
 
 After an update from DINIS 1.x, there is no state file. DINIS then takes the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It never changes or deletes that file, so you can go back to 1.x. If DINIS cannot read the file, it writes a warning to the log and starts without these times.
 
@@ -194,3 +190,27 @@ DINIS writes the state file also after such a warning. Thus a later start does n
 4. Start DINIS.
 
 This deletes the start times that DINIS recorded since the update. A `DOWN` host that is not in the alert file starts as `PENDING`, and gets a new, later start time. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies now. Refer to [the decision record](adr/0002-remove-alerting.md).
+
+## Backup
+
+Make a backup before each update. These are the parts:
+
+| Part | How to save it |
+|---|---|
+| CIDRs, exclusion rules, settings | The [configuration file](configuration.md#configuration-file). |
+| Aliases and notes of the monitored hosts | The [CSV export](configuration.md#host-aliases-and-notes-as-csv). |
+| All data of DINIS: the data file and the state file | A copy of the data directory (see below). Refer to [Data storage](how-it-works.md#data-storage). |
+| Your settings of the stack | `.env`, and `tls.crt` and `tls.key` in `NGINX_CERT_DIR`. These files have secrets. |
+| Probe results | The Docker volume `influxdb3-data`. This manual has no procedure for a backup of InfluxDB. Refer to the documentation of InfluxDB 3 Core. |
+
+To copy the data directory of the Compose stack, run this command in the directory of DINIS. It makes the directory `dinis-backup`, which must not exist before:
+
+```bash
+docker compose cp dinis:/data ./dinis-backup
+```
+
+For the standalone binary, copy the data file and the state file. DINIS replaces each of these files in one step, so you can copy them while DINIS runs.
+
+To get the configuration back, import the configuration file, then the CSV file. The CSV import changes only hosts that DINIS monitors, so wait until the discovery sweep is complete. The two files do not contain the discovered and the promoted hosts. Only the copy of the data directory has them.
+
+**CAUTION:** `docker compose down -v` deletes the volumes with all data.

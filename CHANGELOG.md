@@ -33,6 +33,10 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 
 - The field `downSince` of a `DOWN` host in the API.
 
+### Changed
+
+- The documentation is now in `README.md` (first start) and in the manuals in `docs/`.
+
 ### Removed
 
 - Alerting. Refer to "Before you update".

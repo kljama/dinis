@@ -49,7 +49,7 @@ DINIS calculates the time slot from the IP address. Adjacent addresses get time 
 
 ## Measurement
 
-DINIS sends all scheduled and manual probes through one ICMP socket. One reader receives all replies. Each discovery sweep uses a socket of its own. This section does not apply to the `ping` command method (refer to [Prerequisites](installation.md#system-requirements)).
+DINIS sends all scheduled and manual probes through one ICMP socket. One reader receives all replies. Each discovery sweep uses a socket of its own. This section does not apply to the `ping` command method (refer to [Permission for ICMP sockets](installation.md#permission-for-icmp-sockets)).
 
 - Each sample in the history and in the InfluxDB export has the time when DINIS sent the probe. This also applies to a probe that timed out. Thus the samples of a host are on its time slots, and an outage does not start or end late by the timeout. DINIS writes a failed sample when its timeout ends, thus the sample arrives in InfluxDB up to `timeoutMs` after its timestamp.
 - The round-trip time starts immediately before DINIS sends the request. It ends at the time when the Linux kernel received the reply. Thus a busy DINIS process does not increase the measured latency.
@@ -124,4 +124,4 @@ After a restart, a host that is in the state file starts with the status `DOWN` 
 - DINIS monitors only IPv4 addresses. It refuses an IPv6 address or range as a target. Earlier versions accepted a single IPv6 address, but each probe failed, and DINIS showed the host as `DOWN`. At the start, DINIS removes all saved IPv6 targets, also disabled and excluded ones, and they are not `DOWN` after that. The log has a line for each target, with the description of a CIDR entry. The exclusion rules, the aliases and the notes stay. A configuration file with an IPv6 target from an earlier version is not valid: delete the entry from the file before the import.
 - A CIDR entry can contain a maximum of a /16 range (65,536 addresses). DINIS rejects larger ranges. For a larger range, add more than one CIDR entry.
 - When DINIS starts without a data file, it adds three targets: `127.0.0.1`, `1.1.1.1`, and `8.8.8.8`. The last two targets are public DNS resolvers. To stop the pings to them, delete their CIDR entries.
-- DINIS keeps the latency history for a maximum of `maxMetricHosts` hosts. The default is 10,000. DINIS also probes the other hosts. But these hosts have no history charts. Each host with a history uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it.
+- DINIS keeps the latency history for a maximum of `maxMetricHosts` hosts. The default is 10,000. DINIS also probes the other hosts. But these hosts have no history charts. For the memory that a history uses, refer to [Data storage](#data-storage).

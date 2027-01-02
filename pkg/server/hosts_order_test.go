@@ -9,7 +9,7 @@ import (
 	"dinis/pkg/pinger"
 )
 
-// README: without a value for a parameter other than "lightweight", the answer is an array.
+// docs/api.md: without a value for a parameter other than "lightweight", the answer is an array.
 func TestHostsArrayOrPages(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()

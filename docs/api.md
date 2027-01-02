@@ -140,7 +140,7 @@ These limits keep the probes on time and the memory small if a client sends too 
 - For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
 - If a client does not read its answer for 15 seconds, DINIS closes the connection. A slow client gets its full answer if it reads approximately 20 KB each second or more.
 - A client must send the body of a request in 15 seconds. After that, DINIS closes the connection.
-- A client is an IPv4 address or an IPv6 /64 network. If DINIS is behind a reverse proxy, add the proxy to `DINIS_TRUSTED_PROXIES`, and make sure that the proxy sends the address of the user (refer to [Security](security.md)). Without this, all users of the proxy are one client. In the Docker Compose stack, this is set for Nginx. Nginx must also see the address of the user: with some Docker installations (for example rootless Docker), it can see one address for all users. If a different proxy is in front of this Nginx, refer to the comment in `docker/nginx/conf.d/default.conf`.
+- A client is an IPv4 address or an IPv6 /64 network. Behind a reverse proxy, DINIS must get the address of the user from the proxy. If it does not, all users of the proxy are one client. Refer to [Reverse proxy](installation.md#reverse-proxy).
 - Do not use the presets `docker` and `private` if other systems can connect to DINIS directly: such a system can send a different address with each request, and only the limits for all clients then apply to it.
 - These limits do not replace a firewall: many clients together can use all places.
 
