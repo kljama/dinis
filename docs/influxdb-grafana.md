@@ -64,11 +64,9 @@ With the InfluxDB defaults, the history windows of more than approximately 72 ho
 
 **NOTE:** A query of many days reads many files. For example, a query of 60 days reads a maximum of 17,280 files. Such a query is slow and uses much memory in the InfluxDB container. The 30-day and 60-day windows of the dashboard chart are such queries.
 
-### Memory of history queries
-
-A query of many days reads many files, and it uses much memory in the InfluxDB container. If the memory is not sufficient, the kernel stops InfluxDB, and writes stop too. DINIS runs a maximum of 2 history queries at the same time. Refer to [History queries of InfluxDB](api.md#history-queries-of-influxdb) for the limits of this protection.
-
 For the method that DINIS uses to read history windows, refer to [History windows](api.md#history-windows).
+
+DINIS runs a maximum of 2 history queries in InfluxDB at the same time, because a query of many days uses much memory there. Refer to [History queries of InfluxDB](api.md#history-queries-of-influxdb) for the limits of this protection.
 
 ## InfluxDB 3 Explorer
 

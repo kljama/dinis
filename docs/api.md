@@ -221,17 +221,18 @@ A [history window](#history-windows) of more than 2 hours with the InfluxDB expo
 - DINIS runs a maximum of 2 of these queries at the same time, for all clients.
 - A subsequent query waits for a maximum of 10 seconds. After that, DINIS returns `503` with the header `Retry-After`. The chart of the dashboard shows the cause, and the dashboard tries again.
 - A maximum of 32 queries run or wait. For one more, DINIS returns `503` immediately.
-- Requests for the same host and window share one query.
+- For requests with the same host and window at the same time, DINIS does only one query.
+- There is no limit for each client. One client can cause all 32 queries. Then other clients get `503` for a different host or window.
 - When the last client of a query closes its connection, DINIS stops the query. InfluxDB 3 Core then also stops its work for this query.
 
-This limit does not protect InfluxDB from these causes:
+Also with this limit, the kernel can stop InfluxDB if one of these conditions occurs:
 
-- Queries of other programs, for example Grafana or InfluxDB 3 Explorer
-- One query that uses more memory than InfluxDB has
-- 2 queries at the same time that use more memory than InfluxDB has
-- A second DINIS that uses the same InfluxDB.
+- Other programs, for example Grafana or InfluxDB 3 Explorer, send large queries.
+- One query uses more memory than InfluxDB has.
+- 2 queries at the same time use more memory than InfluxDB has.
+- A second DINIS sends queries to the same InfluxDB.
 
-Refer to [Memory of history queries](influxdb-grafana.md#memory-of-history-queries).
+Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range).
 
 #### Other limits of a connection
 
@@ -280,6 +281,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - `jitterMs` is the mean difference between two probes with a reply in sequence. The first probe with a reply in the window has no previous probe.
 - DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
+- These queries have a limit. If there are too many of them at the same time, DINIS returns `503`. Refer to [History queries of InfluxDB](#history-queries-of-influxdb).
 
 #### Errors from InfluxDB
 
