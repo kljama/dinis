@@ -53,8 +53,9 @@ DINIS only reads the old file. A file that it cannot read, that is not a regular
 
 Start the 1.x version again on the same data directory. It reads the data file and the old alert file, which DINIS 2.0.0 did not change.
 
-- The old alert file has the state of the time of the update. Hosts that were `DOWN` then start as `DOWN` with that start time, until the probes show a different status.
-- Outages that started after the update get a new alert with a new start time.
+- The old alert file has the state of the time of the update. A host with an active alert in it starts as `DOWN`, with that start time, until the probes show a different status. If the host replies, 1.x resolves the alert then, so the history shows an outage that is too long.
+- If such a host is still or again `DOWN`, it keeps the old alert, with its old start time and acknowledgement.
+- All other hosts that are `DOWN` get a new alert with a new start time.
 - 1.x does not read or change the state file.
 
 Before you update to 2.0.0 a second time, delete `data/dinis.state.json`. If it is there, DINIS uses its old start times and does not read the alert file again.
