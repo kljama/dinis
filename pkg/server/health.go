@@ -195,7 +195,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		m.gauge("dinis_influxdb_buffer_bytes", "Probe data that InfluxDB has not stored yet.", float64(ws.BufferedBytes))
 		m.counter("dinis_influxdb_write_errors_total", "InfluxDB writes and database setups that failed after their retries.", float64(ws.WriteErrors))
 		m.counter("dinis_influxdb_lines_dropped_total", "Probe results not written to InfluxDB (buffer full or refused).", float64(ws.DroppedLines))
-		m.gauge("dinis_influxdb_database_ready", "1 when the database has its retention period.", boolFloat(ws.DatabaseReady))
+		m.gauge("dinis_influxdb_database_ready", "1 after the setup of the database, or if there is no setup.", boolFloat(ws.DatabaseReady))
 		if !ws.LastSuccess.IsZero() {
 			m.gauge("dinis_influxdb_last_write_timestamp_seconds", "Last successful InfluxDB write (Unix time).", float64(ws.LastSuccess.Unix()))
 		}

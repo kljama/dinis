@@ -261,6 +261,7 @@ If a command stops with an error, the commands after it do not start. For exampl
 - The Docker volumes stay, with the hosts, the aliases, the settings, and the probe results in InfluxDB.
 - The files in `NGINX_CERT_DIR` and your `.env` also stay.
 - Compare your `.env` with the new `.env.example`. A new version can have new variables or new recommended values.
+- **CAUTION:** To keep more than 7 days of data, do not copy `INFLUXDB3_RETENTION_DAYS=7` into your `.env`. With `7`, InfluxDB deletes all data from before the last 7 days.
 - DINIS does not monitor the hosts while Docker makes the containers again.
 
 #### The user of the container

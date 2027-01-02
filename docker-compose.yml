@@ -13,8 +13,9 @@ services:
     environment:
       - INFLUXDB3_TOKEN=${INFLUXDB3_TOKEN:-}
       - INFLUXDB3_NODE_ID=${INFLUXDB3_NODE_ID:-dinis-node}
-      - INFLUXDB3_RETENTION_DAYS=${INFLUXDB3_RETENTION_DAYS:-60}
-    # The script sets the limits of InfluxDB for the retention period
+      - INFLUXDB3_RETENTION_DAYS=${INFLUXDB3_RETENTION_DAYS:-}
+    # The script sets the limits of InfluxDB for the retention period. Do not give the variable
+    # a default here: DINIS then changes the period of an existing database.
     entrypoint: ["/bin/sh", "/start.sh"]
     ports:
       - "${INFLUXDB3_PORT:-8181}:8181"
@@ -69,7 +70,7 @@ services:
       - INFLUXDB3_URL=${INFLUXDB3_URL:-http://influxdb3:8181}
       - INFLUXDB3_BUCKET=${INFLUXDB3_BUCKET:-dinis}
       - INFLUXDB3_TOKEN=${INFLUXDB3_TOKEN:-}
-      - INFLUXDB3_RETENTION_DAYS=${INFLUXDB3_RETENTION_DAYS:-60}
+      - INFLUXDB3_RETENTION_DAYS=${INFLUXDB3_RETENTION_DAYS:-}
     expose:
       - 8080
     volumes:

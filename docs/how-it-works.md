@@ -223,7 +223,7 @@ DINIS keeps a latency history in memory. After DINIS starts again, this history 
 
 Each rollup contains one full clock minute or one full clock hour.
 
-If the InfluxDB export is on, DINIS reads history windows of more than 2 hours from InfluxDB. This history is available for the full retention period (default 60 days), also after DINIS starts again. Refer to [History windows](api.md#history-windows).
+If the InfluxDB export is on, DINIS reads history windows of more than 2 hours from InfluxDB. This history is available for the full retention period (7 days for a new database without a value), also after DINIS starts again. Refer to [History windows](api.md#history-windows).
 
 The history of one host uses approximately 9 KB of memory with the InfluxDB export, and approximately 44 KB without it. For the default `maxMetricHosts` of 10,000 hosts, this is approximately 90 MB or 430 MB. At the start and when you change `maxMetricHosts`, DINIS writes an estimate to the log.
 
