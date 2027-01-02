@@ -144,7 +144,7 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 
 | Parameter | Values |
 |---|---|
-| `search` | The text to find in the name or in the range. Upper case and lower case are equal. |
+| `search` | The text to find in the name or in the range. Capital letters and small letters are equal. |
 | `down` | `true` shows only the subnets with `DOWN` hosts. `false` (default) shows all subnets. |
 | `sort` | `worst` (default), `name` or `range`. |
 | `page` | The page number. The first page is 1. The default is 1. |
@@ -153,7 +153,7 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 - `worst` puts the subnet with the largest share of `DOWN` hosts first. The share is `down / (up + down)`. With equal shares, more `DOWN` hosts come first.
 - `name` sorts by the name. For a subnet without a name, DINIS uses the range.
 - `range` sorts by the address.
-- For each other value of `down` or `sort`, DINIS returns `400`. For `page` and `limit`, the same values are wrong as for `/api/hosts`.
+- For each other value of `down` or `sort`, DINIS returns `400`. The parameters `page` and `limit` accept the same values as in `/api/hosts`.
 - DINIS counts a host in one subnet only: the `cidr` of the host. This is usually the smallest enabled CIDR that contains the host.
 - A disabled CIDR is also in the list. A host outside all configured CIDRs is not in a count, for example a promoted host without its range.
 - DINIS keeps the counts for a maximum of 1 second. After a status change, it counts again.
