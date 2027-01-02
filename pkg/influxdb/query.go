@@ -97,6 +97,26 @@ func (q *Querier) Query(ctx context.Context, sql string) ([]map[string]any, erro
 	return rows, nil
 }
 
+// RetentionPeriod returns the retention period of the database, from the table of the
+// databases of InfluxDB. The period 0 means that InfluxDB keeps all data. found is false if
+// InfluxDB has no database with this name.
+func (q *Querier) RetentionPeriod(ctx context.Context) (period time.Duration, found bool, err error) {
+	internal := *q
+	internal.db = "_internal"
+	rows, err := internal.Query(ctx, "SELECT database_name, retention_period_ns FROM system.databases WHERE database_name = '"+
+		strings.ReplaceAll(q.db, "'", "''")+"'")
+	if err != nil {
+		return 0, false, err
+	}
+	for _, r := range rows {
+		if r["database_name"] == q.db {
+			// The answer does not have the field of a database without a period
+			return time.Duration(num(r["retention_period_ns"])), true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 // HistoryPoint is one time bucket of the latency history of a host.
 type HistoryPoint struct {
 	Start   time.Time

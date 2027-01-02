@@ -310,14 +310,34 @@
   // The open dialogs, the top one last. Each has the element that gets the focus again.
   const openDialogs = [];
   const dialogElements = [el.cidrModal, el.editCidrModal, el.exclusionsModal, el.hostDetailModal, el.modalAuth];
-  // Dialogs with text that the user typed and did not save. Only an open dialog gets the mark:
-  // a field of a dialog that closes can send "change" after the close, when the focus moves.
-  const typedDialogs = new Set();
-  dialogElements.forEach(modal => {
-    ['input', 'change'].forEach(type => modal.addEventListener(type, () => {
-      if (openDialogs.some(d => d.modal === modal)) typedDialogs.add(modal);
-    }));
-  });
+  // Changes in a dialog that the user did not save: a field has a different value than the one
+  // it had when DINIS filled or reset its form. The check looks at the fields at that moment,
+  // so the order of the events does not matter. The values are not in attributes of the page,
+  // because one of them is the API token.
+  const filledValues = new WeakMap();
+  const fieldsOf = element => element.querySelectorAll('input, textarea, select');
+  const isBox = field => field.type === 'checkbox' || field.type === 'radio';
+  const fieldValue = field => isBox(field) ? field.checked : field.value;
+  // A field that DINIS did not fill has the value of the page
+  const filledValue = field => filledValues.has(field) ? filledValues.get(field) : (isBox(field) ? field.defaultChecked : field.defaultValue);
+
+  // Call this after DINIS fills or resets the fields of a form
+  function rememberValues(form) {
+    fieldsOf(form).forEach(field => filledValues.set(field, fieldValue(field)));
+  }
+
+  // A field that does not show does not count: for example, the number of an own interval
+  // while the subnet uses the default interval
+  function hasUnsavedText(modal) {
+    return Array.from(fieldsOf(modal)).some(field => !inHiddenPart(field) && fieldValue(field) !== filledValue(field));
+  }
+
+  function discardText(modal) {
+    fieldsOf(modal).forEach(field => {
+      if (isBox(field)) field.checked = filledValue(field);
+      else if (field.value !== filledValue(field)) field.value = filledValue(field);
+    });
+  }
 
   // A host card, a table row and a list entry get a new element at each refresh. The key finds
   // the new one.
@@ -374,7 +394,6 @@
     if (!openDialogs.some(d => d.modal === modal)) {
       const opener = document.activeElement;
       openDialogs.push({ modal, opener, key: focusKey(opener) });
-      typedDialogs.delete(modal);
     }
     modal.style.display = 'flex';
     hoveredMatrixEl = null; // the tooltip must not stay over the dialog
@@ -388,7 +407,6 @@
   function closeModal(modal) {
     const index = openDialogs.findIndex(d => d.modal === modal);
     modal.style.display = 'none';
-    typedDialogs.delete(modal);
     if (index < 0) return;
     const [closed] = openDialogs.splice(index, 1);
     // A dialog over the closed one was opened from it: it takes over its opener
@@ -570,10 +588,12 @@
     if (name === state.page) return;
     // Dialogs are for the page that the user leaves. The token dialog is for all pages.
     const dialogs = openDialogs.map(d => d.modal).filter(m => m !== el.modalAuth);
-    if (dialogs.some(m => typedDialogs.has(m)) &&
-        !confirm('You did not save the text in the dialog. If you go to a different page, the dashboard discards it. Do you want to continue?')) {
-      history.pushState(null, '', `#${state.page}`); // stay on the page, without "hashchange"
-      return;
+    if (dialogs.some(hasUnsavedText)) {
+      if (!confirm('You did not save the changes in the dialog. If you go to a different page, the dashboard discards them. Do you want to continue?')) {
+        history.pushState(null, '', `#${state.page}`); // stay on the page, without "hashchange"
+        return;
+      }
+      dialogs.forEach(discardText); // some dialogs keep their fields when they close
     }
     dialogs.reverse().forEach(m => dialogClosers.get(m)());
     hoveredMatrixEl = null;
@@ -788,7 +808,7 @@
     // Before a reload or a close of the page, and before the browser leaves the dashboard
     // (for example with Back on the first entry of the history), the browser asks
     window.addEventListener('beforeunload', (e) => {
-      if (changedSettings().length === 0 && typedDialogs.size === 0) return;
+      if (changedSettings().length === 0 && !openDialogs.some(d => hasUnsavedText(d.modal))) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -1024,6 +1044,7 @@
   function openAuthModal() {
     if (el.inputApiToken) {
       el.inputApiToken.value = getAPIToken();
+      rememberValues(el.formAuth);
     }
     openModal(el.modalAuth, el.inputApiToken);
   }
@@ -2391,7 +2412,6 @@
   async function openHostDetailModal(ip) {
     if (state.selectedHostIP !== ip) {
       state.metaFormDirty = false;
-      typedDialogs.delete(el.hostDetailModal);
       state.historyPoints = [];
       showWindowStats({ p95: null, jitter: null }, state.chartWindow);
       // The form still has the alias and the notes of the host before
@@ -2426,6 +2446,7 @@
     el.inputHostAlias.disabled = disabled;
     el.inputHostNotes.disabled = disabled;
     el.btnSaveHostMeta.disabled = disabled;
+    rememberValues(el.formHostMeta);
   }
 
   function showHostNotCurrent(error) {
@@ -2655,7 +2676,7 @@
         fetchHosts(state.currentPage);
         if (state.selectedHostIP === ip) {
           state.metaFormDirty = false;
-          typedDialogs.delete(el.hostDetailModal);
+          rememberValues(el.formHostMeta); // saved, also if the host then does not load
           await openHostDetailModal(ip);
         }
       } else {
@@ -2786,6 +2807,7 @@
       if (el.editIntervalHint) el.editIntervalHint.textContent = `Uses the default interval of ${defaultSec} seconds from Settings.${parentNote}`;
     }
 
+    rememberValues(el.formEditCIDR);
     openModal(el.editCidrModal, el.editCIDRDesc);
   }
 
@@ -2927,7 +2949,7 @@
         el.inputCIDRDesc.value = '';
         if (el.inputCIDRInterval) el.inputCIDRInterval.value = '';
         el.cidrFeedback.textContent = '';
-        typedDialogs.delete(el.cidrModal);
+        rememberValues(el.formAddCIDR);
         await Promise.all([
           fetchCIDRs(),
           fetchSubnetsMatrix(),
@@ -3020,7 +3042,7 @@
         showToast(`Exclusion rule added for ${rule}`, 'success');
         el.inputExclRule.value = '';
         el.inputExclReason.value = '';
-        typedDialogs.delete(el.exclusionsModal);
+        rememberValues(el.formAddExclusion);
         await Promise.all([
           fetchExclusions(),
           fetchSubnetsMatrix(),

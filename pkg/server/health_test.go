@@ -105,9 +105,13 @@ func TestHistoryFromInfluxDB(t *testing.T) {
 	var queries atomic.Int32
 	var lastQuery atomic.Value
 	influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		queries.Add(1)
 		var req map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["db"] == "_internal" {
+			_, _ = w.Write([]byte("[]")) // DINIS then uses the retention days of the test
+			return
+		}
+		queries.Add(1)
 		lastQuery.Store(req["q"])
 		start := time.Now().Add(-3 * time.Hour).Truncate(time.Hour).Unix()
 		_, _ = w.Write([]byte(`[{"bucket_s": ` + itoa(start) + `, "probes": 60, "replies": 57, "min_ms": 1, "max_ms": 30,

@@ -3,8 +3,11 @@
 # runs this file with the shell of its image. scripts/influxdb3-start-test.sh tests it.
 
 # DINIS reads the same INFLUXDB3_RETENTION_DAYS. This script gets the same number from a value
-# as DINIS (envInt in main.go): decimal digits, with one sign before them or not. An empty
-# variable is 60 days.
+# as DINIS (envInt in main.go): decimal digits, with one sign before them or not.
+#
+# An empty variable gives the limits for 60 days, although a new database then gets 7 days.
+# An existing database keeps its period then, and previous versions set 60 days on it. With
+# limits for 7 days, queries cannot read its older data.
 VALUE=${INFLUXDB3_RETENTION_DAYS:-60}
 DAYS=${VALUE#[+-]}
 case "$DAYS" in
