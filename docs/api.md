@@ -216,7 +216,9 @@ For a window of 2 hours or less, DINIS returns 1-minute rollups from memory. The
 For a longer window with the InfluxDB export, DINIS reads the history from InfluxDB:
 
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
-- The maximum window is the retention period (`INFLUXDB3_RETENTION_DAYS`), but not less than 30 days. With a value of `0` or less, the maximum is 365 days. DINIS makes a longer window shorter.
+- The maximum window is the retention period of the database. DINIS makes a longer window shorter.
+- The response header `X-History-Window` gives the window that DINIS used, for example `168h0m0s`.
+- DINIS reads the retention period from InfluxDB, a maximum of one time each minute. If it cannot read it, it uses `INFLUXDB3_RETENTION_DAYS`. With no period or no value, the maximum is 365 days.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
 - The first point and the last point have `"partial": true`. They contain only a part of their period.
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all probes with a reply in the point.
@@ -243,7 +245,7 @@ For a longer window without the InfluxDB export, DINIS returns 1-hour rollups fr
 
 #### Dashboard
 
-The dashboard shows the last 25 probes of a host (**Live**) and the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days.
+The dashboard shows the last 25 probes of a host (**Live**) and the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days. If the retention period is shorter than the window of the chart, the chart has data only for the retention period.
 
 ### Probe response
 

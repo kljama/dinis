@@ -473,7 +473,7 @@ func TestStartUsesTheNumbersOfTheEnvironment(t *testing.T) {
 			2000, "retention: 30 days"},
 		{"the variables of the limit and of the retention days are empty",
 			[]string{"DINIS_MAX_METRIC_HOSTS=", influxURL, "INFLUXDB3_RETENTION_DAYS="}, []string{"-port", "0"},
-			10000, "retention: 60 days"},
+			10000, "retention: not set, 7 days for a new database)"},
 		{"the flags are on the command line, and their variables have wrong values",
 			[]string{"DINIS_PORT=80a", "DINIS_MAX_METRIC_HOSTS=10k", influxURL, "INFLUXDB3_RETENTION_DAYS=365d"},
 			[]string{"-port", "0", "-max-metric-hosts", "3000", "-influxdb-retention-days", "90"},
@@ -559,7 +559,10 @@ func TestTheListOfTheFlagsHasNoSecrets(t *testing.T) {
 func TestStartUsesTheSecretsOfTheEnvironment(t *testing.T) {
 	sent := make(chan string, 10)
 	influx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent <- r.Header.Get("Authorization")
+		// Only the history query. The request for the retention period comes before it.
+		if body, _ := io.ReadAll(r.Body); !strings.Contains(string(body), `"db":"_internal"`) {
+			sent <- r.Header.Get("Authorization")
+		}
 		_, _ = w.Write([]byte("[]"))
 	}))
 	defer influx.Close()

@@ -19,6 +19,26 @@ CDPATH= cd -- "$(dirname -- "$0")/.."
 IMAGE=$(docker compose config --format json | jq -er '.services.influxdb3.image')
 echo "influxdb3 image: $IMAGE"
 
+# Without a value in .env, the two services must get an empty variable. A default in
+# docker-compose.yml is a value for DINIS, and DINIS applies a value to an existing database.
+ENV_FILE=$(mktemp)
+trap 'rm -f "$ENV_FILE"' EXIT
+# compose_days <line of .env>: the values that influxdb3 and dinis get
+compose_days() {
+  printf '%s\n' "$1" > "$ENV_FILE"
+  env -u INFLUXDB3_RETENTION_DAYS docker compose --env-file "$ENV_FILE" config --format json |
+    jq -r '"[\(.services.influxdb3.environment.INFLUXDB3_RETENTION_DAYS)] [\(.services.dinis.environment.INFLUXDB3_RETENTION_DAYS)]"'
+}
+for case in ":[] []" "INFLUXDB3_RETENTION_DAYS=:[] []" "INFLUXDB3_RETENTION_DAYS=90:[90] [90]" \
+  "$(grep '^INFLUXDB3_RETENTION_DAYS=' .env.example):[7] [7]"; do
+  got=$(compose_days "${case%%:*}")
+  if [ "$got" != "${case#*:}" ]; then
+    echo "FAIL  .env with \"${case%%:*}\": expected ${case#*:}, received $got"
+    exit 1
+  fi
+  echo "ok    .env with \"${case%%:*}\" gives $got"
+done
+
 docker run --rm --user 0:0 \
   -v "$START:/start.sh:ro" \
   --entrypoint /bin/sh "$IMAGE" -c '
@@ -80,7 +100,7 @@ refused() {
         "INFLUXDB3_RETENTION_DAYS=$1"
 }
 
-check "no variable is 60 days" 0 \
+check "no variable gives the limits for 60 days" 0 \
     "$SERVE [--gen1-lookback-duration=60d] [--query-file-limit=17280] [--without-auth]"
 limits "" 60
 limits 60 60

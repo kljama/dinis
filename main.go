@@ -24,6 +24,10 @@ import (
 // compares it with the first section of CHANGELOG.md.
 const version = "2.0.0-dev"
 
+// defaultRetentionDays is the retention period of a new InfluxDB database if the
+// configuration has no value. An existing database then keeps its period.
+const defaultRetentionDays = 7
+
 func envOrDefault(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {
 		return val
@@ -186,7 +190,7 @@ func main() {
 	influxURLFlag := secretStringFlag("influxdb-url", "INFLUXDB3_URL", "InfluxDB 3 Core URL (INFLUXDB3_URL). Empty disables InfluxDB export.")
 	influxBucketFlag := flag.String("influxdb-bucket", envOrDefault("INFLUXDB3_BUCKET", "dinis"), "InfluxDB bucket/database name (INFLUXDB3_BUCKET)")
 	influxTokenFlag := secretStringFlag("influxdb-token", "INFLUXDB3_TOKEN", "InfluxDB auth token (INFLUXDB3_TOKEN)")
-	influxRetentionFlag := intFlag("influxdb-retention-days", "INFLUXDB3_RETENTION_DAYS", 60, "Retention period in days that DINIS sets on the InfluxDB database before it writes; 0 leaves the database unchanged (INFLUXDB3_RETENTION_DAYS)")
+	influxRetentionFlag := intFlag("influxdb-retention-days", "INFLUXDB3_RETENTION_DAYS", defaultRetentionDays, "Retention period in days that DINIS sets on the InfluxDB database before it writes; 0 leaves the database unchanged. Without a value, only a new database gets the default (INFLUXDB3_RETENTION_DAYS)")
 	apiTokenFlag := secretStringFlag("api-token", "DINIS_API_TOKEN", "Optional API authentication token for REST endpoints (DINIS_API_TOKEN)")
 	allowedHostsFlag := flag.String("allowed-hosts", os.Getenv("DINIS_ALLOWED_HOSTS"), "Comma-separated list of allowed HTTP Host header values (DINIS_ALLOWED_HOSTS)")
 	allowedClientIPsFlag := flag.String("allowed-client-ips", os.Getenv("DINIS_ALLOWED_CLIENT_IPS"), "Comma-separated list of allowed client IPs/CIDRs for Web UI and API access (DINIS_ALLOWED_CLIENT_IPS)")
@@ -284,23 +288,34 @@ func main() {
 	// Wire optional InfluxDB exporter
 	var influxWriter *influxdb.Writer
 	if *influxURLFlag != "" {
+		// Without a value, DINIS must not change an existing database: a smaller period makes
+		// InfluxDB delete data
+		retentionSet := onCommandLine["influxdb-retention-days"] || os.Getenv("INFLUXDB3_RETENTION_DAYS") != ""
 		retention := ""
 		if *influxRetentionFlag > 0 {
 			retention = fmt.Sprintf("%dd", *influxRetentionFlag)
+		}
+		configuredDays := 0
+		retentionText := fmt.Sprintf("%d days", *influxRetentionFlag)
+		if retentionSet {
+			configuredDays = *influxRetentionFlag
+		} else {
+			retentionText = fmt.Sprintf("not set, %d days for a new database", defaultRetentionDays)
 		}
 		influxCfg := influxdb.Config{
 			URL:             *influxURLFlag,
 			Bucket:          *influxBucketFlag,
 			Token:           *influxTokenFlag,
 			RetentionPeriod: retention,
+			KeepExisting:    !retentionSet,
 		}
 		influxWriter = influxdb.NewWriter(influxCfg)
 		// History windows over 2 hours come from InfluxDB; DINIS keeps no hour history in memory
-		coord.SetInfluxDB(influxWriter, influxdb.NewQuerier(influxCfg), *influxRetentionFlag)
+		coord.SetInfluxDB(influxWriter, influxdb.NewQuerier(influxCfg), configuredDays)
 		coord.SetProbeExporter(func(ip, alias, subnet string, latencyMs float64, success bool, ts time.Time) {
 			influxWriter.WriteProbe(ip, alias, subnet, latencyMs, success, ts)
 		})
-		log.Printf("[DINIS] InfluxDB export enabled -> %s (bucket: %s, retention: %d days)", influxdb.URLForLog(*influxURLFlag), *influxBucketFlag, *influxRetentionFlag)
+		log.Printf("[DINIS] InfluxDB export enabled -> %s (bucket: %s, retention: %s)", influxdb.URLForLog(*influxURLFlag), *influxBucketFlag, retentionText)
 	}
 
 	// Initialize HTTP server

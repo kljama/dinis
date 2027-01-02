@@ -428,7 +428,7 @@ jobs:
           python3 verify_e2e.py
 
       - name: Verify InfluxDB Retention Period
-        # DINIS creates the database with INFLUXDB3_RETENTION_DAYS (60 in .env.example) before
+        # DINIS creates the database with INFLUXDB3_RETENTION_DAYS (7 in .env.example) before
         # its first write; the first probe results arrive within one probe interval.
         run: |
           cat > /tmp/retention.json <<'EOF'
@@ -438,21 +438,21 @@ jobs:
             out=$(curl -s -X POST http://localhost:8181/api/v3/query_sql \
               -H "Authorization: Bearer apiv3_dinis_secret_token" \
               -H "Content-Type: application/json" -d @/tmp/retention.json)
-            if echo "$out" | grep -q '5184000000000000'; then
-              echo "Database dinis has a retention period of 60 days: $out"
+            if echo "$out" | grep -q '604800000000000'; then
+              echo "Database dinis has a retention period of 7 days: $out"
               exit 0
             fi
             sleep 2
           done
-          echo "Expected a 60-day retention period (5184000000000000 ns), last answer: $out"
+          echo "Expected a 7-day retention period (604800000000000 ns), last answer: $out"
           exit 1
 
       - name: Verify InfluxDB Query Limits
-        # The influxdb3 service gets its limits from INFLUXDB3_RETENTION_DAYS (60 in
+        # The influxdb3 service gets its limits from INFLUXDB3_RETENTION_DAYS (7 in
         # .env.example). InfluxDB is the first process of its container.
         run: |
           docker compose exec -T influxdb3 cat /proc/1/cmdline | tr '\0' '\n' > /tmp/influxdb3-arguments.txt
-          for want in --gen1-lookback-duration=60d --query-file-limit=17280; do
+          for want in --gen1-lookback-duration=7d --query-file-limit=2016; do
             if ! grep -x -e "$want" /tmp/influxdb3-arguments.txt; then
               echo "InfluxDB does not have the argument $want. Its options:"
               grep -v token /tmp/influxdb3-arguments.txt

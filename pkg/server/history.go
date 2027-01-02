@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,18 +41,58 @@ func historyBucket(window time.Duration) time.Duration {
 	return time.Duration(hours) * time.Hour
 }
 
-// maxHistoryWindow is the longest window that InfluxDB can answer: its retention period
-// (at least 30 days). When retentionDays is 0 (database retention left unmanaged/unlimited),
-// allow up to 365 days instead of clamping to 30 days.
+const (
+	// unlimitedHistoryWindow is the longest window for a database without a retention period.
+	unlimitedHistoryWindow = 365 * 24 * time.Hour
+	// retentionCacheTTL and retentionQueryWait: DINIS reads the retention period of the
+	// database a maximum of one time each minute, and it waits for it only a short time.
+	retentionCacheTTL  = time.Minute
+	retentionQueryWait = 5 * time.Second
+)
+
+type cachedRetention struct {
+	mu      sync.Mutex
+	expires time.Time
+	period  time.Duration // 0: no retention period
+	found   bool          // InfluxDB gave the period of the database
+}
+
+// databaseRetention returns the retention period that the database has. This can be a
+// different period than the one of the configuration: without a value, DINIS does not change
+// an existing database. Requests at the same time get the answer of one query. The query does
+// not end with the request of a client, because other requests use its result.
+func (c *Coordinator) databaseRetention() (time.Duration, bool) {
+	r := &c.retention
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !time.Now().Before(r.expires) {
+		ctx, cancel := context.WithTimeout(context.Background(), retentionQueryWait)
+		defer cancel()
+		var err error
+		r.period, r.found, err = c.influxQuery.RetentionPeriod(ctx)
+		// An error gets no log line: the history query has the same problem and logs it, or
+		// the token cannot read this table, and DINIS uses the configuration.
+		r.found = r.found && err == nil
+		r.expires = time.Now().Add(retentionCacheTTL)
+	}
+	return r.period, r.found
+}
+
+// maxHistoryWindow is the longest window that DINIS asks InfluxDB for: the retention period
+// of the database. If DINIS cannot read it, the period of the configuration applies. With no
+// period in the two, the maximum is 365 days.
 func (c *Coordinator) maxHistoryWindow() time.Duration {
-	days := c.retentionDays
-	if days <= 0 {
-		return 365 * 24 * time.Hour
+	if period, found := c.databaseRetention(); found {
+		if period <= 0 {
+			return unlimitedHistoryWindow
+		}
+		return period
 	}
-	if days < 30 {
-		days = 30
+	if c.retentionDays <= 0 {
+		return unlimitedHistoryWindow
 	}
-	return time.Duration(days) * 24 * time.Hour
+	// The limit of 100 years keeps the result in the range of a duration
+	return time.Duration(min(c.retentionDays, 36500)) * 24 * time.Hour
 }
 
 // influxHistory returns the history of a host from InfluxDB, in the format of the in-memory

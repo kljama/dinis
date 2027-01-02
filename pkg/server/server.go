@@ -114,7 +114,8 @@ type Coordinator struct {
 	// come from InfluxDB.
 	influxWriter  *influxdb.Writer
 	influxQuery   *influxdb.Querier
-	retentionDays int
+	retentionDays int // of the configuration; 0: not set
+	retention     cachedRetention
 	histMu        sync.Mutex
 	histCache     map[string]cachedHistory
 
@@ -198,8 +199,8 @@ func (c *Coordinator) loadDownState() map[string]time.Time {
 }
 
 // SetInfluxDB connects the InfluxDB export: w for health checks and metrics, q (optional) for
-// history windows over 2 hours. With q, the in-memory hour history is not kept. Call it before
-// Start.
+// history windows over 2 hours. With q, the in-memory hour history is not kept. retentionDays
+// is the value of the configuration, or 0 if it has none. Call it before Start.
 func (c *Coordinator) SetInfluxDB(w *influxdb.Writer, q *influxdb.Querier, retentionDays int) {
 	c.influxWriter = w
 	c.influxQuery = q
@@ -2872,6 +2873,9 @@ func (s *Server) handleHostDetailOrAction(w http.ResponseWriter, r *http.Request
 			if maxWindow := s.coord.maxHistoryWindow(); windowDur > maxWindow {
 				windowDur = maxWindow
 			}
+			// The window of the answer: it is shorter than the window of the request if the
+			// database keeps its data for a shorter time
+			w.Header().Set("X-History-Window", windowDur.String())
 			history, err := s.coord.influxHistory(r.Context(), ip, windowDur)
 			if err != nil {
 				s.writeHistoryError(w, r, ip, windowDur, err)
