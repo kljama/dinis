@@ -27,8 +27,12 @@ Go `Benchmark...` functions measure the hot paths:
 
 Most of them operate with 1,000 and with 10,000 entries.
 
-- The hosts of the server benchmarks are UP or DOWN, with a full latency history. The DOWN
-  hosts have the start time of their outage.
+- The hosts of the server benchmarks are UP or DOWN. The DOWN hosts have the start time of
+  their outage.
+- The hosts have a full latency history, but not in `pkg/server/bench_subnets_test.go`. Its
+  benchmarks operate with 10,000 and with 100,000 hosts. They measure the count, the search,
+  and the sort of many hosts. Their results do not include the time and the memory of the
+  latency history.
 - For an outage, there are benchmarks of probe failures and of a host that goes DOWN and
   comes back. The benchmark of the target list operates with DOWN hosts.
 - No benchmark sends a packet to a different computer. It is not necessary to start a benchmark
