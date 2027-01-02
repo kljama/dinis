@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -159,7 +160,42 @@ func TestStaticFileOutsideTheDirectory(t *testing.T) {
 	}
 }
 
+// A script imports a module with a URL that has no version (./routes.js): DINIS cannot change
+// it, as it changes the URLs of index.html. Thus a browser must ask for such a file each time,
+// or after an update it uses a new app.js with the module from before.
+func TestImportedModulesHaveNoCacheTime(t *testing.T) {
+	srv, _, cleanup := setupTestServer(t)
+	defer cleanup()
+	files := dashboardFiles(t)
+	imports := regexp.MustCompile(`(?m)^import [^;]*?from '\./([^']+)';`)
+	modules := map[string]bool{}
+	for name, content := range files {
+		if strings.HasSuffix(name, ".js") {
+			for _, m := range imports.FindAllStringSubmatch(content, -1) {
+				modules[m[1]] = true
+			}
+		}
+	}
+	if !modules["routes.js"] || !modules["search.js"] {
+		t.Fatalf("expected the imports of routes.js and search.js, found %v", modules)
+	}
+	for name := range modules {
+		rec := serve(srv, http.MethodGet, "/"+name, "")
+		etag := rec.Header().Get("ETag")
+		if rec.Code != http.StatusOK || etag == "" || rec.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("GET /%s: expected 200, an ETag and no-cache, got %d, %q and %q", name, rec.Code, etag, rec.Header().Get("Cache-Control"))
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/javascript") {
+			t.Errorf("GET /%s: a browser runs a module only with the type of JavaScript, got %q", name, got)
+		}
+		if rec := getWithETag(srv, "/"+name, etag); rec.Code != http.StatusNotModified {
+			t.Errorf("GET /%s with its ETag: expected 304, got %d", name, rec.Code)
+		}
+	}
+}
+
 // Each built-in file with one of the endings has its own ETag, and a request with it gets 304.
+// A browser can keep it for one day: a module that app.js imports only with a version in its URL.
 func TestBuiltInFilesHaveETags(t *testing.T) {
 	srv, _, cleanup := setupTestServer(t)
 	defer cleanup()
@@ -170,6 +206,9 @@ func TestBuiltInFilesHaveETags(t *testing.T) {
 		}
 		rec := serve(srv, http.MethodGet, "/"+name, "")
 		etag := rec.Header().Get("ETag")
+		if rec.Code == http.StatusOK && etag != "" && strings.HasSuffix(name, ".js") && "/"+name != entryScript {
+			rec = serve(srv, http.MethodGet, "/"+name+"?v="+urlVersion(etag), "")
+		}
 		if rec.Code != http.StatusOK || etag == "" || !strings.Contains(rec.Header().Get("Cache-Control"), "max-age=86400") {
 			t.Errorf("GET /%s: expected 200, an ETag and a cache time, got %d, %q and %q", name, rec.Code, etag, rec.Header().Get("Cache-Control"))
 		}

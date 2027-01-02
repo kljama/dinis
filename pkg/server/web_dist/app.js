@@ -4,11 +4,11 @@
  * Time-Series Rollups, and Virtualized Rendering.
  */
 
+import { PLACES, addressOf, readAddress } from './routes.js';
+import { createSearch } from './search.js';
+
 (function() {
   'use strict';
-
-  // The four pages of the header. The hash of the URL selects one (#hosts).
-  const PAGES = ['overview', 'hosts', 'subnets', 'settings'];
 
   // The theme follows the system. Settings can select light or dark; this browser keeps the
   // selection. The browser can refuse the storage, then the selection is for this page only.
@@ -56,7 +56,9 @@
 
   // Application State
   const state = {
-    page: 'overview', // one of PAGES
+    page: 'overview', // a section of index.html, see routes.js
+    address: '', // the address of this view
+    subnet: '', // with a CIDR, the hosts page shows only its hosts
     hosts: new Map(),      // IP -> Host object (current page / cache)
     subnetsMatrix: [],     // SubnetMatrixBlock[]
     outliers: [],          // OutlierHost[]
@@ -129,6 +131,11 @@
     main: document.getElementById('main'),
     header: document.querySelector('.top'),
     navLinks: document.querySelectorAll('.nav a'),
+    exploreViews: document.getElementById('exploreViews'),
+    viewLinks: document.querySelectorAll('#exploreViews a'),
+    pageHosts: document.getElementById('page-hosts'),
+    subnetFilter: document.getElementById('subnetFilter'),
+    subnetFilterName: document.getElementById('subnetFilterName'),
     outliersCountBadge: document.getElementById('outliersCountBadge'),
     themeButtons: document.querySelectorAll('[data-theme-set]'),
 
@@ -286,13 +293,15 @@
 
   // The open dialogs, the top one last. Each has the element that gets the focus again.
   const openDialogs = [];
-  const dialogElements = [el.cidrModal, el.editCidrModal, el.exclusionsModal, el.hostDetailModal, el.modalAuth];
+  const searchModal = document.getElementById('searchModal');
+  const dialogElements = [el.cidrModal, el.editCidrModal, el.exclusionsModal, el.hostDetailModal, el.modalAuth, searchModal];
   // Changes in a dialog that the user did not save: a field has a different value than the one
   // it had when DINIS filled or reset its form. The check looks at the fields at that moment,
   // so the order of the events does not matter. The values are not in attributes of the page,
-  // because one of them is the API token.
+  // because one of them is the API token. A field with "data-transient" has no value to save,
+  // for example the field of the search.
   const filledValues = new WeakMap();
-  const fieldsOf = element => element.querySelectorAll('input, textarea, select');
+  const fieldsOf = element => element.querySelectorAll('input:not([data-transient]), textarea, select');
   const isBox = field => field.type === 'checkbox' || field.type === 'radio';
   const fieldValue = field => isBox(field) ? field.checked : field.value;
   // A field that DINIS did not fill has the value of the page
@@ -434,7 +443,10 @@
   async function init() {
     setupEventListeners();
     updateHistoryTabs();
-    showPage(pageFromHash()); // loadAll() gets its data
+    const first = currentAddress();
+    state.address = first.address;
+    state.subnet = first.subnet;
+    showPage(first.page); // loadAll() gets its data
     showThemeSelection();
 
     // Refresh the visible view as soon as a backgrounded tab becomes visible again
@@ -534,30 +546,51 @@
   // PAGES
   // -------------------------------------------------------------
 
-  function pageFromHash() {
-    const name = location.hash.slice(1);
-    return PAGES.includes(name) ? name : 'overview';
+  // The view of the address. An address of a previous page changes to the new one, without a
+  // new entry in the history.
+  function currentAddress() {
+    const next = readAddress(location.hash);
+    if (next.moved) history.replaceState(null, '', next.address);
+    return next;
   }
 
   function showPage(name) {
     state.page = name;
-    PAGES.forEach(page => { document.getElementById(`page-${page}`).hidden = page !== name; });
-    el.navLinks.forEach(link => {
-      if (link.getAttribute('href') === `#${name}`) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
-    });
-    document.title = `DINIS · ${name[0].toUpperCase()}${name.slice(1)}`;
+    Object.keys(PLACES).forEach(page => { document.getElementById(`page-${page}`).hidden = page !== name; });
+    const place = PLACES[name];
+    el.navLinks.forEach(link => setCurrent(link, link.getAttribute('href') === `#/${place}`));
+    el.exploreViews.hidden = place !== 'explore';
+    el.viewLinks.forEach(link => setCurrent(link, link.getAttribute('href') === addressOf(name)));
+    showSubnetFilter();
+    document.title = `DINIS · ${place[0].toUpperCase()}${place.slice(1)}`;
+  }
+
+  function setCurrent(link, current) {
+    if (current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+
+  // The line above the hosts while they are the hosts of one subnet. The numbers of the status
+  // filters are for all hosts, so they do not show then.
+  function showSubnetFilter() {
+    el.subnetFilter.hidden = !state.subnet;
+    el.pageHosts.classList.toggle('has-subnet', !!state.subnet);
+    const config = state.cidrs.find(c => c.cidr === state.subnet);
+    el.subnetFilterName.textContent = config && config.description ? `${config.description} (${state.subnet})` : state.subnet;
   }
 
   // The hash changed: a link, or Back and Forward of the browser
   function route() {
-    const name = pageFromHash();
-    if (name === state.page) return;
+    const next = currentAddress();
+    if (next.page === state.page && next.subnet === state.subnet) {
+      state.address = next.address;
+      return;
+    }
     // Dialogs are for the page that the user leaves. The token dialog is for all pages.
     const dialogs = openDialogs.map(d => d.modal).filter(m => m !== el.modalAuth);
     if (dialogs.some(hasUnsavedText)) {
       if (!confirm('You did not save the changes in the dialog. If you go to a different page, the dashboard discards them. Do you want to continue?')) {
-        history.pushState(null, '', `#${state.page}`); // stay on the page, without "hashchange"
+        history.pushState(null, '', state.address || addressOf(state.page)); // stay on the page, without "hashchange"
         return;
       }
       dialogs.forEach(discardText); // some dialogs keep their fields when they close
@@ -565,13 +598,39 @@
     dialogs.reverse().forEach(m => dialogClosers.get(m)());
     hoveredMatrixEl = null;
     hideMatrixTooltip();
-    showPage(name);
+    const otherHosts = next.subnet !== state.subnet;
+    state.address = next.address;
+    state.subnet = next.subnet;
+    showPage(next.page);
     document.documentElement.scrollTop = 0;
+    if (otherHosts) {
+      // The hosts from before are not the hosts of this view
+      state.hosts.clear();
+      state.currentPage = 1;
+      dataKinds.hosts.loadedAt = 0;
+      dataKinds.hosts.error = '';
+      renderLoadErrors();
+      renderHosts();
+    }
 
-    if (name === 'overview') fetchOutliers();
-    else if (name === 'hosts') fetchHosts(state.currentPage);
-    else if (name === 'subnets') fetchSubnetsMatrix();
+    if (next.page === 'overview') fetchOutliers();
+    else if (next.page === 'hosts') fetchHosts(state.currentPage);
+    else if (next.page === 'subnets') fetchSubnetsMatrix();
     else loadSettingsForm();
+  }
+
+  // Opens a subnet from the search: its hosts, with no other filter
+  function openSubnet(cidr) {
+    el.hostSearchInput.value = '';
+    el.btnClearSearch.style.display = 'none';
+    state.search = '';
+    el.filterChips.forEach(chip => setSelected(chip, chip.dataset.filter === 'all'));
+    state.filter = 'all';
+    state.currentPage = 1;
+    const address = addressOf('hosts', cidr);
+    if (location.hash === address) fetchHosts(1); // no "hashchange"
+    else location.hash = address;
+    el.main.focus();
   }
 
   function showThemeSelection() {
@@ -602,6 +661,19 @@
   // Event Listeners
   function setupEventListeners() {
     window.addEventListener('hashchange', route);
+    const search = createSearch({
+      apiFetch,
+      errorText,
+      openModal,
+      closeModal,
+      dialogOpen: () => openDialogs.length > 0,
+      statusKind,
+      statusMark,
+      statusWord: kind => STATUS_WORDS[kind],
+      openHost: openHostDetailModal,
+      openSubnet
+    });
+    dialogClosers.set(search.modal, search.close);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && openDialogs.length) {
         e.preventDefault();
@@ -1207,6 +1279,7 @@
       state.cidrs = data || [];
       renderCIDRTable();
       renderSettingsSubnetsList();
+      showSubnetFilter(); // the name of the subnet
     });
   }
 
@@ -1238,14 +1311,16 @@
   async function fetchHosts(page = 1) {
     // The periodic refresh requests this page too, also if this request fails
     state.currentPage = page;
-    const query = new URLSearchParams({
+    const params = new URLSearchParams({
       page: page,
       limit: state.pageSize,
       status: state.filter,
       search: state.search,
       sort: state.sort,
       lightweight: 'true'
-    }).toString();
+    });
+    if (state.subnet) params.set('subnet', state.subnet);
+    const query = params.toString();
     requestedHostsQuery = query;
 
     await loadData('hosts', `/api/hosts?${query}`, data => {

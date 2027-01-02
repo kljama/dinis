@@ -14,8 +14,26 @@ import (
 
 var pagesOfTheDashboard = []string{"overview", "hosts", "subnets", "settings"}
 
-// The header has the name and four pages. Each link has a hash, and each page has a section.
-func TestDashboardHasFourPages(t *testing.T) {
+var placesOfTheDashboard = []string{"/status", "/explore", "/settings"}
+
+// dashboardScripts returns the text of all script files of the dashboard.
+func dashboardScripts(files map[string]string) string {
+	var names []string
+	for name := range files {
+		if strings.HasSuffix(name, ".js") {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	var scripts strings.Builder
+	for _, name := range names {
+		scripts.WriteString(files[name])
+	}
+	return scripts.String()
+}
+
+// The main navigation has three places. Each link has a hash, and each page has a section.
+func TestDashboardHasThreePlaces(t *testing.T) {
 	html := dashboardFiles(t)["index.html"]
 	nav := regexp.MustCompile(`(?s)<nav\b[^>]*>(.*?)</nav>`).FindStringSubmatch(html)
 	if nav == nil {
@@ -25,8 +43,8 @@ func TestDashboardHasFourPages(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<a\b[^>]*\shref="#([^"]*)"`).FindAllStringSubmatch(nav[1], -1) {
 		links = append(links, m[1])
 	}
-	if !slices.Equal(links, pagesOfTheDashboard) {
-		t.Errorf("expected the links %v, got %v", pagesOfTheDashboard, links)
+	if !slices.Equal(links, placesOfTheDashboard) {
+		t.Errorf("expected the links %v, got %v", placesOfTheDashboard, links)
 	}
 	for _, page := range pagesOfTheDashboard {
 		if !regexp.MustCompile(`<section\b[^>]*\sid="page-` + page + `"`).MatchString(html) {
@@ -35,17 +53,17 @@ func TestDashboardHasFourPages(t *testing.T) {
 	}
 }
 
-// app.js gets its elements by ID. An ID that the page does not have gives null, and then a
-// part of the dashboard does nothing or app.js stops.
+// The scripts get their elements by ID. An ID that the page does not have gives null, and then
+// a part of the dashboard does nothing or the script stops.
 func TestDashboardScriptFindsItsElements(t *testing.T) {
 	files := dashboardFiles(t)
-	found := regexp.MustCompile(`getElementById\('([^']+)'\)`).FindAllStringSubmatch(files["app.js"], -1)
+	found := regexp.MustCompile(`getElementById\('([^']+)'\)`).FindAllStringSubmatch(dashboardScripts(files), -1)
 	if len(found) < 50 {
-		t.Fatalf("expected the elements of app.js, found %d", len(found))
+		t.Fatalf("expected the elements of the scripts, found %d", len(found))
 	}
 	for _, m := range found {
 		if n := strings.Count(files["index.html"], ` id="`+m[1]+`"`); n != 1 {
-			t.Errorf("index.html has %d elements with the ID %s, app.js needs one", n, m[1])
+			t.Errorf("index.html has %d elements with the ID %s, the scripts need one", n, m[1])
 		}
 	}
 }
@@ -70,7 +88,7 @@ func TestDashboardStatusShapesAndIcons(t *testing.T) {
 		shapes[shape] = id
 	}
 	used := regexp.MustCompile(`<use href="#([a-z]-[a-z]+)"`)
-	for _, name := range []string{"index.html", "app.js"} {
+	for _, name := range []string{"index.html", "app.js", "search.js"} {
 		for _, m := range used.FindAllStringSubmatch(files[name], -1) {
 			if _, ok := symbols[m[1]]; !ok {
 				t.Errorf("%s uses the symbol %s, and index.html does not have it", name, m[1])
@@ -96,16 +114,17 @@ func TestDashboardDownShapeHasACross(t *testing.T) {
 // The color tokens of the design: the light value and the dark value.
 var colorTokens = map[string][2]string{
 	"--bg":          {"#ffffff", "#14161a"},
-	"--sunken":      {"#f3f4f6", "#1f2329"},
-	"--hover":       {"#f3f5f8", "#1e232a"},
-	"--line":        {"#e8eaed", "#272b32"},
+	"--rail":        {"#f6f7f8", "#191c21"},
+	"--sunken":      {"#f0f1f3", "#22262d"},
+	"--hover":       {"#eef2f7", "#232a35"},
+	"--line":        {"#e2e5e9", "#2c313a"},
 	"--line-strong": {"#858d97", "#6b7480"},
 	"--text":        {"#171a1e", "#e7e9ec"},
 	"--text-2":      {"#444c56", "#bcc2ca"},
 	"--text-3":      {"#5c6570", "#959da8"},
 	"--accent":      {"#1d5bb8", "#82b0f4"},
 	"--accent-ink":  {"#ffffff", "#0b1626"},
-	"--accent-soft": {"#e6eefa", "#1c2a40"},
+	"--accent-soft": {"#e3ecfa", "#1c2a40"},
 	"--down":        {"#b3261e", "#ff8277"},
 	"--ok":          {"#17713f", "#62c693"},
 	"--warn":        {"#855400", "#e9b45a"},
@@ -200,6 +219,14 @@ func TestDashboardContrast(t *testing.T) {
 		check("--accent", "--warn-soft", 5.0)
 		check("--text", "--accent-soft", 5.0)
 		check("--text-2", "--sunken", 5.0)
+		// The rail, and a result of the search that is selected
+		for _, text := range []string{"--text", "--text-2", "--text-3", "--accent"} {
+			check(text, "--rail", 5.0)
+		}
+		for _, text := range []string{"--text-2", "--text-3"} {
+			check(text, "--accent-soft", 4.5)
+		}
+		check("--down", "--accent-soft", 4.5)
 		for _, shape := range []string{"--line-strong", "--cell-up", "--cell-off", "--warn-fill", "--down", "--ok"} {
 			check(shape, "--bg", 3.0)
 		}
@@ -219,7 +246,7 @@ func TestDashboardUsesOnlyColorTokens(t *testing.T) {
 	// "&#039;" is not a color
 	literal := regexp.MustCompile(`(?:^|[^&\w])(#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|(?:rgba?|hsla?)\()`)
 	uses := regexp.MustCompile(`(?:var|cssColor)\(\s*'?(--[\w-]+)`)
-	for name, content := range map[string]string{"style.css": css, "app.js": files["app.js"], "index.html": files["index.html"]} {
+	for name, content := range map[string]string{"style.css": css, "app.js": files["app.js"], "routes.js": files["routes.js"], "search.js": files["search.js"], "index.html": files["index.html"]} {
 		for _, m := range literal.FindAllStringSubmatch(content, -1) {
 			t.Errorf("%s has the color %s outside of the token blocks", name, m[1])
 		}

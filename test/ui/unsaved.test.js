@@ -168,7 +168,7 @@ ui('Back with typed text in a dialog asks first', async () => {
   const a = `${isOpen(t, 'editCidrModal')} ${t.id('editCIDRDesc').value} ${visible(t)} ${t.w.location.hash}`;
   answer = true; t.w.history.back(); await t.advance(150);
   const b = `${isOpen(t, 'editCidrModal')} ${isOpen(t, 'cidrModal')} ${visible(t)}`;
-  return [asked.length === 2 && a === 'true typed subnets #subnets' && b === 'false false hosts', `${asked.length} / ${a} / ${b}`];
+  return [asked.length === 2 && a === 'true typed subnets #/explore/subnets' && b === 'false false hosts', `${asked.length} / ${a} / ${b}`];
 });
 
 ui('Back without typed text, and after a save, does not ask', async () => {

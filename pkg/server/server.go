@@ -2031,8 +2031,12 @@ func (s *Server) allowManualPing(ip string) bool {
 	return true
 }
 
+// entryScript is the script of the dashboard that index.html loads. It imports the other ones.
+const entryScript = "/app.js"
+
 // hasCacheTime tells if a browser can keep a built-in file for one day. After that, it asks DINIS
-// with the ETag of the file.
+// with the ETag of the file. A module that app.js imports is an exception (see
+// cacheControlMiddleware).
 func hasCacheTime(path string) bool {
 	switch filepath.Ext(path) {
 	case ".js", ".css", ".svg", ".png", ".ico", ".woff2":
@@ -2150,8 +2154,14 @@ func (s *Server) cacheControlMiddleware(next http.Handler) http.Handler {
 			}
 		} else if etag := s.assetETag(path); etag != "" {
 			cache := "public, max-age=86400, must-revalidate"
-			if v := r.URL.Query().Get("v"); v != "" && v != urlVersion(etag) {
+			v := r.URL.Query().Get("v")
+			if v != "" && v != urlVersion(etag) {
 				cache = "no-cache" // the page of a different version, for example during an update
+			}
+			if v == "" && strings.HasSuffix(path, ".js") && path != entryScript {
+				// app.js imports its modules with a URL that has no version. After an update,
+				// the new app.js must not get a module from before.
+				cache = "no-cache"
 			}
 			w.Header().Set("Cache-Control", cache)
 			w.Header().Set("ETag", etag)

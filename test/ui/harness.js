@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
 
@@ -71,7 +72,9 @@ async function open(opt = {}) {
   const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'http://dinis.test/' + (opt.hash || ''), runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
-  // The XSS tests count the script elements that the data makes
+  // Read the script elements, then remove them: the XSS tests count the script elements that
+  // the data makes
+  const scripts = Array.from(w.document.querySelectorAll('script'), s => ({ name: s.getAttribute('src'), module: s.type === 'module' }));
   w.document.querySelectorAll('script').forEach(script => script.remove());
   opened.push(w);
   const t = { w, doc: w.document, sent: [], settings: { ...SETTINGS }, total: 120, rule: null, errors: [], streams: [], evil: false, excluded: false, history: null };
@@ -87,7 +90,9 @@ async function open(opt = {}) {
   w.alert = () => {};
   w.URL.createObjectURL = () => 'blob:x';
   w.URL.revokeObjectURL = () => {};
-  w.HTMLAnchorElement.prototype.click = function () { t.download = this.download; };
+  // A click on a link that downloads a file records the name. Other links work as in jsdom.
+  const click = w.HTMLElement.prototype.click;
+  w.HTMLAnchorElement.prototype.click = function () { if (this.download) t.download = this.download; else click.call(this); };
 
   const e = s => t.evil ? EVIL : s;
   const host = ip => ({ ip: e(ip), cidr: e('10.0.0.0/24'), status: t.evil ? 'DOWN' : 'UP', latencyMs: 1, alias: e('alias-' + ip), notes: e('notes-' + ip), lastError: e(''), exclusionRule: t.rangeRule || (t.excluded ? ip : ''), latencyHistory: [1, 2, 3], packetLoss: 0, sentPackets: 3, recvPackets: 3, avgLatencyMs: 2, minLatencyMs: 1, maxLatencyMs: 3, downSince: t.evil ? '2027-01-01T10:00:00Z' : undefined });
@@ -101,6 +106,7 @@ async function open(opt = {}) {
     }
     if (p === '/api/summary') return { totalTargets: t.total, subnetCapacity: 254, upCount: t.total, downCount: 0, pendingCount: 0, avgLatencyMs: 1, packetsPerSec: 1, excludedCount: 0, pacedDelayMs: 1 };
     if (p === '/api/discovery/status') return { isScanning: false };
+    if (p === '/api/subnets') return t.noSubnets ? { total: 0, subnets: [] } : { total: 1, subnets: [{ name: e('lab'), range: e('10.0.0.0/24'), up: 1, down: 3 }] };
     if (p === '/api/cidrs') return o.method && o.method !== 'GET' ? { totalHosts: 254 } : t.noCIDRs ? [] : [{ cidr: e('192.0.2.0/24'), description: e('lab'), enabled: true }];
     if (p === '/api/exclusions') return o.method && o.method !== 'GET' ? {} : t.noExclusions ? [] : [{ rule: e('192.0.2.7'), reason: e('why'), enabled: true }];
     if (p === '/api/outliers') return [{ ip: e('10.0.0.9'), alias: e('slow'), subnet: e('10.0.0.0/24'), severity: t.evil ? EVIL : 'CRITICAL', packetLossPct: 5, avgLatencyMs: 2, p95LatencyMs: 3, jitterMs: 1, sampleCount: 25 }];
@@ -109,9 +115,10 @@ async function open(opt = {}) {
       { cidr: e('10.0.0.0/24'), parentCidr: t.evil ? EVIL + 'parent' : undefined, parentDescription: t.evil ? EVIL : undefined, offlineCount: 1, onlineCount: 2, healthPct: 66, cells: [{ ip: e('10.0.0.1'), alias: e('a'), status: 'UP', latencyMs: 1 }, { ip: e('10.0.0.2'), status: 'DOWN' }, { ip: e('10.0.0.3'), status: 'UP', latencyMs: 40 }] },
       { cidr: e('192.0.2.9/32'), offlineCount: 0, onlineCount: 1, healthPct: 100, cells: [{ ip: e('192.0.2.9'), alias: e('one'), status: t.evil ? EVIL : 'UP', latencyMs: 1 }] }];
     if (p === '/api/hosts') {
-      const page = Number(u.searchParams.get('page')), first = (page - 1) * 50 + 1, hosts = [];
-      for (let i = first; i <= Math.min(t.total, first + 49); i++) hosts.push(host(`10.0.0.${i}`));
-      return { page, totalPages: Math.ceil(t.total / 50), total: t.total, hosts };
+      // As DINIS, a page with "limit" hosts
+      const page = Number(u.searchParams.get('page')), limit = Number(u.searchParams.get('limit')), first = (page - 1) * limit + 1, hosts = [];
+      for (let i = first; i <= Math.min(t.total, first + limit - 1); i++) hosts.push(host(`10.0.0.${i}`));
+      return { page, totalPages: Math.ceil(t.total / limit), total: t.total, hosts };
     }
     if (p === '/api/config/preview') return { valid: true, total: 1, cidrs: { added: ['10.9.0.0/24'] }, exclusions: {}, settings: [] };
     if (p === '/api/hosts/import') return { rows: 1, updated: 1, unchanged: 0 };
@@ -151,14 +158,37 @@ async function open(opt = {}) {
   t.submit = i => fire(t.id(i), 'submit');
   t.file = (i, text) => { Object.defineProperty(t.id(i), 'files', { configurable: true, value: [{ text: async () => text }] }); fire(t.id(i), 'change'); };
   t.key = (el, key) => el.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-  t.go = async page => { w.location.hash = '#' + page; await t.advance(80); };
+  t.go = async page => { w.location.hash = ADDRESS[page]; await t.advance(80); };
   t.start = async () => {
+    // jsdom parses the page in a later turn: wait, as a browser does for a module
+    if (w.document.readyState === 'loading') await new Promise(r => w.document.addEventListener('DOMContentLoaded', r));
     if (opt.before) opt.before(w, t);
-    w.eval(fs.readFileSync(path.join(DIR, 'app.js'), 'utf8'));
-    if (w.document.readyState === 'loading') w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+    await runScripts(dom, scripts);
     await t.advance(120);
   };
   return t;
+}
+
+const ADDRESS = { overview: '#/status', hosts: '#/explore', subnets: '#/explore/subnets', settings: '#/settings' };
+
+// jsdom does not run modules. Node.js runs them in the window of jsdom, and an import gets
+// the file of the dashboard.
+async function runScripts(dom, scripts) {
+  const context = dom.getInternalVMContext();
+  const modules = new Map();
+  const load = name => {
+    if (!modules.has(name)) modules.set(name, new vm.SourceTextModule(fs.readFileSync(path.join(DIR, name), 'utf8'), { context, identifier: name }));
+    return modules.get(name);
+  };
+  for (const { name, module } of scripts) {
+    if (!module) {
+      dom.window.eval(fs.readFileSync(path.join(DIR, name), 'utf8'));
+      continue;
+    }
+    const entry = load(name);
+    await entry.link(specifier => load(specifier.replace(/^\.\//, '')));
+    await entry.evaluate();
+  }
 }
 
 // One test. "run" gives [passed, text], and the text shows what the page did.
