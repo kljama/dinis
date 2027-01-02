@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -455,6 +456,78 @@ func TestNoAlertData(t *testing.T) {
 	metrics := serve(srv, http.MethodGet, "/metrics", "").Body.String()
 	if !strings.Contains(metrics, "\ndinis_hosts{status=\"down\"} 1\n") || strings.Contains(metrics, "alert") {
 		t.Errorf("metrics:\n%s", metrics)
+	}
+}
+
+// A state file that is there but that DINIS cannot read is not "no state file": DINIS does
+// not take the older start times of DINIS 1.x.
+func TestStateFileWithReadErrorIsNotNoStateFile(t *testing.T) {
+	dataPath := downDir(t)
+	writeTestFile(t, oldAlertPath(dataPath), oldAlerts)
+	// A directory: the read fails, also for the user root
+	if err := os.Mkdir(statePath(dataPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	logged := captureLog(t)
+	srv, _, _ := startOn(t, dataPath)
+	expectHost(t, srv, "192.0.2.5", pinger.StatusPending, time.Time{})
+	expectHost(t, srv, "127.0.0.2", pinger.StatusPending, time.Time{})
+	if !strings.Contains(logged.String(), "could not restore the DOWN hosts: failed to read state file") {
+		t.Errorf("no warning for the state file:\n%s", logged)
+	}
+}
+
+// A host can recover and fail again between two saves. The hosts of the file are then the
+// same, but the new start time must be saved.
+func TestNewStartTimeOfTheSameHostsIsSaved(t *testing.T) {
+	dataPath := downDir(t)
+	writeState(t, dataPath, map[string]time.Time{"192.0.2.5": firstDown})
+	srv, coord, _ := startOn(t, dataPath)
+	// An exclusion ends the outage, and without the rule the host fails again
+	for _, req := range [][3]string{
+		{"POST", "/api/exclusions", `{"rule":"192.0.2.5"}`},
+		{"DELETE", "/api/exclusions?rule=192.0.2.5", ""},
+	} {
+		if rec := serve(srv, req[0], req[1], req[2]); rec.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", req[0], req[1], rec.Code, rec.Body.String())
+		}
+	}
+	failTwice(coord, "192.0.2.5")
+	since := coord.pinger.DownSince()["192.0.2.5"]
+	if !since.After(firstDown) {
+		t.Fatalf("no new outage: downSince %v", since)
+	}
+	coord.saveDownState()
+	expectState(t, dataPath, map[string]time.Time{"192.0.2.5": since})
+}
+
+// Stop saves after the engine stopped: a probe that ends while DINIS stops can make a host
+// DOWN, and this outage must be in the file.
+func TestStopSavesAfterTheLastProbeResults(t *testing.T) {
+	dataPath := downDir(t)
+	_, coord, stop := startOn(t, dataPath)
+	// The first scheduled probe keeps its worker busy until DINIS stops. Then it makes a
+	// host DOWN, as a late probe result does. The engine waits for its workers.
+	busy := make(chan struct{})
+	var first atomic.Bool
+	coord.pinger.OnHostUpdated = func(*pinger.HostState) {
+		// failTwice calls this function again, so not sync.Once: it would wait for itself
+		if first.CompareAndSwap(false, true) {
+			close(busy)
+			<-coord.stopChan
+			time.Sleep(500 * time.Millisecond) // a save before the engine stops is done now
+			failTwice(coord, "192.0.2.6")
+		}
+	}
+	coord.Start()
+	select {
+	case <-busy:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no scheduled probe")
+	}
+	stop()
+	if got := readState(t, dataPath); got["192.0.2.6"].IsZero() {
+		t.Errorf("state file: %v, expected 192.0.2.6", got)
 	}
 }
 
