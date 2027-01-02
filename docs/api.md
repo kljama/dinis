@@ -4,11 +4,15 @@ This manual is for programs and persons that use the HTTP interface of DINIS. Ba
 
 ## Address for the examples
 
-The examples are for the standalone binary without a token, at `http://localhost:8080`. The Compose stack uses HTTPS with a self-signed certificate, and it usually has a token. For the Compose stack, on the server, in the directory of DINIS, change each `curl` command:
+The examples are for the standalone binary without a token, at `http://localhost:8080`. The Compose stack uses HTTPS with a self-signed certificate, and it usually has a token.
 
-1. Use `https://localhost` in place of `http://localhost:8080`.
+For the Compose stack, change each `curl` command. Enter the commands on the server, in the directory of DINIS.
+
+1. Replace `http://localhost:8080` with `https://localhost`.
 2. Add `--cacert docker/nginx/certs/tls.crt`. curl then accepts the self-signed certificate.
-3. Add `-H "Authorization: Bearer $DINIS_API_TOKEN"` to a command that does not have this header. Do not give the header two times: Nginx then refuses the request with `400`.
+3. Add `-H "Authorization: Bearer $DINIS_API_TOKEN"` to a command that does not have this header.
+
+Do not give the header two times, because Nginx then rejects the request with `400`.
 
 For example:
 
@@ -17,7 +21,7 @@ DINIS_API_TOKEN=$(docker compose exec -T dinis printenv DINIS_API_TOKEN)
 curl --cacert docker/nginx/certs/tls.crt -H "Authorization: Bearer $DINIS_API_TOKEN" https://localhost/api/summary
 ```
 
-If `NGINX_HTTPS_PORT` is not 443, add the port to the address. For a different certificate, `NGINX_CERT_DIR` or another computer, refer to [HTTPS certificate](installation.md#https-certificate).
+If `NGINX_HTTPS_PORT` is not 443, add the port to the address. For a different certificate, `NGINX_CERT_DIR`, or a different computer, refer to [HTTPS certificate](installation.md#https-certificate).
 
 ## Authentication
 
@@ -26,14 +30,21 @@ If you set `DINIS_API_TOKEN`, each `/api/*` request and each `/metrics` request 
 - `Authorization: Bearer <token>`
 - `X-API-Key: <token>`
 
-DINIS does not accept a token in the query string (`?token=`), and the dashboard does not read a token from its URL. Do not put the token in a URL: a proxy can write the URL to its access log.
+DINIS does not accept a token in the query string (`?token=`), and the dashboard does not read a token from its URL. Do not put the token in a URL, because a proxy can write the URL to its access log.
 
 These requests do not use authentication:
 
-- The health checks (`/health` and `/api/health`).
+- The health checks (`/health` and `/api/health`)
 - The static files of the dashboard.
 
-To use the token in the dashboard, open the **Settings** page and click **Set token**. Then enter the token. The browser keeps the token, also after you close it. To remove the token from the browser, click **Set token** and then **Clear token**.
+To use the token in the dashboard, do these steps:
+
+1. Open the **Settings** page.
+2. Click **Set token**.
+3. Enter the token.
+4. Click **Save and connect**.
+
+The browser keeps the token, also after you close it. To remove the token from the browser, click **Set token**. Then click **Clear token**.
 
 Browsers cannot set headers for an `EventSource`. Because of this, the SSE stream uses a ticket. To open the stream, do these steps:
 
@@ -61,28 +72,28 @@ Start a discovery sweep of all enabled CIDRs:
 curl -X POST http://localhost:8080/api/discovery/run
 ```
 
-- To sweep only one range, send `{"cidr": "192.168.1.0/24"}` as the request body.
-- If a sweep runs, DINIS puts your sweep in a queue and returns `202`.
+- To do a sweep of only one range, send `{"cidr": "192.168.1.0/24"}` as the request body.
+- If a sweep is in progress, DINIS puts your sweep in a queue and returns `202`.
 - You can send a maximum of one request each 30 seconds. DINIS returns `429` for more requests.
 
-Show the summary values:
+Read the summary values:
 ```bash
 curl http://localhost:8080/api/summary
 ```
 
-Show the monitored hosts, one page at a time:
+Read the monitored hosts, one page at a time:
 ```bash
 curl "http://localhost:8080/api/hosts?page=1&limit=50&status=up&sort=status"
 ```
 
-Probe a host one time, immediately:
+Send a probe to a host one time, immediately:
 ```bash
 curl -X POST http://localhost:8080/api/hosts/192.168.1.1/ping
 ```
 
-- You can probe any IPv4 address. If DINIS monitors the host, the result changes the state of the host, but not its statistics and history. Refer to [Probe schedule](how-it-works.md#probe-schedule).
-- If an exclusion rule applies to the host, DINIS only returns the result. The status of the host does not change.
-- You can probe each address a maximum of one time each second. DINIS returns `429` for more probes.
+- You can send a probe to each IPv4 address. If DINIS monitors the host, the result changes the data of the host, but not its statistics and history. Refer to [Probe schedule](how-it-works.md#probe-schedule).
+- If an exclusion rule is applicable to the host, DINIS only returns the result. The status of the host does not change.
+- You can send a maximum of one probe each second to each address. DINIS returns `429` for more probes.
 
 Receive the real-time events (Server-Sent Events):
 ```bash
@@ -96,22 +107,22 @@ curl -N http://localhost:8080/api/stream
 | `GET` | `/health`, `/api/health` | Health check. It does not use authentication. It returns `200` for the status `ok` or `degraded`, and `503` for `fail`. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/metrics` | Metrics in the Prometheus text format. If you set a token, the request must contain it. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
-| `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, send it in a header, or add a ticket with `?ticket=`. Refer to [Live events](#live-events-sse). |
+| `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, send it in a header, or add a ticket with `?ticket=`. Refer to [Event stream](#event-stream-sse). |
 | `POST` | `/api/stream/ticket` | Gives a ticket for one stream connection. You can use the ticket for 30 seconds. The request must contain the API token header. |
 | `GET` | `/api/cidrs` | Returns the configured CIDRs. |
 | `POST` | `/api/cidrs` | Adds a CIDR, or replaces the CIDR with the same range. Fields: `cidr`, `description`, `enabled`, `includeNetAndBcast`, `intervalSec`. |
 | `PUT` | `/api/cidrs` | Changes the fields of a CIDR. DINIS changes only the fields in the request. `cidr` must be the text that `GET /api/cidrs` returns, or DINIS returns `404`. |
 | `DELETE` | `/api/cidrs` | Deletes a CIDR (`?cidr=...` or JSON body). DINIS stops the probes to the hosts from this CIDR. DINIS keeps the promoted hosts. If DINIS does not have the CIDR, DINIS returns `404`. |
-| `GET` | `/api/discovery/status` | Returns the discovery state: a sweep runs or not, the last run, the next run, and the counts. |
-| `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and starts no sweep. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
-| `GET` | `/api/hosts` | Returns the hosts. Refer to the query parameters below. |
-| `GET` | `/api/hosts/{ip}` | Returns the details of one host, with the alias and the notes. |
+| `GET` | `/api/discovery/status` | Returns the discovery data: if a sweep is in progress, the last sweep, the next sweep, and the counts. |
+| `POST` | `/api/discovery/run` | Starts a discovery sweep. Refer to [Discovery requests](#discovery-requests). |
+| `GET` | `/api/hosts` | Returns the hosts. Refer to [Query parameters for `/api/hosts`](#query-parameters-for-apihosts). |
+| `GET` | `/api/hosts/{ip}` | Returns the information about one host, with the alias and the notes. |
 | `GET` | `/api/hosts/{ip}/history` | Returns the latency and loss history (`?window=1h`). Refer to [History windows](#history-windows). |
 | `GET` | `/api/hosts/export` | Returns all monitored hosts as a CSV file (`?delimiter=semicolon` for semicolons). Refer to [Host aliases and notes as CSV](configuration.md#host-aliases-and-notes-as-csv). |
 | `POST` | `/api/hosts/import` | Sets the alias and the notes of monitored hosts from a CSV file (`?dryRun=true` only shows the result). Refer to [Host aliases and notes as CSV](configuration.md#host-aliases-and-notes-as-csv). |
-| `POST` | `/api/hosts/{ip}/ping` | Probes one IPv4 address immediately. Maximum one probe each second for each address. |
+| `POST` | `/api/hosts/{ip}/ping` | Sends a probe to one IPv4 address immediately. Maximum one probe each second for each address. |
 | `POST` | `/api/hosts/{ip}/promote` | Makes the host a static target. DINIS monitors a static target also after you delete its range. |
-| `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces both values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
+| `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces the two values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
 | `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. If DINIS does not have the host, DINIS returns `404`. Refer to [Remove a target](how-it-works.md#remove-a-target). |
 | `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. |
 | `GET` | `/api/outliers` | Returns the hosts with packet loss, high latency, or high jitter (`?limit=50`, maximum 500). |
@@ -121,45 +132,65 @@ curl -N http://localhost:8080/api/stream
 | `GET`, `PUT`, `POST` | `/api/settings` | Reads or changes the runtime settings. Refer to [Settings](configuration.md#settings). |
 | `GET` | `/api/config` | Returns the configuration file: the CIDRs, the exclusion rules, and the settings. Refer to [Configuration file](configuration.md#configuration-file). |
 | `PUT`, `POST` | `/api/config` | Replaces the configuration with a configuration file. Refer to [Configuration file](configuration.md#configuration-file). |
-| `POST` | `/api/config/preview` | Shows the changes and the errors of a configuration file. DINIS changes nothing. |
+| `POST` | `/api/config/preview` | Shows the changes and the errors of a configuration file. DINIS does not change data. |
+
+### Discovery requests
+
+For `POST /api/discovery/run`:
+
+- You can send `{"cidr": ...}` as the body.
+- If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and starts no sweep.
+- If a sweep is in progress, DINIS puts the new sweep in a queue and returns `202`.
+- The maximum is one request each 30 seconds.
 
 ### Query parameters for `/api/hosts`
 
-- If you send no parameters, only parameters without a value, or only `lightweight`, the response is a JSON array of all hosts, in no fixed order.
+- If you send no parameters, only parameters without a value, or only `lightweight`, the response is a JSON array of all hosts. The hosts are in no constant sequence.
 - If you send one or more of the other parameters with a value, the response is a JSON object: `{"total", "page", "limit", "totalPages", "hosts"}`.
 
 | Parameter | Values |
 |---|---|
-| `page` | The page number. The first page is 1. A page after the last page contains no hosts. If the parameter has no value, DINIS uses 1. For another value that is not a whole number of 1 or more, and for a number that is too large for the computer (for example, `99999999999999999999`), DINIS returns `400`. |
-| `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500: a larger number gives 500, if it is not too large for the computer. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. The maximum and the wrong values are the same for the `limit` of `/api/outliers` (default 50). |
-| `status` | `all`, `up`, `down` (all `DOWN` hosts), `pending`, `excluded`. Another value gives no hosts. |
+| `page` | The page number. The first page is 1. A page after the last page contains no hosts. If the parameter has no value, DINIS uses 1. DINIS returns `400` for a different value that is not a whole number of 1 or more. It also returns `400` for a number that is too large for the computer (for example, `99999999999999999999`). |
+| `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500. A larger number gives 500, if it is not too large for the computer. The values that are incorrect for `page` are also incorrect for `limit`, and DINIS returns `400`. The maximum and the incorrect values are the same for the `limit` of `/api/outliers` (default 50). |
+| `status` | `all`, `up`, `down` (all `DOWN` hosts), `pending`, `excluded`. A different value gives no hosts. |
 | `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`. The default is `ip-asc`. |
-| `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the recent latency list only to the hosts on the page. |
+| `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the list of the last latency values only to the hosts on the page. |
 
 ### Request bodies
 
 - DINIS reads the body of a request only if the request uses it. For example, `DELETE /api/cidrs?cidr=...` does not read a body.
-- A JSON body is one JSON value. Only white space can come after the value. If DINIS cannot read the body, DINIS returns `400` and changes nothing.
-- The maximum size of a body is 1 MB. For a CSV file and a configuration file, the maximum is 16 MB. If the body is longer, DINIS returns `413` and changes nothing. If DINIS finds an error in the JSON before it gets to the limit, DINIS returns `400`.
-- Some requests have an optional body. A request without a body, or with a body of only white space, is a request with no fields.
+- A JSON body is one JSON value. Only white space can come after the value. If DINIS cannot read the body, DINIS returns `400` and does not change data.
+- The maximum size of a body is 1 MB. For a CSV file and a configuration file, the maximum is 16 MB.
+- If the body is longer, DINIS returns `413` and does not change data. If DINIS finds an error in the JSON before it is at the limit, DINIS returns `400`.
+- For some requests, the body is optional. A request without a body, or with a body of only white space, is a request with no fields.
 
 ### Limits for one client
 
-These limits keep the probes on time and the memory small if a client sends too many requests:
+A client can send too many requests. These limits then keep the probes at their scheduled times, and the quantity of memory stays small.
 
 | Requests | For one client | For all clients |
 |---|---|---|
 | `/api/hosts`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
 | Open event streams (`/api/stream`) | 64 | 256 |
 
-- More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard shows a message that the page is not up to date, and it requests the data again each 3 seconds.
-- For more event streams, DINIS returns `429` (one client) or `503` (all clients) at once.
-- If a client does not read its answer for 15 seconds, DINIS closes the connection. A slow client gets its full answer if it reads approximately 20 KB each second or more.
+#### Requests of the first row
+
+More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard shows a message that the page does not show new data, and it sends a request for the data again each 3 seconds.
+
+#### Other limits of a connection
+
+- For more event streams, DINIS returns `429` (one client) or `503` (all clients) immediately.
+- If a client does not read its response for 15 seconds, DINIS closes the connection. A slow client gets its full response if it reads approximately 20 KB each second or more.
 - A client must send the body of a request in 15 seconds. After that, DINIS closes the connection.
-- A client is an IPv4 address or an IPv6 /64 network. Behind a reverse proxy, DINIS must get the address of the user from the proxy. If it does not, all users of the proxy are one client. Refer to [Reverse proxy](installation.md#reverse-proxy).
-- Do not use the presets `docker` and `private` if other systems can connect to DINIS directly: such a system can send a different address with each request, and only the limits for all clients then apply to it.
-- These limits do not replace a firewall: many clients together can use all places.
+
+#### Definition of a client
+
+A client is an IPv4 address or an IPv6 /64 network. Behind a reverse proxy, DINIS must get the address of the user from the proxy. If it does not, all users of the proxy are one client. Refer to [Reverse proxy](installation.md#reverse-proxy).
+
+**CAUTION:** Do not use the presets `docker` and `private` if other systems can connect to DINIS directly. Such a system can send a different address with each request. Only the limits for all clients are then applicable to it.
+
+These limits do not replace a firewall, because many clients together can use all of the capacity.
 
 ### Text fields
 
@@ -170,54 +201,73 @@ The text fields have a maximum length:
 | The `alias` of a host, the `description` of a CIDR | 255 characters |
 | The `notes` of a host, the `reason` of an exclusion rule | 2000 characters |
 
-- If a text is too long, DINIS returns `400`. DINIS changes nothing. For the size limit of the full request, refer to [Request bodies](#request-bodies).
+- If a text is too long, DINIS returns `400` and does not change data. For the size limit of the full request, refer to [Request bodies](#request-bodies).
 - The alias and the description are one line of text. DINIS changes a tab, a line break, and each other control character to a space. DINIS removes the spaces at the start and at the end. Two or more spaces become one space.
 - A text must be UTF-8. In a JSON request, DINIS replaces a byte that is not UTF-8 with the character U+FFFD.
 - The CSV import and the configuration file have the same limits.
-- An older DINIS version had no limits. DINIS keeps a text from that version that is longer than the maximum. To change such an entry, make the text shorter: DINIS returns `400` if a request sends the long text again.
+- Some previous DINIS versions had no limits. DINIS keeps a text from such a version that is longer than the maximum. To change such an entry, make the text shorter. DINIS returns `400` if a request sends the long text again.
 
 ### History windows
 
-The `window` parameter is a Go duration, for example `30m`, `1h`, `24h`, `168h`, `720h` (30 days), or `1440h` (60 days). A Go duration has no unit for days: for `7d`, and for each other value that is not a duration of more than 0, DINIS returns `400`. The default is `1h`.
+The `window` parameter is a Go duration, for example `30m`, `1h`, `24h`, `168h`, `720h` (30 days), or `1440h` (60 days). A Go duration has no unit for days. DINIS returns `400` for `7d`, and for each other value that is not a duration of more than 0. The default is `1h`.
 
 For a window of 2 hours or less, DINIS returns 1-minute rollups from memory. The timestamp of each point is the start of its minute.
 
+#### Longer windows with the InfluxDB export
+
 For a longer window with the InfluxDB export, DINIS reads the history from InfluxDB:
 
-- Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, so that the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
+- Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
 - The maximum window is the retention period (`INFLUXDB3_RETENTION_DAYS`), but not less than 30 days. With a value of `0` or less, the maximum is 365 days. DINIS makes a longer window shorter.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
 - The first point and the last point have `"partial": true`. They contain only a part of their period.
-- `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all successful probes in the point.
-- `jitterMs` is the mean difference between two consecutive successful probes. The first successful probe of the window has no previous probe.
+- `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all probes with a reply in the point.
+- `jitterMs` is the mean difference between two probes with a reply in sequence. The first probe with a reply in the window has no previous probe.
 - DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
-- If InfluxDB does not respond or returns an error, DINIS returns `502` with a short text for the cause, for example `No history: InfluxDB did not get a valid token from DINIS (status 401)`. The dashboard shows this text in the chart. The text does not have the address of InfluxDB or the text of its answer. For more details, refer to the log of DINIS: it gets a line for the first error, and then a maximum of one line each minute with the number of the errors and the last one.
 
-For a longer window without the InfluxDB export, DINIS returns 1-hour rollups from memory and the current hour:
+#### Errors from InfluxDB
+
+If InfluxDB does not send a response, or if it returns an error, DINIS returns `502` with a short text for the cause. For example: `No history: InfluxDB did not get a valid token from DINIS (status 401)`. The dashboard shows this text in the chart. The text does not have the address of InfluxDB or the text of its response.
+
+For more information, refer to the log of DINIS. It gets a line for the first error, and then a maximum of one line each minute. That line has the number of the errors and the last one.
+
+#### Longer windows without the InfluxDB export
+
+For a longer window without the InfluxDB export, DINIS returns 1-hour rollups from memory and the hour in progress:
 
 - The maximum window is 30 days.
 - The timestamp of each point is the start of its hour.
-- The point of the current hour has `"partial": true`. It contains the data up to the last full minute.
+- The point of the hour in progress has `"partial": true`. It contains the data until the last full minute.
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are the percentiles of all samples in the point. For a 1-hour point, the error is approximately 2 % of the value.
-- `jitterMs` is the mean difference between two consecutive successful probes. The first difference starts at the last probe before the point. If the point has no such pair, the value is `null`.
-- After a restart, the history is empty. The first 1-hour point is available shortly after the end of the first full clock hour. This point contains only the data after the start of DINIS.
+- `jitterMs` is the mean difference between two probes with a reply in sequence. The first difference starts at the last probe before the point. If the point has no such pair, the value is `null`.
+- After DINIS starts again, the history is empty. The first 1-hour point is available a short time after the end of the first full clock hour. This point contains only the data after the start of DINIS.
+
+#### Dashboard
 
 The dashboard shows the last 25 probes of a host (**Live**) and the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days.
 
 ### Probe response
 
-`/api/hosts/{ip}/ping` returns `{"IP", "Success", "Latency", "LatencyMs", "Error", "Timestamp", "Sent"}`. These keys start with a capital letter. The keys of all other endpoints start with a lowercase letter. `Latency` is in nanoseconds. `Sent` has no value for a manual probe (`0001-01-01T00:00:00Z`). A probe without a reply also has the status `200`, with `"Success": false`.
+`/api/hosts/{ip}/ping` returns `{"IP", "Success", "Latency", "LatencyMs", "Error", "Timestamp", "Sent"}`. These keys start with a capital letter. The keys of all other endpoints start with a lowercase letter.
+
+`Latency` is in nanoseconds. `Sent` has no value for a manual probe (`0001-01-01T00:00:00Z`). A probe without a reply also has the status `200`, with `"Success": false`.
 
 ## Health check and metrics
 
-`/health` (also `/api/health`) shows if the monitoring operates correctly. It does not use authentication, and the client IP filter and the host filter do not apply to it. The Docker health check of the DINIS container uses it.
+`/health` (also `/api/health`) shows if DINIS monitors the hosts correctly. It does not use authentication, and the client IP filter and the host filter are not applicable to it. The Docker health check of the DINIS container uses it.
 
-| Status | HTTP status | Meaning |
+| Status | HTTP status | Description |
 |---|---|---|
-| `ok` | `200` | DINIS probes all hosts on schedule. |
-| `degraded` | `200` | DINIS probes, but there is a problem. The probes of failing hosts are more than 5 minutes late (for example, during a large outage). Or the probes fail because of the DINIS system, and no scheduled probe has had a result for 5 minutes. Or the InfluxDB export has data in its buffer or failed writes, and no write was successful for 2 minutes. |
-| `fail` | `503` | The monitoring does not operate. The probe engine does not run, or the probes of hosts that reply are more than 2 minutes late. Then the probe capacity is too low or the engine is stuck. |
+| `ok` | `200` | DINIS sends probes to all hosts at their scheduled times. |
+| `degraded` | `200` | DINIS sends probes, but there is a problem. Refer to the conditions that follow this table. |
+| `fail` | `503` | DINIS does not monitor the hosts. The probe engine does not operate, or the probes of hosts that reply are more than 2 minutes after their scheduled times. Then the probe capacity is too low or the engine is blocked. |
+
+The status is `degraded` if one of these conditions occurs:
+
+- The probes of hosts with a failure at the last probe are more than 5 minutes after their scheduled times (for example, during a large outage).
+- The probes have failures because of the DINIS system, and no scheduled probe had a result for 5 minutes.
+- The InfluxDB export has data in its buffer or write failures, and no write was completed without a failure for 2 minutes.
 
 The response shows the status of each part:
 
@@ -244,32 +294,32 @@ scrape_configs:
 
 | Metric | Description |
 |---|---|
-| `dinis_health_status` | The result of the health check: `0` ok, `1` degraded, `2` fail. |
+| `dinis_health_status` | The result of the health check: `0` for `ok`, `1` for `degraded`, `2` for `fail`. |
 | `dinis_hosts{status}` | The monitored hosts for each status (`up`, `down`, `pending`, `excluded`). |
 | `dinis_probe_rate_per_second` | The planned probes each second. |
-| `dinis_probes_total`, `dinis_probe_failures_total` | The scheduled probes and the probes without a reply since the start. |
-| `dinis_probe_local_errors_total` | The probes that failed because of the DINIS system (for example, no free buffer space). DINIS does not count them as packet loss. |
-| `dinis_probe_late_replies_total` | The echo replies that arrived after their probe ended, and duplicate replies. |
-| `dinis_icmp_socket_info{mode}` | How DINIS sends probes: `ping_socket`, `raw_socket`, or `ping_command`. |
-| `dinis_icmp_rx_dropped_total` | The packets that Linux dropped because the receive buffer of the ICMP socket was full. |
-| `dinis_probe_workers`, `dinis_probe_workers_busy` | The probe workers, and the probes that run now. |
-| `dinis_probe_schedule_lag_seconds{queue}` | The time that the most overdue probe waits for a worker. `healthy`: hosts that reply. `suspect`: hosts whose last probe failed. |
+| `dinis_probes_total`, `dinis_probe_failures_total` | The scheduled probes and the probes without a reply after the start. |
+| `dinis_probe_local_errors_total` | The probes that had a failure because of the DINIS system (for example, no free buffer space). DINIS does not count them as packet loss. |
+| `dinis_probe_late_replies_total` | The echo replies that DINIS received after their probe was completed, and duplicate replies. |
+| `dinis_icmp_socket_info{mode}` | The method that DINIS uses to send probes: `ping_socket`, `raw_socket`, or `ping_command`. |
+| `dinis_icmp_rx_dropped_total` | The packets that Linux discarded because the receive buffer of the ICMP socket was full. |
+| `dinis_probe_workers`, `dinis_probe_workers_busy` | The probe workers, and the probes that are in progress. |
+| `dinis_probe_schedule_lag_seconds{queue}` | The longest time that a probe waits for a worker after its scheduled time. `healthy`: hosts that reply. `suspect`: hosts with a failure at the last probe. |
 | `dinis_last_probe_timestamp_seconds` | The end of the last scheduled probe (Unix time). |
 | `dinis_history_hosts`, `dinis_history_hosts_max` | The hosts with a latency history in memory, and the limit (`maxMetricHosts`). |
-| `dinis_history_samples_dropped_total` | The probe results without a history, because the limit was reached. |
-| `dinis_discovery_running`, `dinis_discovery_last_run_timestamp_seconds` | `1` while a discovery sweep runs, and the end of the last sweep. |
+| `dinis_history_samples_dropped_total` | The probe results without a history, because DINIS was at the limit. |
+| `dinis_discovery_running`, `dinis_discovery_last_run_timestamp_seconds` | `1` while a discovery sweep is in progress, and the end of the last sweep. |
 | `dinis_sse_clients` | The open dashboard event streams. |
-| `dinis_influxdb_buffer_bytes` | The probe data that InfluxDB has not stored yet. |
-| `dinis_influxdb_write_errors_total` | The InfluxDB writes and database setups that failed after all retries. |
-| `dinis_influxdb_lines_dropped_total` | The probe results that DINIS did not write to InfluxDB (buffer full, or refused by InfluxDB). |
+| `dinis_influxdb_buffer_bytes` | The probe data that InfluxDB does not have at this time. |
+| `dinis_influxdb_write_errors_total` | The InfluxDB writes and database setups that had a failure after all retries. |
+| `dinis_influxdb_lines_dropped_total` | The probe results that DINIS did not write to InfluxDB (buffer full, or rejected by InfluxDB). |
 | `dinis_influxdb_database_ready` | `1` when the database has its retention period. |
-| `dinis_influxdb_last_write_timestamp_seconds` | The last successful InfluxDB write (Unix time). |
+| `dinis_influxdb_last_write_timestamp_seconds` | The last InfluxDB write without a failure (Unix time). |
 | `dinis_build_info{version}`, `dinis_start_time_seconds` | The version and the start time of DINIS. |
 | `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | The Go runtime values. |
 
 The `dinis_influxdb_*` metrics are only available if the InfluxDB export is on.
 
-## Live events (SSE)
+## Event stream (SSE)
 
 `/api/stream` sends these events:
 

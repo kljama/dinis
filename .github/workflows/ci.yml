@@ -146,8 +146,8 @@ jobs:
       - name: Go Release in the README
         run: |
           OLDEST=$(go list -m -f '{{.GoVersion}}')
-          if ! grep -q -F "**Go $OLDEST or a later version.**" README.md; then
-            echo "::error file=README.md::The README must have the text \"**Go $OLDEST or a later version.**\". $OLDEST is the go line of go.mod."
+          if ! grep -q -F "**Go $OLDEST or a newer version.**" README.md; then
+            echo "::error file=README.md::The README must have the text \"**Go $OLDEST or a newer version.**\". $OLDEST is the go line of go.mod."
             exit 1
           fi
           echo "The README names Go $OLDEST"

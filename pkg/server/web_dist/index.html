@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>DINIS</title>
-  <meta name="description" content="ICMP ping monitor for subnets and single hosts.">
+  <meta name="description" content="DINIS monitors subnets and single hosts with ICMP probes.">
   <link rel="stylesheet" href="fonts/fonts.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -59,12 +59,12 @@
         <div class="figure">
           <dt>Monitored hosts</dt>
           <dd id="kpiTotal">--</dd>
-          <dd class="figure-sub" id="kpiCidrCount">-- Subnets</dd>
+          <dd class="figure-sub" id="kpiCidrCount">-- subnets</dd>
         </div>
         <div class="figure">
           <dt><svg class="mk up" aria-hidden="true"><use href="#s-up"></use></svg> Up</dt>
           <dd id="kpiUp">--</dd>
-          <dd class="figure-sub" id="kpiHealthRate">--% Reachability</dd>
+          <dd class="figure-sub" id="kpiHealthRate">--% up</dd>
         </div>
         <div class="figure">
           <dt><svg class="mk down" aria-hidden="true"><use href="#s-down"></use></svg> Down</dt>
@@ -73,12 +73,12 @@
         <div class="figure">
           <dt><svg class="mk excl" aria-hidden="true"><use href="#s-excl"></use></svg> Excluded</dt>
           <dd id="kpiExcluded">--</dd>
-          <dd class="figure-sub" id="kpiExclRuleCount">-- Rules Applied</dd>
+          <dd class="figure-sub" id="kpiExclRuleCount">-- rules</dd>
         </div>
         <div class="figure">
           <dt>Average reply time</dt>
           <dd id="kpiAvgLatency">--</dd>
-          <dd class="figure-sub" id="kpiPacingRate" title="DINIS spreads the pings across the interval">Spread across the interval</dd>
+          <dd class="figure-sub" id="kpiPacingRate" title="DINIS spreads the probes across the interval">Spread across the interval</dd>
         </div>
       </dl>
 
@@ -86,7 +86,7 @@
         <h2 id="titleOutliers">Outliers <span class="count" id="outliersCountBadge" style="display:none;">0</span></h2>
         <button type="button" id="btnRefreshOutliers" class="btn quiet">Refresh</button>
       </div>
-      <p class="muted small">Hosts with lost pings, slow replies or an outage.</p>
+      <p class="muted small">Hosts with probes that get no reply, slow replies, or an outage.</p>
       <div class="table-container" tabindex="0" role="region" aria-labelledby="titleOutliers">
         <table class="data-table">
           <thead>
@@ -98,7 +98,7 @@
               <th>Average</th>
               <th>P95</th>
               <th>Jitter</th>
-              <th>Samples</th>
+              <th>Probes</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -132,7 +132,7 @@
       </div>
 
       <div class="toolbar">
-        <div class="seg filter-chips" role="group" aria-label="State">
+        <div class="seg filter-chips" role="group" aria-label="Status">
           <button type="button" class="chip active" aria-pressed="true" data-filter="all">All <span class="count" id="countAll">0</span></button>
           <button type="button" class="chip" aria-pressed="false" data-filter="down">Down <span class="count" id="countDown">0</span></button>
           <button type="button" class="chip" aria-pressed="false" data-filter="up">Up <span class="count" id="countUp">0</span></button>
@@ -165,7 +165,7 @@
       </div>
 
       <div id="emptyState" class="empty" style="display:none;">
-        <h2 id="emptyStateTitle">No hosts match your criteria</h2>
+        <h2 id="emptyStateTitle">No hosts found</h2>
         <p id="emptyStateDesc">Change the search or the filter.</p>
       </div>
 
@@ -183,21 +183,21 @@
     <section class="page" id="page-subnets" aria-labelledby="titleSubnets" hidden>
       <div class="page-head">
         <h1 id="titleSubnets">Subnets</h1>
-        <button type="button" id="btnRunDiscovery" class="btn quiet" title="Scan the subnets for hosts that reply">
+        <button type="button" id="btnRunDiscovery" class="btn quiet" title="Do a discovery sweep of all subnets">
           <span id="btnDiscoveryText">Run discovery</span>
         </button>
         <button type="button" id="btnOpenExclusions" class="btn quiet">Exclusions</button>
         <button type="button" id="btnOpenCIDR" class="btn primary">Add subnet</button>
       </div>
 
-      <p class="muted small" id="matrixSubnetCount">0 Subnets</p>
+      <p class="muted small" id="matrixSubnetCount">0 subnets</p>
       <ul class="legend" aria-label="Colors of the hosts">
-        <li><span class="legend-box cell-fast"></span>Up, under 5 ms</li>
+        <li><span class="legend-box cell-fast"></span>Up, less than 5 ms</li>
         <li><span class="legend-box cell-normal"></span>5 to 25 ms</li>
         <li><span class="legend-box cell-slow"></span>25 to 100 ms</li>
-        <li><span class="legend-box cell-degraded"></span>Over 100 ms</li>
+        <li><span class="legend-box cell-degraded"></span>More than 100 ms</li>
         <li><span class="legend-box cell-down"></span>Down</li>
-        <li><span class="legend-box cell-pending"></span>Not pinged yet</li>
+        <li><span class="legend-box cell-pending"></span>Not probed</li>
         <li><span class="legend-box cell-excl"></span>Excluded</li>
       </ul>
 
@@ -227,41 +227,41 @@
         <fieldset id="settingsFields" disabled>
           <div class="field">
             <div>
-              <label for="inputInterval">Ping interval in seconds</label>
-              <small>For subnets without an own interval.</small>
+              <label for="inputInterval">Probe interval in seconds</label>
+              <small>For subnets without their own interval.</small>
             </div>
             <input type="number" id="inputInterval" step="0.5" min="0.5" max="3600" required>
           </div>
 
           <div class="field">
             <div>
-              <label for="inputDiscoveryInterval">Look for new hosts</label>
-              <small>How frequently DINIS scans all subnets.</small>
+              <label for="inputDiscoveryInterval">Find new hosts</label>
+              <small>How frequently DINIS does a discovery sweep of all subnets.</small>
             </div>
             <select id="inputDiscoveryInterval">
-              <option value="1">Every minute</option>
-              <option value="5">Every 5 minutes</option>
-              <option value="15">Every 15 minutes</option>
-              <option value="30">Every 30 minutes</option>
-              <option value="60">Every hour</option>
-              <option value="240">Every 4 hours</option>
-              <option value="360">Every 6 hours</option>
-              <option value="1440">Every 24 hours</option>
-              <option value="0">Only by hand</option>
+              <option value="1">Each minute</option>
+              <option value="5">Each 5 minutes</option>
+              <option value="15">Each 15 minutes</option>
+              <option value="30">Each 30 minutes</option>
+              <option value="60">Each hour</option>
+              <option value="240">Each 4 hours</option>
+              <option value="360">Each 6 hours</option>
+              <option value="1440">Each 24 hours</option>
+              <option value="0">Only manually</option>
             </select>
           </div>
 
           <h2 class="group-title">When a host is down</h2>
           <div class="field">
             <div>
-              <label for="inputFailThreshold">Lost pings until down</label>
+              <label for="inputFailThreshold">Probes without a reply until down</label>
               <small>Default 2.</small>
             </div>
             <input type="number" id="inputFailThreshold" min="1" max="10" required>
           </div>
           <div class="field">
             <div>
-              <label for="inputConfirmProbe">Check again after a lost ping, in seconds</label>
+              <label for="inputConfirmProbe">Next probe after a probe without a reply, in seconds</label>
               <small>DINIS then finds an outage faster (default 10). With 0, DINIS waits for the next interval.</small>
             </div>
             <input type="number" id="inputConfirmProbe" step="1" min="0" max="3600" required>
@@ -274,32 +274,32 @@
             <input type="number" id="inputRecoveryThreshold" min="1" max="100" required>
           </div>
 
-          <h2 class="group-title">Advanced ping settings</h2>
+          <h2 class="group-title">Advanced probe settings</h2>
           <div class="field">
             <div>
               <label for="inputTimeout">Reply timeout in milliseconds</label>
-              <small>A ping without a reply in this time is lost (default 1000).</small>
+              <small>DINIS waits this time for the reply to a probe (default 1000).</small>
             </div>
             <input type="number" id="inputTimeout" step="100" min="100" max="5000" required>
           </div>
           <div class="field">
             <div>
-              <label for="inputConcurrency">Maximum open pings</label>
-              <small>Default 1000. A ping without a reply stays open for the full timeout.</small>
+              <label for="inputConcurrency">Maximum open probes</label>
+              <small>Default 1000. A probe without a reply stays open for the full timeout.</small>
             </div>
             <input type="number" id="inputConcurrency" min="10" max="10000" required>
           </div>
           <div class="field">
             <div>
-              <label for="inputDownProbeInterval">Interval for long-down hosts, in seconds</label>
-              <small>0 is off (default). A value above 0 saves pings. But DINIS can find a recovery this number of seconds late, and the data has gaps during an outage.</small>
+              <label for="inputDownProbeInterval">Interval for hosts that are down for a long time, in seconds</label>
+              <small>0 is off (default). A value of more than 0 decreases the number of probes. But DINIS can then find a recovery this number of seconds too late. Also, some data is missing during an outage.</small>
             </div>
             <input type="number" id="inputDownProbeInterval" step="1" min="0" max="86400" required>
           </div>
 
           <div class="block-head group-title">
             <h2>Subnet intervals</h2>
-            <button type="button" id="btnSettingsOpenSubnets" class="btn quiet">Manage subnets</button>
+            <button type="button" id="btnSettingsOpenSubnets" class="btn quiet">Edit subnets</button>
           </div>
           <div id="settingsSubnetsList" class="settings-subnets-list"></div>
 
@@ -341,7 +341,7 @@
       <div class="modal-header">
         <div>
           <h2 id="titleCidrModal">Subnets</h2>
-          <p>IP ranges that DINIS pings</p>
+          <p>IP ranges to which DINIS sends probes</p>
         </div>
         <button type="button" class="btn quiet icon" id="btnCloseCidrModal" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"></use></svg></button>
       </div>
@@ -359,7 +359,7 @@
               <input type="text" id="inputCIDRDesc" maxlength="255" placeholder="For example Web servers">
             </div>
             <div class="form-group narrow">
-              <label for="inputCIDRInterval">Ping interval (s)</label>
+              <label for="inputCIDRInterval">Probe interval (s)</label>
               <input type="number" id="inputCIDRInterval" step="0.5" min="0.5" max="3600" placeholder="Default">
             </div>
           </div>
@@ -375,7 +375,7 @@
 
         <div class="block-head">
           <h3>Subnet list</h3>
-          <button type="button" id="btnCidrModalDiscoverAll" class="btn quiet">Scan all subnets</button>
+          <button type="button" id="btnCidrModalDiscoverAll" class="btn quiet">Run discovery</button>
         </div>
         <div class="table-container">
           <table class="data-table">
@@ -402,7 +402,7 @@
       <div class="modal-header">
         <div>
           <h2 id="titleEditCidrModal">Edit subnet</h2>
-          <p>Name and ping settings of this subnet</p>
+          <p>Name and probe settings of this subnet</p>
         </div>
         <button type="button" class="btn quiet icon" id="btnCloseEditCidrModal" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"></use></svg></button>
       </div>
@@ -419,7 +419,7 @@
         </div>
 
         <div class="form-group" role="group" aria-labelledby="titleEditInterval">
-          <b id="titleEditInterval">Ping interval</b>
+          <b id="titleEditInterval">Probe interval</b>
           <label class="check">
             <input type="radio" name="editIntervalChoice" id="radioIntervalDefault" value="default" checked>
             <span>Use the default (<strong id="spanGlobalDefaultLabel">60s</strong>)</span>
@@ -429,7 +429,7 @@
             <span>Own interval</span>
           </label>
           <div id="editCustomIntervalWrapper" style="display: none;">
-            <input type="number" id="editCIDRInterval" step="0.5" min="0.5" max="3600" placeholder="5" aria-label="Own ping interval in seconds">
+            <input type="number" id="editCIDRInterval" step="0.5" min="0.5" max="3600" placeholder="5" aria-label="Own probe interval in seconds">
             <span class="muted">seconds</span>
           </div>
           <span class="field-hint" id="editIntervalHint">Uses the default interval from Settings.</span>
@@ -437,7 +437,7 @@
 
         <label class="check">
           <input type="checkbox" id="editCIDREnabled" checked>
-          <span>Ping this subnet</span>
+          <span>Probe this subnet</span>
         </label>
 
         <label class="check">
@@ -459,7 +459,7 @@
       <div class="modal-header">
         <div>
           <h2 id="titleExclusionsModal">Exclusions</h2>
-          <p>Addresses that DINIS does not ping</p>
+          <p>Addresses to which DINIS sends no probes</p>
         </div>
         <button type="button" class="btn quiet icon" id="btnCloseExclusionsModal" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"></use></svg></button>
       </div>
@@ -529,33 +529,33 @@
             <button type="button" class="chart-tab" aria-pressed="false" data-window="1440h" id="chartTab60d">60 d</button>
           </div>
           <div class="chart-canvas-wrapper">
-            <canvas id="detailSparklineCanvas" width="600" height="130" role="img" aria-label="Chart of reply time and lost pings"></canvas>
+            <canvas id="detailSparklineCanvas" width="600" height="130" role="img" aria-label="Chart of reply time and probes without a reply"></canvas>
           </div>
         </div>
 
         <!-- Outage (a DOWN host only) -->
         <div id="detailDownSection" class="detail-down-box" style="display:none;">
           <strong id="detailDownSince">Down</strong>
-          <p id="detailDownReason">The host does not reply to pings.</p>
+          <p id="detailDownReason">The host does not reply to probes.</p>
         </div>
 
         <dl class="details">
           <div><dt>Lowest reply (since start)</dt><dd id="detailMinRTT">-- ms</dd></div>
-          <div><dt title="Mean of the replies to the last 25 scheduled pings">Average (last 25 pings)</dt><dd id="detailAvgRTT">-- ms</dd></div>
+          <div><dt title="Mean of the replies to the last 25 scheduled probes">Average (last 25 probes)</dt><dd id="detailAvgRTT">-- ms</dd></div>
           <div><dt id="detailP95Label">P95 Latency</dt><dd id="detailP95RTT">-- ms</dd></div>
           <div><dt>Highest reply (since start)</dt><dd id="detailMaxRTT">-- ms</dd></div>
           <div><dt>Loss (since start)</dt><dd id="detailLoss">0%</dd></div>
           <div><dt id="detailJitterLabel">Jitter</dt><dd id="detailJitter">-- ms</dd></div>
-          <div><dt>Pings sent / received</dt><dd id="detailPackets">0 / 0</dd></div>
-          <div><dt>Last seen up</dt><dd id="detailLastSeen">Never</dd></div>
+          <div><dt>Probes sent / replies</dt><dd id="detailPackets">0 / 0</dd></div>
+          <div><dt>Last reply</dt><dd id="detailLastSeen">None</dd></div>
         </dl>
 
         <div class="buttons">
-          <button type="button" id="btnDetailPingNow" class="btn">Ping now</button>
+          <button type="button" id="btnDetailPingNow" class="btn">Probe now</button>
           <button type="button" id="btnDetailToggleExclude" class="btn quiet">
             <span id="detailExcludeText">Exclude host</span>
           </button>
-          <button type="button" id="btnDetailUnenroll" class="btn quiet danger" title="DINIS removes this host. A discovery can add it again.">Remove host</button>
+          <button type="button" id="btnDetailUnenroll" class="btn quiet danger" title="DINIS removes this host. A discovery sweep can add it again.">Stop monitoring</button>
         </div>
 
         <form id="formHostMeta">

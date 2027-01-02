@@ -48,7 +48,7 @@
     return 'pend';
   }
 
-  const STATUS_WORDS = { up: 'Up', down: 'Down', excl: 'Excluded', pend: 'Not pinged yet' };
+  const STATUS_WORDS = { up: 'Up', down: 'Down', excl: 'Excluded', pend: 'Not probed' };
 
   function statusState(kind) {
     return `<span class="state ${kind}">${statusMark(kind)}${STATUS_WORDS[kind]}</span>`;
@@ -704,7 +704,7 @@
           if (el.editCIDRInterval && !el.editCIDRInterval.value) {
             el.editCIDRInterval.value = (state.settings.intervalSec || 60);
           }
-          if (el.editIntervalHint) el.editIntervalHint.textContent = 'DINIS pings this subnet at its own interval.';
+          if (el.editIntervalHint) el.editIntervalHint.textContent = 'DINIS sends probes to this subnet at its own interval.';
           if (el.editCIDRInterval) el.editCIDRInterval.focus();
         }
       });
@@ -915,7 +915,7 @@
     sse.addEventListener('discovery_started', () => {
       state.discoveryStatus.isScanning = true;
       updateDiscoveryUI();
-      showToast('Subnet discovery scan started...', 'info');
+      showToast('The discovery sweep started', 'info');
     });
 
     sse.addEventListener('discovery_completed', (e) => {
@@ -923,7 +923,7 @@
         const payload = JSON.parse(e.data);
         state.discoveryStatus = payload.status;
         updateDiscoveryUI();
-        showToast(`Discovery finished: ${payload.discoveredOnline} active hosts found.`, 'success');
+        showToast(`The discovery sweep is complete. Hosts that reply: ${payload.discoveredOnline}.`, 'success');
         scheduleRefresh('matrix', 'hosts');
         fetchCIDRs();
       } catch (err) {
@@ -1089,7 +1089,7 @@
     const reasons = Array.from(labels, ([error, list]) => `${list.join(', ')} (${error})`).join('; ');
 
     const oldest = Math.min(...failed.map(load => load.loadedAt));
-    const since = oldest ? `Not up to date since ${new Date(oldest).toLocaleTimeString()}.` : 'Not up to date. Some data was never loaded.';
+    const since = oldest ? `Not up to date since ${new Date(oldest).toLocaleTimeString()}.` : 'Not up to date. Some data did not load.';
     const text = `${since} Not loaded: ${reasons}. The page tries again.`;
     // The notice is a live region: the same text again can be read again
     if (el.loadErrorDesc.textContent !== text) el.loadErrorDesc.textContent = text;
@@ -1227,13 +1227,13 @@
     el.kpiUp.textContent = s.upCount.toLocaleString();
     const activeTotal = s.upCount + s.downCount;
     const healthRate = activeTotal > 0 ? ((s.upCount / activeTotal) * 100).toFixed(1) : '100.0';
-    el.kpiHealthRate.textContent = `${healthRate}% reachable`;
+    el.kpiHealthRate.textContent = `${healthRate}% up`;
 
     el.kpiDown.textContent = s.downCount.toLocaleString();
     el.kpiAvgLatency.textContent = s.avgLatencyMs > 0 ? `${s.avgLatencyMs.toFixed(2)} ms` : '--';
 
     if (s.packetsPerSec > 0) {
-      el.kpiPacingRate.textContent = `${s.packetsPerSec} pings/s, one each ${s.pacedDelayMs} ms`;
+      el.kpiPacingRate.textContent = `${s.packetsPerSec} probes/s, one each ${s.pacedDelayMs} ms`;
     } else {
       el.kpiPacingRate.textContent = 'Spread across the interval';
     }
@@ -1280,7 +1280,7 @@
       hideMatrixTooltip();
       el.matrixGridContainer.innerHTML = `
         <div class="empty">
-          <h2>${missing ? escapeHtml(missing) : 'No subnets yet'}</h2>
+          <h2>${missing ? escapeHtml(missing) : 'No subnets'}</h2>
           <p>${missing ? '' : 'Add a subnet to see its hosts.'}</p>
         </div>
       `;
@@ -1367,7 +1367,7 @@
     const isSubBlock = parentCidr && parentCidr !== cidr;
     const badgeTitle = intervalBadgeTitle(intervalVal, isCustom, isSubBlock, parentCidr);
 
-    const intervalBadgeHtml = `<button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'}" data-cidr="${escapeHtml(parentCidr)}" title="${escapeHtml(badgeTitle)}">every ${intervalVal}s</button>`;
+    const intervalBadgeHtml = `<button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'}" data-cidr="${escapeHtml(parentCidr)}" title="${escapeHtml(badgeTitle)}">each ${intervalVal}s</button>`;
 
     const healthClass = healthPct >= 99.0 ? 'good' : (healthPct >= 80.0 ? 'warn' : 'bad');
 
@@ -1398,8 +1398,8 @@
   function intervalBadgeTitle(intervalVal, isCustom, isSubBlock, parentCidr) {
     const source = isCustom ? 'own interval' : 'default interval';
     return isSubBlock
-      ? `Ping interval: ${intervalVal}s (${source} of ${parentCidr}). Click to edit that subnet.`
-      : `Ping interval: ${intervalVal}s (${source}). Click to edit the subnet.`;
+      ? `Probe interval: ${intervalVal}s (${source} of ${parentCidr}). Click to edit that subnet.`
+      : `Probe interval: ${intervalVal}s (${source}). Click to edit the subnet.`;
   }
 
   function updateSubnetMatrixCard(card, block) {
@@ -1430,7 +1430,7 @@
     const badge = card.querySelector('.matrix-interval-badge');
     if (badge) {
       badge.className = `matrix-interval-badge ${isCustom ? 'custom' : 'default'}`;
-      badge.textContent = `every ${intervalVal}s`;
+      badge.textContent = `each ${intervalVal}s`;
       badge.dataset.cidr = parentCidr;
       badge.title = intervalBadgeTitle(intervalVal, isCustom, isSubBlock, parentCidr);
     }
@@ -1617,7 +1617,7 @@
         <td class="nowrap">${avgLatencyMs ? avgLatencyMs.toFixed(2) + ' ms' : '--'}</td>
         <td class="nowrap"><strong>${p95LatencyMs ? p95LatencyMs.toFixed(2) + ' ms' : '--'}</strong></td>
         <td class="nowrap">${jitterMs > 0 ? jitterMs.toFixed(2) + ' ms' : '--'}</td>
-        <td class="muted nowrap">${sampleCount} pings</td>
+        <td class="muted nowrap">${sampleCount} probes</td>
         <td>
           <button type="button" class="btn quiet btn-outlier-inspect" data-ip="${escapeHtml(ip)}">Show host</button>
         </td>
@@ -1653,7 +1653,7 @@
 
     if (list.length === 0) {
       const missing = missingDataText('hosts');
-      el.emptyStateTitle.textContent = missing || 'No hosts match your criteria';
+      el.emptyStateTitle.textContent = missing || 'No hosts found';
       el.emptyStateDesc.style.display = missing ? 'none' : '';
       el.emptyState.style.display = 'block';
       el.hostsGrid.style.display = 'none';
@@ -1721,7 +1721,7 @@
 
       <div class="host-card-stats">
         <span>Loss: <strong class="${h.packetLoss > 0 ? 'bad' : ''}">${h.packetLoss}%</strong></span>
-        <span title="Mean of the replies to the last 25 scheduled pings">Average: <strong>${h.avgLatencyMs ? h.avgLatencyMs.toFixed(1) + ' ms' : '--'}</strong></span>
+        <span title="Mean of the replies to the last 25 scheduled probes">Average: <strong>${h.avgLatencyMs ? h.avgLatencyMs.toFixed(1) + ' ms' : '--'}</strong></span>
         <span>Sent: <strong>${h.sentPackets || 0}</strong></span>
       </div>
     `;
@@ -1760,7 +1760,7 @@
 
     const rttText = (h.status === 'UP' && h.latencyMs > 0) ? `${h.latencyMs.toFixed(2)} ms` : '--';
     const lastCheckAt = h.lastChecked || h.lastSeen;
-    const lastSeenText = lastCheckAt ? formatTimeAgo(new Date(lastCheckAt)) : 'Never';
+    const lastSeenText = lastCheckAt ? formatTimeAgo(new Date(lastCheckAt)) : 'None';
 
     tr.innerHTML = `
       <td>
@@ -1884,7 +1884,7 @@
     ctx.clearRect(0, 0, width, height);
 
     if (!points || points.length === 0) {
-      drawChartMessage(canvas, 'No history yet.');
+      drawChartMessage(canvas, 'No history.');
       return;
     }
 
@@ -1959,7 +1959,7 @@
 
   // Windows of the host detail chart and of its P95 and jitter values
   const CHART_WINDOWS = {
-    realtime: { label: 'last 25 pings' },
+    realtime: { label: 'last 25 probes' },
     '1h': { label: 'last hour', ms: 3600e3 },
     '24h': { label: 'last 24 h', ms: 24 * 3600e3 },
     '168h': { label: 'last 7 days', ms: 168 * 3600e3 },
@@ -2152,7 +2152,7 @@
     const cidrCfg = state.cidrs.find(c => c.cidr === h.cidr);
     const isCustom = cidrCfg && cidrCfg.intervalSec > 0;
     const intervalVal = isCustom ? cidrCfg.intervalSec : defaultSec;
-    const intervalStr = ` · every ${intervalVal}s`;
+    const intervalStr = ` · probe interval ${intervalVal}s`;
     el.detailHostAlias.textContent = (h.alias ? `${h.alias} (${h.cidr || 'single host'})` : (h.cidr || 'Single host')) + intervalStr;
 
     // Status shape and word
@@ -2165,7 +2165,7 @@
     el.detailMaxRTT.textContent = h.maxLatencyMs > 0 ? `${h.maxLatencyMs.toFixed(2)} ms` : '--';
     el.detailLoss.textContent = `${h.packetLoss}%`;
     el.detailPackets.textContent = `${h.sentPackets || 0} / ${h.recvPackets || 0}`;
-    el.detailLastSeen.textContent = h.lastSeen ? formatTimeAgo(new Date(h.lastSeen)) : 'Never';
+    el.detailLastSeen.textContent = h.lastSeen ? formatTimeAgo(new Date(h.lastSeen)) : 'None';
 
     // Latency chart, P95 and jitter of the selected window
     loadHostHistory(h.ip, state.chartWindow);
@@ -2179,7 +2179,7 @@
     if (h.downSince) {
       el.detailDownSection.style.display = 'flex';
       el.detailDownSince.textContent = `Down since ${formatTime(h.downSince)}`;
-      el.detailDownReason.textContent = h.lastError ? `Reason: ${h.lastError}` : 'The host does not reply to pings.';
+      el.detailDownReason.textContent = h.lastError ? `Reason: ${h.lastError}` : 'The host does not reply to probes.';
     } else {
       el.detailDownSection.style.display = 'none';
     }
@@ -2197,7 +2197,7 @@
     const ip = state.selectedHostIP;
     try {
       el.btnDetailPingNow.disabled = true;
-      el.btnDetailPingNow.textContent = 'Wait for reply';
+      el.btnDetailPingNow.textContent = 'Wait for the reply';
 
       const res = await apiFetch(`/api/hosts/${ip}/ping`, { method: 'POST' });
       if (res.ok) {
@@ -2209,14 +2209,14 @@
         }
         if (state.selectedHostIP === ip) await openHostDetailModal(ip);
       } else {
-        showToast(`Ping error: ${await errorText(res)}`, 'error');
+        showToast(`Probe error: ${await errorText(res)}`, 'error');
       }
     } catch (e) {
-      showToast(`Ping error: ${e.message}`, 'error');
+      showToast(`Probe error: ${e.message}`, 'error');
     } finally {
       el.btnDetailPingNow.disabled = false;
-      el.btnDetailPingNow.textContent = 'Ping now';
-      // The button was disabled during the ping, so it lost the focus
+      el.btnDetailPingNow.textContent = 'Probe now';
+      // The button was disabled during the probe, so it lost the focus
       const active = document.activeElement;
       if (state.selectedHostIP === ip && (active === document.body || active === el.btnCloseHostDetailModal)) el.btnDetailPingNow.focus();
     }
@@ -2277,12 +2277,12 @@
   async function handleDetailUnenroll() {
     if (!state.selectedHostIP) return;
     const ip = state.selectedHostIP;
-    if (!confirm(`Remove host ${ip}? A discovery can add it again.`)) return;
+    if (!confirm(`Stop monitoring ${ip}? DINIS removes this host. A discovery sweep can add it again.`)) return;
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}/enrollment`, { method: 'DELETE' });
       if (res.ok || res.status === 404) { // 404: the host is already gone
-        if (res.ok) showToast(`Host ${ip} removed`, 'info');
+        if (res.ok) showToast(`DINIS does not monitor ${ip} now`, 'info');
         else showToast(await errorText(res), 'error');
         if (state.selectedHostIP === ip) closeHostDetailModal();
         await Promise.all([
@@ -2293,10 +2293,10 @@
         ]);
       } else {
         const data = await res.json().catch(() => ({}));
-        showToast(data.error || `Could not remove the host (HTTP ${res.status})`, 'error');
+        showToast(data.error || `DINIS cannot stop monitoring of this host (HTTP ${res.status})`, 'error');
       }
     } catch (e) {
-      showToast(`Could not remove the host: ${e.message}`, 'error');
+      showToast(`DINIS cannot stop monitoring of this host: ${e.message}`, 'error');
     }
   }
 
@@ -2369,13 +2369,13 @@
         <td><strong class="mono">${escapeHtml(c.cidr)}</strong></td>
         <td>${escapeHtml(c.description || '--')}</td>
         <td>
-          <button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'} nowrap btn-edit-interval-badge" data-cidr="${escapeHtml(c.cidr)}" title="Click to change the ping interval of this subnet">${intervalLabel}</button>
+          <button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'} nowrap btn-edit-interval-badge" data-cidr="${escapeHtml(c.cidr)}" title="Click to change the probe interval of this subnet">${intervalLabel}</button>
         </td>
         <td><span class="state ${c.enabled ? 'up' : 'excl'}">${statusMark(c.enabled ? 'up' : 'excl')}${c.enabled ? 'Active' : 'Disabled'}</span></td>
         <td class="muted">${c.includeNetAndBcast ? 'Yes' : 'No'}</td>
         <td class="nowrap">
           <button type="button" class="btn quiet btn-edit-cidr" data-cidr="${escapeHtml(c.cidr)}">Edit</button>
-          <button type="button" class="btn quiet btn-scan-cidr" data-cidr="${escapeHtml(c.cidr)}" title="Scan this subnet for hosts that reply">Scan</button>
+          <button type="button" class="btn quiet btn-scan-cidr" data-cidr="${escapeHtml(c.cidr)}" title="Do a discovery sweep of this subnet">Scan</button>
           <button type="button" class="btn quiet danger btn-del-cidr" data-cidr="${escapeHtml(c.cidr)}">Delete</button>
         </td>
       `;
@@ -2443,7 +2443,7 @@
       if (el.radioIntervalCustom) el.radioIntervalCustom.checked = true;
       if (el.editCustomIntervalWrapper) el.editCustomIntervalWrapper.style.display = 'block';
       if (el.editCIDRInterval) el.editCIDRInterval.value = c.intervalSec;
-      if (el.editIntervalHint) el.editIntervalHint.textContent = `DINIS pings ${c.cidr} every ${c.intervalSec} seconds.${parentNote}`;
+      if (el.editIntervalHint) el.editIntervalHint.textContent = `The probe interval of ${c.cidr} is ${c.intervalSec} seconds.${parentNote}`;
     } else {
       if (el.radioIntervalDefault) el.radioIntervalDefault.checked = true;
       if (el.editCustomIntervalWrapper) el.editCustomIntervalWrapper.style.display = 'none';
@@ -2521,7 +2521,7 @@
     if (!state.cidrs || state.cidrs.length === 0) {
       el.settingsSubnetsList.innerHTML = `
         <div class="muted small">
-          ${escapeHtml(missingDataText('cidrs')) || "No subnets configured yet. Click 'Manage subnets' to add one."}
+          ${escapeHtml(missingDataText('cidrs')) || "No subnets. To add a subnet, click Edit subnets."}
         </div>
       `;
       return;
@@ -2715,7 +2715,7 @@
     if (!Array.from(el.inputDiscoveryInterval.options).some(opt => opt.value === discVal)) {
       const customOpt = document.createElement('option');
       customOpt.value = discVal;
-      customOpt.textContent = `Every ${discMin} minutes (own value)`;
+      customOpt.textContent = `Each ${discMin} minutes (own value)`;
       el.inputDiscoveryInterval.appendChild(customOpt);
     }
     const values = [
@@ -2950,7 +2950,7 @@
   async function triggerDiscovery(cidr = '') {
     try {
       el.btnRunDiscovery.disabled = true;
-      el.btnDiscoveryText.textContent = 'Scan in progress';
+      el.btnDiscoveryText.textContent = 'Discovery in progress';
 
       const res = await apiFetch('/api/discovery/run', {
         method: 'POST',
@@ -2976,7 +2976,7 @@
   function updateDiscoveryUI() {
     if (state.discoveryStatus.isScanning) {
       el.btnRunDiscovery.disabled = true;
-      el.btnDiscoveryText.textContent = 'Scan in progress';
+      el.btnDiscoveryText.textContent = 'Discovery in progress';
     } else {
       el.btnRunDiscovery.disabled = false;
       el.btnDiscoveryText.textContent = 'Run discovery';
