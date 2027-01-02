@@ -106,7 +106,7 @@ curl -N http://localhost:8080/api/stream
 |---|---|---|
 | `GET` | `/health`, `/api/health` | Health check. It does not use authentication. It returns `200` for the status `ok` or `degraded`, and `503` for `fail`. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/metrics` | Metrics in the Prometheus text format. If you set a token, the request must contain it. Refer to [Health check and metrics](#health-check-and-metrics). |
-| `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
+| `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, the subnet capacity, and the longest history window. The probe rate gives the probes each second and the average time between two probes. Refer to [The longest window](#the-longest-window). |
 | `GET` | `/api/fleet/history` | Returns the fleet history: the number of hosts with each status at different times (`?window=24h` or `7d`). Refer to [Fleet history](#fleet-history). |
 | `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, send it in a header, or add a ticket with `?ticket=`. Refer to [Event stream](#event-stream-sse). |
 | `POST` | `/api/stream/ticket` | Gives a ticket for one stream connection. You can use the ticket for 30 seconds. The request must contain the API token header. |
@@ -126,7 +126,7 @@ curl -N http://localhost:8080/api/stream
 | `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces the two values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
 | `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. If DINIS does not have the host, DINIS returns `404`. Refer to [Remove a target](how-it-works.md#remove-a-target). |
 | `GET` | `/api/subnets` | Returns the configured subnets with the number of their hosts. Refer to [Subnet list](#subnet-list). |
-| `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. |
+| `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. With `?cidr=`, it returns only the blocks of one subnet. Refer to [Subnet heatmap of one subnet](#subnet-heatmap-of-one-subnet). |
 | `GET` | `/api/outliers` | Returns the hosts with packet loss, high latency, or high jitter (`?limit=50`, maximum 500). |
 | `GET` | `/api/exclusions` | Returns the exclusion rules. |
 | `POST` | `/api/exclusions` | Adds an exclusion rule, or replaces the rule with the same text. Fields: `rule` (IP or CIDR), `reason`, `enabled`. |
@@ -167,19 +167,47 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 |---|---|
 | `search` | The text to find in the name or in the range. Capital letters and small letters are equal. |
 | `down` | `true` shows only the subnets with `DOWN` hosts. `false` (default) shows all subnets. |
-| `sort` | `worst` (default), `name` or `range`. |
+| `minDown` | A whole number of 1 or more. DINIS returns only the subnets with this number of `DOWN` hosts or more. |
+| `minDownPercent` | A whole number from 1 to 100. DINIS returns only the subnets with this percentage of `DOWN` hosts or more. |
+| `sort` | `worst` (default), `down`, `name` or `range`. |
 | `page` | The page number. The first page is 1. The default is 1. |
 | `limit` | The number of subnets on each page. The default is 25. The maximum is 500. |
 
 - `worst` puts the subnet with the highest percentage of `DOWN` hosts first. The percentage is `down / (up + down)`. If a subnet has no `UP` hosts and no `DOWN` hosts, its percentage is 0 %. If the percentages are equal, the subnet with more `DOWN` hosts comes first.
+- `sort=down` puts the subnet with the most `DOWN` hosts first. If the numbers are equal, the subnet with the higher percentage comes first. If the percentages are also equal, DINIS sorts by the name.
+- `minDownPercent` uses the same percentage as `worst`. If you send `minDown` and `minDownPercent`, DINIS returns only the subnets that have the two minimum values. `total` and `totalPages` give the result for all parameters.
 - `name` sorts by the name. For a subnet without a name, DINIS uses the range.
 - `range` sorts by the address. If two ranges have the same address, the larger range comes first.
-- If `down` or `sort` has no value, DINIS uses the default. For each other value that is not in the table, DINIS returns `400`.
+- If `down`, `minDown`, `minDownPercent`, or `sort` has no value, DINIS uses the default. By default, `minDown` and `minDownPercent` remove no subnet. For each other value that is not in the table, DINIS returns `400`.
 - The parameters `page` and `limit` accept the same values as in `/api/hosts`.
 - DINIS counts a host in one subnet only: the subnet of the field `cidr` of the host. This is usually the smallest enabled CIDR that contains the host.
 - A disabled CIDR is also in the list. A host that is not in a configured CIDR is not in a count. An example is a promoted host without its range.
 - DINIS keeps the counts for a maximum of 1 second. After a status change, it counts again. A request can use the count of a different request only if that count started after the last change before the request.
 - The limit for large requests is also applicable to this endpoint. Refer to [Limits for one client](#limits-for-one-client).
+
+### Subnet heatmap of one subnet
+
+Without the parameter `cidr`, `GET /api/subnets/matrix` returns a JSON array of the blocks of all subnets. With `cidr`, it returns one page of the blocks of one subnet.
+
+```bash
+curl "http://localhost:8080/api/subnets/matrix?cidr=10.9.0.0/16&sort=down"
+```
+
+The response is a JSON object with `total`, `page`, `limit`, `totalPages`, and `blocks`. `total` is the number of blocks. A block in `blocks` has the same fields as a block in the array.
+
+| Parameter | Values |
+|---|---|
+| `cidr` | The text of `range` from `/api/subnets`. If the parameter has no value, DINIS returns the array and does not read `sort`, `page`, and `limit`. |
+| `sort` | `range` (default) sorts the blocks by address. `down` puts the block with the most `DOWN` hosts first. |
+| `page` | The page number. The first page is 1. The default is 1. |
+| `limit` | The number of blocks on each page. The default is 16. The maximum is 64. A larger number gives 64. |
+
+- A subnet of /24 or smaller is one block. DINIS divides a larger subnet into /24 blocks. The response has only the blocks with hosts.
+- The blocks contain only the hosts that `/api/subnets` counts for this subnet. A block has a maximum of 256 hosts.
+- With `sort=down`, blocks with the same number of `DOWN` hosts stay in the sequence of their addresses.
+- If `cidr` is not the range of a configured subnet, DINIS returns `404`.
+- DINIS returns `400` for a different value of `sort`. The incorrect values of `page` and `limit` are the same as in `/api/hosts`, and DINIS returns `400` for them.
+- The limit for large requests is also applicable to a request with `cidr`. Refer to [Limits for one client](#limits-for-one-client).
 
 ### Query parameters for `/api/hosts`
 
@@ -239,7 +267,7 @@ A client can send too many requests. These limits then keep the probes at their 
 
 | Requests | For one client | For all clients |
 |---|---|---|
-| `/api/hosts`, `/api/subnets`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
+| `/api/hosts`, `/api/subnets`, `/api/subnets/matrix?cidr=`, `/api/hosts/export`, `/api/hosts/import`, `/api/config` and `/api/config/preview`, at the same time | 2 | 8 |
 | Open event streams (`/api/stream`) | 64 | 256 |
 
 #### Requests of the first row
@@ -308,7 +336,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
 - The maximum window is the retention period of the database. DINIS makes a longer window shorter.
 - The response header `X-History-Window` gives the window that DINIS used, for example `168h0m0s`.
-- For these windows, DINIS reads the retention period from InfluxDB a maximum of one time each minute. If there is a database and you set no value, it also reads the period for a log line. It does this at the first write after a start. These rules are applicable to the maximum window:
+- For these windows and for [the longest window](#the-longest-window), DINIS reads the retention period from InfluxDB a maximum of one time each minute. If there is a database and you set no value, it also reads the period for a log line. It does this at the first write after a start. These rules are applicable to the maximum window:
   - If the database has no retention period, the maximum is 365 days.
   - If DINIS cannot read the period, or if there is no database, the maximum is the value of `INFLUXDB3_RETENTION_DAYS` (or `-influxdb-retention-days`). Without a value, or with a value of `0` or less, it is 365 days.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
@@ -336,6 +364,16 @@ For a longer window without the InfluxDB export, DINIS returns 1-hour rollups fr
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are the percentiles of all samples in the point. For a 1-hour point, the error is approximately 2 % of the value.
 - `jitterMs` is the mean difference between two probes with a reply in sequence. The first difference starts at the last probe before the point. If the point has no such pair, the value is `null`.
 - After DINIS starts again, the history is empty. The first 1-hour point is available a short time after the end of the first full clock hour. This point contains only the data after the start of DINIS.
+
+#### The longest window
+
+The field `maxHistoryWindowSec` of `/api/summary` and of the event `summary_update` gives the longest history window of a host, in seconds. A client can read it before it shows a list of windows.
+
+- Without the InfluxDB export, the value is `2592000` (30 days).
+- With the InfluxDB export, the value is the maximum window of [Longer windows with the InfluxDB export](#longer-windows-with-the-influxdb-export).
+- The summary does not wait for InfluxDB. It has the value from the last time that DINIS read the retention period.
+- If that time is more than one minute before a request, DINIS reads the period again for the subsequent responses. Thus, the response to this request does not show a change of the retention period after that time.
+- Before DINIS reads the period for the first time, the field is not in the response. A request for the summary causes DINIS to read the period.
 
 #### Dashboard
 

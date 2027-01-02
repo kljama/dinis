@@ -14,12 +14,12 @@ The dashboard is approximately 3,000 lines of JavaScript, and Go tests cannot ru
 
 The dashboard gets the design "version 4", without its fleet map:
 
-- Three places: **Status**, **Explore** (hosts and subnets together), and **Settings**.
-- The places are in a rail on the left. On a phone, they are in a bar at the bottom.
-- One search for subnets and hosts, which you can open from each place.
+- Three pages: **Status**, **Explore** (hosts and subnets together), and **Settings**.
+- The links to these pages are in a bar on the left. On a phone, the bar is at the bottom.
+- One search for subnets and hosts, which you can open from each page.
 - A light theme and a dark theme.
 
-The change is in steps. After each step, each function of the dashboard is available. The first steps move the content of the previous pages to the new places. Subsequent steps replace this content.
+The change is in steps. After each step, each function of the dashboard is available. The first steps move the content of the previous pages to the new pages. Subsequent steps replace this content.
 
 New code is in its own JavaScript modules, which `app.js` imports. A browser gets the URL of a module without a version. Thus DINIS tells the browser to examine these files on each load of the page.
 
@@ -27,7 +27,7 @@ The rules for the dashboard do not change: no build step, no external resource, 
 
 ### jsdom, only for development
 
-The behavior tests are in `test/ui`. They run the files of the dashboard in [jsdom](https://github.com/jsdom/jsdom), with the test runner of Node.js. The tests control each response of the API and the clock of the page.
+The behavior tests are in `test/ui`. They run the files of the dashboard in [jsdom](https://github.com/jsdom/jsdom), with the test runner of Node.js. The tests control each response of the API, and the clock and the language of the page.
 
 jsdom is a package of a different project. These rules keep it apart from DINIS:
 
@@ -38,7 +38,10 @@ jsdom is a package of a different project. These rules keep it apart from DINIS:
 
 ## Results
 
-- If a change of the dashboard changes a request, or causes a failure of a behavior test, CI shows it.
+- If a change of the dashboard causes a failure of a behavior test, CI shows it.
+- `requests.test.js` has a list of functions. It examines the requests of the start, of these functions and of the automatic refresh. It compares the method, the URL, the body, the API token and the sequence. A missing, changed or added request there is a failure.
+- The test waits only 1.2 s after the start and after each action. It does not find a request that the dashboard sends after this time.
+- It does not compare the other headers. It does not find a change of the requests of a function that is not in its list.
 - To run the tests, a person who changes the dashboard must have Node.js. To build DINIS, Node.js is not necessary.
 - jsdom is not a browser. It does not make a layout. It cannot show a fault of the style sheet, of the width of the screen, or of one browser. A person must examine these in a browser.
 - jsdom does not run JavaScript modules. The tests run them with the module `vm` of Node.js, which is experimental. A new version of Node.js can make a change of the tests necessary.
@@ -47,4 +50,4 @@ jsdom is a package of a different project. These rules keep it apart from DINIS:
 ## Alternatives
 
 - **A full browser in CI** (for example Playwright). It can also examine the layout. But for this, a browser of some hundred megabytes and a DINIS that operates are necessary. We can add this in a subsequent step.
-- **A DOM of our own for the tests.** No dependency, but a large quantity of test code, with its own faults.
+- **A DOM of our own for the tests.** It has no dependency. But it is a large quantity of test code, with its own faults.

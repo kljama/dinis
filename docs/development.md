@@ -59,8 +59,9 @@ The tests run the scripts of the dashboard in jsdom. No DINIS and no browser are
 jsdom does not run JavaScript modules. Thus `harness.js` runs them with the module `vm` of Node.js, and `npm test` sets the flag `--experimental-vm-modules` for this.
 
 - The test gives each response of `fetch` (`harness.js`).
-- The time of the page goes on only when the test calls `t.advance(ms)`. Do not use a timer of Node.js to wait in a test.
-- `requests.expected.json` has the requests that each function sends. Change it only for an intentional change of a request.
+- The harness gives the page its clock (`Date` and the timers). The time continues only when the test calls `t.advance(ms)`. Do not use a timer of Node.js to wait in a test.
+- The page has the language `en-US` and the time zone UTC, not those of your computer. For a different language, use `open({ locale: 'de-DE' })`. CI also runs the tests with a German locale.
+- `requests.expected.json` has the requests of each test in `requests.test.js`. Change it only for an intentional change of a request. A failure of such a test shows the new requests after the word `GOT`.
 
 Each new test must be able to find a fault. To make sure of this:
 

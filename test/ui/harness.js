@@ -1,5 +1,10 @@
-// The dashboard in jsdom. The test controls each answer of fetch and the clock of the page.
+// The dashboard in jsdom. The test controls each answer of fetch, the clock of the page and
+// its language.
 'use strict';
+
+// The dashboard shows times in the time zone of the computer. A test gets the same result on
+// each computer.
+process.env.TZ = 'UTC';
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,8 +29,8 @@ async function flush() {
   }
 }
 
-// Replaces the timers of the page. Time goes on only in advance(), so a test does not wait
-// and its result does not change with the load of the computer.
+// Replaces the timers and Date of the page. Time goes on only in advance(), so a test does not
+// wait and its result does not change with the load or the date of the computer.
 function fakeClock(w) {
   let now = Date.parse('2027-01-02T12:00:00Z');
   let last = 0;
@@ -38,7 +43,14 @@ function fakeClock(w) {
   w.setInterval = (fn, ms, ...args) => add(fn, ms, Math.max(1, ms || 0), args);
   w.clearTimeout = w.clearInterval = id => { timers.delete(id); };
   w.requestAnimationFrame = fn => add(() => fn(now), 16, 0, []);
-  w.Date.now = () => now;
+  const RealDate = w.Date;
+  w.Date = class Date extends RealDate {
+    constructor(...args) {
+      if (args.length === 0) super(now);
+      else super(...args);
+    }
+    static now() { return now; }
+  };
   w.AbortSignal.timeout = ms => {
     const controller = new w.AbortController();
     add(() => controller.abort(), ms, 0, []);
@@ -64,9 +76,20 @@ function fakeClock(w) {
   };
 }
 
+// The dashboard uses the language of the browser for numbers, times and the delimiter of CSV.
+// A test gives the page one language, not the language of the computer.
+function fixLocale(w, locale) {
+  const methods = [[w.Number, 'toLocaleString'], [w.Date, 'toLocaleString'], [w.Date, 'toLocaleDateString'], [w.Date, 'toLocaleTimeString']];
+  for (const [type, name] of methods) {
+    const real = type.prototype[name];
+    type.prototype[name] = function (locales, options) { return real.call(this, locales ?? locale, options); };
+  }
+}
+
 const opened = []; // closed after each test
 
-// Gives a page that did not start. Call start() after you prepare the answers.
+// Gives a page that did not start. Call start() after you prepare the answers. opt.locale is
+// the language of the browser.
 async function open(opt = {}) {
   // jsdom does not run the script elements of the page and loads no file: start() does
   const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -78,6 +101,7 @@ async function open(opt = {}) {
   w.document.querySelectorAll('script').forEach(script => script.remove());
   opened.push(w);
   const t = { w, doc: w.document, sent: [], settings: { ...SETTINGS }, total: 120, rule: null, errors: [], streams: [], evil: false, excluded: false, history: null };
+  fixLocale(w, opt.locale || 'en-US');
   t.advance = fakeClock(w);
   Object.defineProperty(w.document, 'hidden', { get: () => !!w.__hidden });
   const ctx = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => ctx, set: (o, k, v) => { o[k] = v; return true; } });
@@ -95,7 +119,7 @@ async function open(opt = {}) {
   w.HTMLAnchorElement.prototype.click = function () { if (this.download) t.download = this.download; else click.call(this); };
 
   const e = s => t.evil ? EVIL : s;
-  const host = ip => ({ ip: e(ip), cidr: e('10.0.0.0/24'), status: t.evil ? 'DOWN' : 'UP', latencyMs: 1, alias: e('alias-' + ip), notes: e('notes-' + ip), lastError: e(''), exclusionRule: t.rangeRule || (t.excluded ? ip : ''), latencyHistory: [1, 2, 3], packetLoss: 0, sentPackets: 3, recvPackets: 3, avgLatencyMs: 2, minLatencyMs: 1, maxLatencyMs: 3, downSince: t.evil ? '2027-01-01T10:00:00Z' : undefined });
+  const host = ip => ({ ip: e(ip), cidr: e('10.0.0.0/24'), lastSeen: t.lastSeen, status: t.evil ? 'DOWN' : 'UP', latencyMs: 1, alias: e('alias-' + ip), notes: e('notes-' + ip), lastError: e(''), exclusionRule: t.rangeRule || (t.excluded ? ip : ''), latencyHistory: [1, 2, 3], packetLoss: 0, sentPackets: 3, recvPackets: 3, avgLatencyMs: 2, minLatencyMs: 1, maxLatencyMs: 3, downSince: t.evil ? '2027-01-01T10:00:00Z' : undefined });
   const answer = (status, body) => ({ ok: status < 300, status, json: async () => body, blob: async () => new w.Blob(['x']), headers: new Map() });
   const body = (url, o) => {
     const u = new URL(url, 'http://dinis.test');
@@ -128,13 +152,19 @@ async function open(opt = {}) {
     if (/^\/api\/hosts\//.test(p)) return { ...host(p.split('/')[3]), isExcluded: t.excluded || !!t.rangeRule };
     return {};
   };
-  // t.rule gives a delay ({ wait }, in the time of the page) or an error ({ status, error })
+  // t.rule gives a delay ({ wait }, in the time of the page) or an error ({ status, error }).
+  // As fetch of a browser, a request ends with an error when its signal aborts.
   w.fetch = async (url, o = {}) => {
     const entry = { url, method: o.method || 'GET', body: o.body, auth: o.headers && o.headers.Authorization };
     const n = t.sent.push(entry);
     const rule = t.rule && t.rule(url, o, n);
     const data = rule && rule.status ? null : body(url, o); // a refused request changes nothing
-    if (rule && rule.wait) await new Promise(r => w.setTimeout(r, rule.wait));
+    if (rule && rule.wait) {
+      await new Promise((resolve, reject) => {
+        w.setTimeout(resolve, rule.wait);
+        if (o.signal) o.signal.addEventListener('abort', () => reject(o.signal.reason), { once: true });
+      });
+    }
     if (rule && rule.status) return answer(rule.status, { error: rule.error || 'fault' });
     return answer(200, data);
   };

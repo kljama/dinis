@@ -37,6 +37,28 @@ func benchLargeCoordinator(b *testing.B, n int) *Coordinator {
 	return c
 }
 
+// benchOneSubnetCoordinator is benchLargeCoordinator with all n hosts in the one subnet
+// 10.0.0.0/16.
+func benchOneSubnetCoordinator(b *testing.B, n int) *Coordinator {
+	b.Helper()
+	c := benchCoordinator(b, 0)
+	cfg := store.ConfigReplacement{Settings: c.store.GetSettings(), CIDRs: []store.CIDRConfig{{CIDR: "10.0.0.0/16", Enabled: true, CreatedAt: benchTime}}}
+	if err := c.store.ReplaceConfig(cfg); err != nil {
+		b.Fatal(err)
+	}
+	hosts := make(map[string]*pinger.HostState, n)
+	for i := range n {
+		h := &pinger.HostState{IP: benchIP(i), CIDR: "10.0.0.0/16", Alias: fmt.Sprintf("host-%d", i), Status: pinger.StatusUp, LatencyMs: 1.5}
+		if i%20 == 0 {
+			h.Status = pinger.StatusDown
+		}
+		hosts[h.IP] = h
+	}
+	c.pinger.SetHosts(nil)
+	c.pinger.SetHosts(hosts)
+	return c
+}
+
 // benchLargeRequest is benchRequest with benchLargeCoordinator.
 func benchLargeRequest(b *testing.B, url string, handler func(*Server) http.HandlerFunc) {
 	benchRequestOn(b, []int{10000, 100000}, benchLargeCoordinator, url, handler)
@@ -45,6 +67,23 @@ func benchLargeRequest(b *testing.B, url string, handler func(*Server) http.Hand
 // The list of subnets after a change: one count of all hosts, a sort and one page.
 func BenchmarkSubnetsJSON(b *testing.B) {
 	benchLargeRequest(b, "/api/subnets?limit=25", func(s *Server) http.HandlerFunc { return s.handleSubnets })
+}
+
+// The outages that are large, most hosts down first: the count, the filter and the sort.
+func BenchmarkSubnetsByDownJSON(b *testing.B) {
+	benchLargeRequest(b, "/api/subnets?minDown=3&minDownPercent=1&sort=down&limit=6", func(s *Server) http.HandlerFunc { return s.handleSubnets })
+}
+
+// The matrix of one /24 subnet of many hosts.
+func BenchmarkMatrixOfSubnetJSON(b *testing.B) {
+	benchLargeRequest(b, "/api/subnets/matrix?cidr=10.0.1.0/24", func(s *Server) http.HandlerFunc { return s.handleSubnetsMatrix })
+}
+
+// The largest answer for one subnet: 64 blocks of a /16 with many hosts, the most DOWN
+// hosts first.
+func BenchmarkMatrixOfLargeSubnetJSON(b *testing.B) {
+	benchRequestOn(b, []int{10000, 65000}, benchOneSubnetCoordinator, "/api/subnets/matrix?cidr=10.0.0.0/16&sort=down&limit=64",
+		func(s *Server) http.HandlerFunc { return s.handleSubnetsMatrix })
 }
 
 // The hosts of one subnet in a search by the name of the subnet, sorted by downSince.
