@@ -467,3 +467,49 @@ jobs:
       - name: Teardown Stack
         if: always()
         run: docker compose down -v
+
+  # The benchmarks of the pull request and of its base, both on this runner, in turn. The job
+  # fails if the pull request makes a benchmark clearly slower or allocate clearly more.
+  # It is not a required check. docs/adr/0001-performance-benchmarks.md has the limits.
+  benchmarks:
+    name: Performance Benchmarks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit of a run for a pull request is a merge of the head of the pull
+          # request into the base branch. Its first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Read Go Version from Dockerfile
+        id: go-version
+        run: |
+          VERSION=$(sed -nE 's/^FROM[[:space:]]+golang:([0-9]+\.[0-9]+(\.[0-9]+)?)[^[:space:]]*.*/\1/p' Dockerfile | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "No 'FROM golang:<version>' line found in Dockerfile"
+            exit 1
+          fi
+          echo "Go version from Dockerfile: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+          check-latest: true
+          cache-dependency-path: tools/go.sum
+
+      - name: Compare the Benchmarks with the Base
+        run: |
+          if ! git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
+            echo "::error::The checkout is not the merge commit of a pull request, so its first parent is not the base"
+            exit 1
+          fi
+          nproc
+          scripts/bench-compare.sh 'HEAD^1' HEAD

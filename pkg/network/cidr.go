@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -22,6 +24,19 @@ type CIDRInfo struct {
 // and returns the list of host IP strings and metadata. It returns an error for an IPv6
 // address, because DINIS cannot probe it.
 func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
+	return parseCIDR(input, includeNetAndBcast, true)
+}
+
+// DescribeCIDR is ParseCIDR without the address list of a block: IPs has the address only if
+// TotalHosts is 1, and it is nil for a larger block. All other fields and all errors are the
+// same. Use it if the addresses are not necessary, because a /16 has 65,534 of them.
+func DescribeCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
+	return parseCIDR(input, includeNetAndBcast, false)
+}
+
+// parseCIDR is ParseCIDR. It makes the address list of a block with more than one host only
+// if expand is true.
+func parseCIDR(input string, includeNetAndBcast, expand bool) (*CIDRInfo, error) {
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return nil, fmt.Errorf("empty CIDR or IP input")
@@ -78,26 +93,21 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 		return nil, fmt.Errorf("CIDR range contains %d hosts; maximum allowed in a single block is 65,536 (/16)", total)
 	}
 
+	// The first host and the number of hosts. A /30 or larger block has a network and a
+	// broadcast address, which are hosts only if includeNetAndBcast is set.
+	first, count := start, int(total)
+	if ones <= 30 && !includeNetAndBcast {
+		first, count = start+1, count-2
+	}
+
 	var ips []string
-	switch ones {
-	case 32:
-		ips = append(ips, ip.String())
-	case 31:
-		ips = append(ips, intToIP(start).String(), intToIP(broadcast).String())
-	default:
-		// For /30 or larger
-		first := start
-		last := broadcast
-		if !includeNetAndBcast {
-			first = start + 1
-			last = broadcast - 1
-		}
-		if first <= last {
-			count := int(last - first + 1)
-			ips = make([]string, 0, count)
-			for i := 0; i < count; i++ {
-				ips = append(ips, intToIP(first+uint32(i)).String())
-			}
+	switch {
+	case ones == 32:
+		ips = []string{ip.String()}
+	case expand:
+		ips = make([]string, 0, count)
+		for i := 0; i < count; i++ {
+			ips = append(ips, intToIP(first+uint32(i)).String())
 		}
 	}
 
@@ -106,7 +116,7 @@ func ParseCIDR(input string, includeNetAndBcast bool) (*CIDRInfo, error) {
 		Network:    ipNet.IP.String(),
 		Mask:       net.IP(ipNet.Mask).String(),
 		PrefixLen:  ones,
-		TotalHosts: len(ips),
+		TotalHosts: count,
 		IPs:        ips,
 	}, nil
 }
@@ -129,10 +139,17 @@ func intToIP(n uint32) net.IP {
 }
 
 // ExclusionMatcher checks whether a given IP matches any exclusion rules in a thread-safe manner.
+//
+// The CIDR rules are in a map with the network of each rule as the key. A lookup asks the map
+// one time for each prefix length that a rule has (at most 33 for IPv4 and 129 for IPv6), so
+// its time does not grow with the number of rules.
 type ExclusionMatcher struct {
 	mu       sync.RWMutex
 	exactIPs map[string]exactExclusion // normalized ip -> rule
-	subnets  []subnetExclusion
+	subnets  []subnetExclusion         // in the order in which they were added
+	networks map[netip.Prefix]int      // network -> index in subnets of its first rule
+	bits4    []int                     // the prefix lengths of the IPv4 networks
+	bits6    []int                     // the prefix lengths of the IPv6 networks
 }
 
 type exactExclusion struct {
@@ -141,7 +158,6 @@ type exactExclusion struct {
 }
 
 type subnetExclusion struct {
-	net    *net.IPNet
 	reason string
 	raw    string
 }
@@ -150,7 +166,7 @@ type subnetExclusion struct {
 func NewExclusionMatcher() *ExclusionMatcher {
 	return &ExclusionMatcher{
 		exactIPs: make(map[string]exactExclusion),
-		subnets:  make([]subnetExclusion, 0),
+		networks: make(map[netip.Prefix]int),
 	}
 }
 
@@ -181,13 +197,47 @@ func (m *ExclusionMatcher) AddExclusion(rule string, reason string) error {
 	}
 
 	m.mu.Lock()
-	m.subnets = append(m.subnets, subnetExclusion{
-		net:    ipNet,
-		reason: reason,
-		raw:    rule,
-	})
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+
+	// As net.IPNet.Contains: a network of the IPv4 addresses in the IPv6 form
+	// (::ffff:192.0.2.0/120) is the IPv4 network (192.0.2.0/24).
+	ones, bits := ipNet.Mask.Size()
+	ip, lengths := ipNet.IP, &m.bits6
+	if v4 := ip.To4(); v4 != nil {
+		if bits == 128 {
+			ones -= 96
+		}
+		ip, lengths = v4, &m.bits4
+	}
+	addr, _ := netip.AddrFromSlice(ip) // 4 or 16 bytes
+	network := netip.PrefixFrom(addr, ones)
+	// The first rule of a network wins
+	if _, ok := m.networks[network]; !ok {
+		m.networks[network] = len(m.subnets)
+		if !slices.Contains(*lengths, ones) {
+			*lengths = append(*lengths, ones)
+		}
+		m.subnets = append(m.subnets, subnetExclusion{reason: reason, raw: rule})
+	}
 	return nil
+}
+
+// firstSubnet returns the index in subnets of the CIDR rule that contains ip and was added
+// first, or -1. It is not the rule with the longest prefix. The caller holds m.mu.
+func (m *ExclusionMatcher) firstSubnet(ip net.IP) int {
+	lengths := m.bits6
+	if v4 := ip.To4(); v4 != nil {
+		ip, lengths = v4, m.bits4
+	}
+	addr, _ := netip.AddrFromSlice(ip)
+	first := -1
+	for _, ones := range lengths {
+		network, _ := addr.Prefix(ones) // ones is not longer than the address
+		if i, ok := m.networks[network]; ok && (first < 0 || i < first) {
+			first = i
+		}
+	}
+	return first
 }
 
 // Matches checks if the given IP string matches any exclusion.
@@ -216,10 +266,8 @@ func (m *ExclusionMatcher) Matches(ipStr string) (bool, string, string) {
 		return true, e.raw, e.reason
 	}
 
-	for _, sub := range m.subnets {
-		if sub.net.Contains(parsed) {
-			return true, sub.raw, sub.reason
-		}
+	if i := m.firstSubnet(parsed); i >= 0 {
+		return true, m.subnets[i].raw, m.subnets[i].reason
 	}
 
 	return false, "", ""

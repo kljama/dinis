@@ -22,7 +22,7 @@ import (
 
 // version is the version of DINIS, or the next one with "-dev" between two versions. CI
 // compares it with the first section of CHANGELOG.md.
-const version = "1.6.0-dev"
+const version = "2.0.0-dev"
 
 func envOrDefault(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {

@@ -459,7 +459,7 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 	seen := map[string]bool{}
 	if file.CIDRs != nil {
 		for i, cfg := range *file.CIDRs {
-			info, err := network.ParseCIDR(cfg.CIDR, cfg.IncludeNetAndBcast)
+			info, err := network.DescribeCIDR(cfg.CIDR, cfg.IncludeNetAndBcast)
 			if err != nil {
 				fail("cidrs[%d]: invalid CIDR %q: %v", i, cfg.CIDR, err)
 				continue
@@ -502,7 +502,7 @@ func (c *Coordinator) planConfig(file ConfigFile) configPlan {
 		ch.CIDRs.Removed = append(ch.CIDRs.Removed, cidr)
 		// A removed single-IP CIDR also removes its static host entry, if no CIDR of the file
 		// has the host (as DeleteCIDR does)
-		if info, err := network.ParseCIDR(cur.CIDR, false); err == nil && info.TotalHosts == 1 && newIndex.lookup(info.IPs[0]) == "" {
+		if info, err := network.DescribeCIDR(cur.CIDR, false); err == nil && info.TotalHosts == 1 && newIndex.lookup(info.IPs[0]) == "" {
 			if h, ok := c.store.GetDiscoveredHost(info.IPs[0]); ok && h.IsStatic {
 				plan.replacement.RemoveHosts = append(plan.replacement.RemoveHosts, info.IPs[0])
 			}

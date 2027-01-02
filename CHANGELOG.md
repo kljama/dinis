@@ -6,36 +6,55 @@ The version is in the log at the start, in the metric `dinis_build_info`, and in
 
 ## Unreleased
 
+This will be version 2.0.0. It removes alerting from DINIS: from the API and from the dashboard. DINIS still shows which hosts are `DOWN`, and since when. Make your alerts outside DINIS, with queries on InfluxDB 3, for example in Grafana.
+
 ### Before you update
 
-- **DINIS has no alerting now. This is a breaking change, for version 2.0.0.** If you use the alerts of DINIS, first make alert rules outside DINIS. The README has the queries for Grafana in [Alerts with Grafana](README.md#alerts-with-grafana). They need the InfluxDB export.
-- **Removed endpoints:** `GET /api/alerts`, `GET /api/alerts/history`, `POST /api/alerts/acknowledge`, `POST /api/alerts/acknowledge-all`. They answer `404`, as each unknown path.
-- **Removed events of `/api/stream`:** `alert_fired`, `alert_acknowledged`, `alert_resolved`. Use `host_state_change`.
-- **Removed fields of a host** (`/api/hosts`, `/api/hosts/{ip}` and the `host` of `host_state_change`): `alertActive`, `alertId`, `alertAcknowledged`, `alertAckBy`, `alertAckNote`, `alertAckAt`, `alertStartedAt`. In place of `alertStartedAt`, a `DOWN` host has `downSince`.
-- **Removed fields of `/api/summary`** and of the event `summary_update`: `ackCount`, `alertsActive`, `alertsUnack`. `downCount` is the number of all `DOWN` hosts.
-- **Removed fields of the cells of `/api/subnets/matrix`:** `alertActive`, `alertAck`.
-- **Removed value of the status filter** of `/api/hosts`: `ack`. As each unknown value, it gives no hosts. `down` now gives all `DOWN` hosts, also those that were acknowledged.
-- **Removed metric:** `dinis_alerts{state}`. `dinis_hosts{status="down"}` has the number of `DOWN` hosts.
-- **Removed from the dashboard:** the alert center, the alert banner, the button "Acknowledge All", the card "Active Alerts", the filter "Acknowledged", and the amber colour of acknowledged hosts. A `DOWN` host shows "Down since".
-- **Files:** DINIS does not write `<data>.alerts.json` now, for example `data/dinis.alerts.json`. It writes `<data>.state.json` with the start time of each `DOWN` host. At the first start, it takes the start times of the active alerts from the old file. It does not change or delete the old file, so you can go back to 1.x. Acknowledgements and the history of alerts are not moved. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
-- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. Before, it started with this example, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted.
+- **DINIS has no alerting now.** It has no alerts, no acknowledgements and no history of alerts. If you use the alerts of DINIS, make alert rules outside DINIS before you update. The README has two queries for Grafana in [Alerts with Grafana](README.md#alerts-with-grafana), and the limits of these queries. They need the InfluxDB export. DINIS does not come with Grafana.
+- **Removed endpoints:** `GET /api/alerts`, `GET /api/alerts/history`, `POST /api/alerts/acknowledge` and `POST /api/alerts/acknowledge-all`. A request that DINIS accepts gets `404` there, as for each unknown path. A script that uses these endpoints needs a change.
+- **Removed events of `/api/stream`:** `alert_fired`, `alert_acknowledged` and `alert_resolved`. DINIS sends `host_state_change` when a probe changes the status of a host. It sends no event of this kind when you exclude or remove a host that is `DOWN`.
+- **Removed fields of a host** (`/api/hosts`, `/api/hosts/{ip}` and the `host` of `host_state_change`): `alertActive`, `alertId`, `alertAcknowledged`, `alertAckBy`, `alertAckNote`, `alertAckAt` and `alertStartedAt`. In place of `alertStartedAt`, use the new field `downSince`. Only a `DOWN` host has it.
+- **Removed fields of `/api/summary`** and of the event `summary_update`: `ackCount`, `alertsActive` and `alertsUnack`. Use `downCount`: the number of all `DOWN` hosts.
+- **Removed fields of the cells of `/api/subnets/matrix`:** `alertActive` and `alertAck`.
+- **Removed value of the status filter** of `/api/hosts`: `ack`. It now gives no hosts, as each unknown value does. `down` gives all `DOWN` hosts, also those that you acknowledged before.
+- **The metric `dinis_alerts` is gone.** A Prometheus rule such as `dinis_alerts{state="firing"} > 0` gets no data and does not fire, and Prometheus shows no error for it. Change these rules before you update. `dinis_hosts{status="down"}` has the number of `DOWN` hosts. It has no labels for single hosts.
+- **Removed from the dashboard:** the alert center, the alert banner, the button "Acknowledge All", the card "Active Alerts", the filter "Acknowledged" and the amber colour of acknowledged hosts. A `DOWN` host shows "Down since". After the update, load the dashboard again in each open browser tab.
+- **Your data:** the data file keeps its format. DINIS does not write the alert file `<data>.alerts.json` now, for example `data/dinis.alerts.json`. It writes `<data>.state.json` with the start time of each `DOWN` host. If there is no state file, DINIS takes the start times of the active alerts from the alert file one time. A host with such a time starts as `DOWN`. DINIS does not change or delete the alert file. It does not show the acknowledgements and the history of alerts: they stay only in that file. Make a copy of the data directory before the update. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
+- **Back to 1.6.0:** stop DINIS, and start version 1.6.0 (the tag `v1.6.0`) on the same data directory. It reads the data file and the alert file. The alert file has the state of the time of your update:
+  - A host with an active alert in that file starts as `DOWN`, also if it replies now. After `recoveryThreshold` replies it is `UP`. The history of alerts then shows an outage that ends at this time, which is too late.
+  - If such a host is still or again `DOWN`, it keeps the old alert, with its old start time and acknowledgement.
+  - All other hosts that are `DOWN` get a new alert, with a new start time.
+  - The outages that started and ended with 2.0.0 are not in the history of alerts.
+- **To 2.0.0 again after you went back:** stop DINIS and delete the state file (`<data>.state.json`) before you start 2.0.0. In the Compose stack it is `/data/dinis.state.json` in the volume `dinis-data`. If you do not delete it, DINIS uses its old start times and does not read the alert file again: hosts can start as `DOWN` with a wrong time.
+- The update from 1.6.0 does not change `.env.example` or the Nginx files. In `docker-compose.yml`, only a comment changes. For an update from an older version, also read "Before you update" of each version after it.
 
-### Changed
+### Added
 
-- The API of a `DOWN` host has the field `downSince`.
+- The field `downSince` of a `DOWN` host in the API.
 
 ### Removed
 
 - Alerting. Refer to "Before you update".
 
+## 1.6.0
+
+With this version, DINIS makes changes one after the other. A save in a dialog of the dashboard can still overwrite what a different user saved. A change of the targets and an import are much faster with many CIDR exclusion rules, and with large CIDR blocks that have few hosts.
+
+### Before you update
+
+- **DINIS does not start if `INFLUXDB3_URL` (`-influxdb-url`) has `http://` or `https://` two times at its start**, for example `http://http://influxdb3:8181`. It then does not monitor your hosts. Before, it started with this example, and it stored no probe results in InfluxDB. A second URL later in the path, as some proxies use it, is still permitted. In the Compose stack, a DINIS that cannot start tries again and again: `docker compose logs dinis` shows the cause.
+- The update from 1.5.0 does not change `docker-compose.yml`, `.env.example`, the Nginx files or the files of the dashboard. For an update from an older version, also read "Before you update" of each version after it.
+
 ### Fixed
 
 - A single-IP CIDR (for example `192.0.2.7/32`) that you delete during a discovery sweep stays deleted. Before, if the host answered the sweep, DINIS monitored it again after the sweep, until you removed the host itself.
-- DINIS makes changes of CIDRs, exclusion rules, hosts and settings one after the other. Before, with two changes at the same time, an edit of a CIDR could bring back the CIDR that a different user deleted at that moment, one of two edits of the settings or of a CIDR could be lost, the import of a host file could take back an edit of the alias or the notes of a host, and DINIS could continue to monitor the host of a single-IP CIDR that was deleted.
+- DINIS makes changes of CIDRs, exclusion rules, hosts and settings one after the other. Before, with two changes at the same time, an edit of a CIDR could bring back the CIDR that a different user deleted at that moment, one of two edits of the settings or of a CIDR could be lost, the import of a host file could take back an edit of the alias or the notes of a host, and DINIS could continue to monitor the host of a single-IP CIDR that was deleted. The dashboard has not changed: its dialogs for the settings, for a CIDR, and for the alias and notes of a host send all their fields. So a save can still overwrite what a different user saved after you opened the dialog. The dialog for a CIDR uses the list that the page loaded before, so its save can also overwrite an older change. Load the page again before you edit a CIDR.
 - If you delete a CIDR during a discovery sweep, the sweep does not give this CIDR to a host again. Before, a host that you made static at that time could show the deleted CIDR.
-- The import of a configuration file that removes a single-IP CIDR keeps its host if a different CIDR of the file contains the host. Before, DINIS removed the host, and a host that was DOWN did not come back with the next sweep. The deletion of a CIDR in the dashboard already kept the host.
+- The import of a configuration file that removes a single-IP CIDR keeps its host if a different CIDR of the file contains the host. It also keeps the host if that CIDR is disabled, and DINIS then continues to monitor the host. Before, DINIS removed the host, and a host that was DOWN did not come back with the next sweep. The deletion of a CIDR in the dashboard already did the same as the import does now.
 - If the setup of the database fails or InfluxDB refuses it, the log shows the answer in quotes, in one line, and not more than 300 bytes of it. Before, a line break in the answer started a new line, which could look like a line of DINIS.
 - The README has the steps to change the token of your own InfluxDB, which is not a part of the Compose stack.
+- With large CIDR blocks that have few hosts, a change of the targets and an import are much faster. Before, they made the list of all addresses of each block, also where DINIS needed only the number of addresses. A discovery sweep still makes this list. So with `autoDiscovery` (the default), DINIS can still need as much memory as before.
+- The time to check a host against the exclusion rules no longer grows in proportion to the number of CIDR exclusion rules. DINIS looks up the address of the host one time for each different prefix length of these rules (33 at most). Before, DINIS compared a host with one CIDR rule after the other, and an import with many hosts and many CIDR exclusion rules could make other changes wait for minutes.
 
 ## 1.5.0
 
