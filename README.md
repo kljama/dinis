@@ -938,7 +938,7 @@ DINIS writes the alias of a host into its points. For a host with no alias, it w
 
 **Removed and excluded hosts.** DINIS sends no more probes to them, so no new points come. The host leaves the result 5 minutes after its last probe. In Grafana, this looks the same as a recovery.
 
-**DINIS is down.** Then no new points come. The queries for down hosts still list the hosts that were down until 5 minutes after their last probe. After that they give no row, and it looks as if all hosts are up. The same happens if DINIS cannot write to InfluxDB. Thus add a second rule that fires when this query gives `0`:
+**DINIS is down.** Then no new points come. The first query still lists the hosts that were down until 5 minutes after their last probe. After that it gives no row, and it looks as if all hosts are up. The query with the name has the same conditions. The same happens if DINIS cannot write to InfluxDB. Thus add a second rule that fires when this query gives `0`:
 
 ```sql
 SELECT count(*) AS probes
