@@ -81,6 +81,14 @@ The URL of InfluxDB depends on the location of Grafana. The table is for the por
 | On the server, not in a container, or in a container with the host network | `http://localhost:8181` |
 | In a container of its own on the server | `http://influxdb3:8181`. Connect the container to the network of the stack first: `docker network connect dinis_default <grafana-container>`. The name of the network starts with the name of the directory of `docker-compose.yml`; `docker network ls` shows it. Do this again each time you make the Grafana container again, or add the network to the Compose file of Grafana as an external network. |
 
+**Disconnect the container before you change `DINIS_SUBNET`, and before `docker compose down`.** Docker Compose cannot remove a network that has a container of another project. With a new `DINIS_SUBNET`, `docker compose up -d --force-recreate` then stops with an error, and the containers of DINIS stay stopped. Use this order:
+
+1. `docker network disconnect dinis_default <grafana-container>`
+2. Change `.env`, and run `docker compose up -d --force-recreate`.
+3. `docker network connect dinis_default <grafana-container>`
+
+If the error already occurred, do step 1, run `docker compose up -d --force-recreate` again, and then do step 3.
+
 DINIS trusts the containers in the network of the stack as proxies (`DINIS_TRUSTED_PROXIES`), and they can connect to InfluxDB Explorer, which has no login. Connect only containers that you trust.
 
 Use option A if possible.

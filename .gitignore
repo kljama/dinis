@@ -82,6 +82,8 @@ docker-compose.override.yaml
 # Local runtime databases, network scan dumps, and active state
 data/*.json
 !data/.gitkeep
+# Backups of the data directory (docs/installation.md#backup)
+dinis-backup/
 *.db
 *.sqlite
 *.sqlite3

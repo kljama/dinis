@@ -21,7 +21,7 @@ Know these points before the first start:
 - **InfluxDB 3 Explorer** has no login and uses the admin token. Each person who can reach port 8888 has full access to InfluxDB.
 - **Default targets.** A new installation probes `127.0.0.1` and the public DNS resolvers `1.1.1.1` and `8.8.8.8`, until you delete them.
 
-For other networks, and before you use a reverse proxy of your own, read [Security](docs/security.md).
+For other networks, read [Security](docs/security.md). Before you use a reverse proxy of your own, read [Reverse proxy](docs/installation.md#reverse-proxy).
 
 ## Start with Docker Compose
 
@@ -33,10 +33,9 @@ For other networks, and before you use a reverse proxy of your own, read [Securi
    cp .env.example .env
    ```
 
-2. Edit `.env`. Set these three values to secrets of your own. `openssl rand -hex 32` makes one.
-   - `DINIS_API_TOKEN`
-   - `INFLUXDB3_TOKEN`: it must start with `apiv3_`.
-   - `INFLUXDB3_EXPLORER_SESSION_KEY`
+2. Edit `.env`. Set these three values to secrets of your own:
+   - `DINIS_API_TOKEN` and `INFLUXDB3_EXPLORER_SESSION_KEY`: for each one, the output of `openssl rand -hex 32`.
+   - `INFLUXDB3_TOKEN`: it must start with `apiv3_`. Use the output of `echo "apiv3_$(openssl rand -hex 32)"`.
 
 3. Start the stack. The first start builds the DINIS image.
 
@@ -63,7 +62,7 @@ If the log of the `influxdb3` service has a warning about `_admin`, refer to [Un
 
 ## Update
 
-Read the part "Before you update" of the new version in [CHANGELOG.md](CHANGELOG.md). Then run these commands in the directory of DINIS:
+Make a [backup](docs/installation.md#backup), and read the part "Before you update" of the new version in [CHANGELOG.md](CHANGELOG.md). Then run these commands in the directory of DINIS:
 
 ```bash
 git pull &&

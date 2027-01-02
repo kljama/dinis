@@ -25,7 +25,10 @@ Rules for discovery sweeps:
 
 DINIS does not remove a host that does not reply. The status of the host changes to `DOWN`.
 
-DINIS stops the probes to a host only after an action of yours. Refer to [Remove a target](#remove-a-target).
+DINIS stops the probes to a host only after an action of yours:
+
+- You add an exclusion rule for it. This works for each host, also for a single-IP target. The host stays in the list with the status `EXCLUDED`.
+- You delete or disable its CIDR entry, or you un-enroll it. The result depends on the type of the target: refer to [Remove a target](#remove-a-target).
 
 ## Probe schedule
 
@@ -49,7 +52,7 @@ DINIS calculates the time slot from the IP address. Adjacent addresses get time 
 
 ## Measurement
 
-DINIS sends all scheduled and manual probes through one ICMP socket. One reader receives all replies. Each discovery sweep uses a socket of its own. This section does not apply to the `ping` command method (refer to [Permission for ICMP sockets](installation.md#permission-for-icmp-sockets)).
+All scheduled and manual probes use one ICMP socket, and one reader receives their replies. Each discovery sweep opens a second socket with its own reader, and closes it at the end. This section does not apply to the `ping` command method (refer to [Permission for ICMP sockets](installation.md#permission-for-icmp-sockets)).
 
 - Each sample in the history and in the InfluxDB export has the time when DINIS sent the probe. This also applies to a probe that timed out. Thus the samples of a host are on its time slots, and an outage does not start or end late by the timeout. DINIS writes a failed sample when its timeout ends, thus the sample arrives in InfluxDB up to `timeoutMs` after its timestamp.
 - The round-trip time starts immediately before DINIS sends the request. It ends at the time when the Linux kernel received the reply. Thus a busy DINIS process does not increase the measured latency.

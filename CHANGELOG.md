@@ -158,7 +158,7 @@ This version corrects faults of the dashboard.
 
 - **If you use your own reverse proxy:** DINIS now reads all `X-Forwarded-For` lines, and it stops at an item that is not an address. If you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all users in these two cases. Without it, all users can become one client for the [limits](docs/api.md#limits-for-one-client).
   - Two or more proxies are in a row: add the address of each proxy to `DINIS_TRUSTED_PROXIES`, not only the last one. For a proxy in front of the Nginx of the Compose stack, refer to the comment in [default.conf](docker/nginx/conf.d/default.conf).
-  - The proxy sends a different text in place of the address (for example `unknown`): change the proxy, so that it sends the address of the client. Refer to [Security](README.md#security).
+  - The proxy sends a different text in place of the address (for example `unknown`): change the proxy, so that it sends the address of the client. Refer to [Security](docs/installation.md#reverse-proxy).
 - **If you changed `docker-compose.yml`:** this version also changes the file, and `git pull` stops. Do these steps before the update:
   1. Copy your file, for example to `my-docker-compose.yml`.
   2. Run `git checkout docker-compose.yml`. This removes your changes.
@@ -173,7 +173,7 @@ This version corrects faults of the dashboard.
 ### Security
 
 - **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** a client could send a false address and pass the filter if the proxy adds a second `X-Forwarded-For` line and does not replace the line of the client (for example HAProxy with `option forwardfor`), or if it adds the address with a port. DINIS now uses the address from the proxy. If the proxy sends a word such as `unknown` in place of the address, the filter now refuses the request. The Nginx of the Compose stack replaces the header and does not have this problem.
-- README: a proxy must also replace the `X-Forwarded-Host` header of the client. Refer to [Security](README.md#security).
+- README: a proxy must also replace the `X-Forwarded-Host` header of the client. Refer to [Security](docs/installation.md#reverse-proxy).
 
 ## 1.2.0
 

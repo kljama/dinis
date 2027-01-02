@@ -2,6 +2,23 @@
 
 This manual is for programs and persons that use the HTTP interface of DINIS. Back to the [README](../README.md).
 
+## Address for the examples
+
+The examples are for the standalone binary without a token, at `http://localhost:8080`. The Compose stack uses HTTPS with a self-signed certificate, and it usually has a token. For the Compose stack, on the server, in the directory of DINIS, change each `curl` command:
+
+1. Use `https://localhost` in place of `http://localhost:8080`.
+2. Add `--cacert docker/nginx/certs/tls.crt`. curl then accepts the self-signed certificate.
+3. Add `-H "Authorization: Bearer $DINIS_API_TOKEN"` to a command that does not have this header. Do not give the header two times: Nginx then refuses the request with `400`.
+
+For example:
+
+```bash
+DINIS_API_TOKEN=$(docker compose exec -T dinis printenv DINIS_API_TOKEN)
+curl --cacert docker/nginx/certs/tls.crt -H "Authorization: Bearer $DINIS_API_TOKEN" https://localhost/api/summary
+```
+
+If `NGINX_HTTPS_PORT` is not 443, add the port to the address. For a different certificate, `NGINX_CERT_DIR` or another computer, refer to [HTTPS certificate](installation.md#https-certificate).
+
 ## Authentication
 
 If you set `DINIS_API_TOKEN`, each `/api/*` request and each `/metrics` request must send the token in a header. Use one of these headers:

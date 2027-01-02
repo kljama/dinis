@@ -13,7 +13,7 @@ This manual lists the flags, the environment variables, the settings and the fil
 | `-api-token` | `DINIS_API_TOKEN` | `""` | The API token. If it is empty, the API does not use authentication. |
 | `-allowed-hosts` | `DINIS_ALLOWED_HOSTS` | `""` | A list of accepted `Host` header values, with commas between the items. This gives protection against DNS rebinding. DINIS always accepts `localhost`, `127.0.0.1`, and `::1`. The value `*` accepts all hosts. If the value has no item (for example `,`), DINIS does not start. |
 | `-allowed-client-ips` | `DINIS_ALLOWED_CLIENT_IPS` | `""` | A list of client IPs and CIDRs that can use the dashboard and the API, with commas between the items. DINIS always accepts loopback addresses. If an item is not an IP address or a CIDR, or if the value has no item (for example `,`), DINIS does not start. |
-| `-trusted-proxies` | `DINIS_TRUSTED_PROXIES` | `""` | A list of proxy IPs and CIDRs, with commas between the items. DINIS trusts the `X-Forwarded-For`, `X-Real-IP`, and `X-Forwarded-Host` headers from these proxies. The presets `docker` and `private` are the same. They trust all private ranges and loopback ranges. If an item is not valid, DINIS does not start. If the value has no item (for example `,`), DINIS trusts no proxy. Refer to [Security](security.md). |
+| `-trusted-proxies` | `DINIS_TRUSTED_PROXIES` | `""` | A list of proxy IPs and CIDRs, with commas between the items. DINIS trusts the `X-Forwarded-For`, `X-Real-IP`, and `X-Forwarded-Host` headers from these proxies. The presets `docker` and `private` are the same. They trust all private ranges and loopback ranges. If an item is not valid, DINIS does not start. If the value has no item (for example `,`), DINIS trusts no proxy. Refer to [Reverse proxy](installation.md#reverse-proxy). |
 | `-allowed-origins` | `DINIS_ALLOWED_ORIGINS` | `""` | A list of accepted origins of other web pages, with commas between the items, for example `https://dashboard.example.net`. A page of an accepted origin can read the API in the browser (CORS) and can change data. DINIS always accepts origins with the same host and port. DINIS also accepts `localhost`, `127.0.0.1` and `[::1]` origins on all ports. The value `*` accepts all origins. If the value has no item (for example `,`), the list accepts no origin. Refer to [Requests from other web pages](security.md#requests-from-other-web-pages). |
 | `-max-metric-hosts` | `DINIS_MAX_METRIC_HOSTS` | `0` | The maximum number of hosts with a latency history (500–500000). `0` keeps the saved setting. The default of the saved setting is 10,000. A different value replaces the saved setting at each start. If the value is out of range, DINIS uses the nearest value in the range and writes a line to the log. DINIS ignores a negative value and writes a line to the log. |
 | `-influxdb-url` | `INFLUXDB3_URL` | `""` | The URL of InfluxDB 3 Core, for example `http://localhost:8181`. If it is empty, the export is off. In a user name or a password, write each special character as a percent code, for example `%25` for `%`, `%23` for `#`, `%2F` for `/`, `%3F` for `?` and `%3A` for `:`. In a path, write `@` as `%40`. If the form of the URL is not correct, DINIS does not start, and the log gives the cause. The log does not show the user name and the password. |
@@ -113,6 +113,8 @@ At the start, DINIS brings each saved setting into its range. A saved value can 
 
 `POST /api/config/preview` shows the changes and the errors of a file. DINIS changes nothing. The response lists the added, the deleted, and the changed CIDRs and rules, the changed settings, and the old defaults that DINIS replaced (`notes`).
 
+For the Compose stack, change these commands as [Address for the examples](api.md#address-for-the-examples) tells.
+
 ```bash
 curl -o dinis-config.json http://localhost:8080/api/config
 curl -X POST -H "Content-Type: application/json" --data-binary @dinis-config.json http://localhost:8080/api/config/preview
@@ -140,6 +142,8 @@ In the dashboard, open the settings and use **Export** or **Import** in the sect
 - With `?dryRun=true`, DINIS only shows the result. It changes nothing.
 - The maximum file size is 16 MB.
 - In the dashboard, click **Import CSV** in the explorer view. The dashboard shows the result of a dry run first. Then you confirm the import.
+
+For the Compose stack, change these commands as [Address for the examples](api.md#address-for-the-examples) tells.
 
 ```bash
 curl -o dinis-hosts.csv "http://localhost:8080/api/hosts/export?delimiter=semicolon"

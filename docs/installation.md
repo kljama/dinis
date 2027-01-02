@@ -114,7 +114,7 @@ By default, the containers use the network `172.30.0.0/24`. Change it in these t
 - `docker compose up` stops with the message `Pool overlaps with other one on this address space`: another Docker network on the server uses these addresses.
 - Your own network uses these addresses. DINIS then cannot connect to these hosts.
 
-Set `DINIS_SUBNET` in `.env` to a private network that nothing else uses, for example `DINIS_SUBNET=10.213.77.0/24`. If your `.env` has a value for `DINIS_TRUSTED_PROXIES`, remove the value or change it too: DINIS must trust the new network. If the value does not contain the new network, DINIS sees the address of Nginx for all users: they are one client for the [limits](api.md#limits-for-one-client), and if you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all of them. Then make the containers again:
+Set `DINIS_SUBNET` in `.env` to a private network that nothing else uses, for example `DINIS_SUBNET=10.213.77.0/24`. If your `.env` has a value for `DINIS_TRUSTED_PROXIES`, remove the value or change it too: DINIS must trust the new network. If the value does not contain the new network, DINIS sees the address of Nginx for all users: they are one client for the [limits](api.md#limits-for-one-client), and if you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all of them. If you connected another container to the network of the stack, for example Grafana, disconnect it first: refer to [Connect an external Grafana instance](influxdb-grafana.md#connect-an-external-grafana-instance). Then make the containers again:
 
 ```bash
 docker compose up -d --force-recreate
@@ -156,14 +156,20 @@ A new data file has three targets, and two of them are public. Refer to [Limits]
   - The proxy must also replace the `X-Forwarded-Host` header of the client. DINIS uses this header in place of the `Host` header. If the proxy sends the header of the client, `DINIS_ALLOWED_HOSTS` gives no protection. For Nginx, use `proxy_set_header X-Forwarded-Host $http_host;`. For HAProxy, use `http-request set-header X-Forwarded-Host %[req.hdr(Host)]`.
   - The `docker` and `private` presets trust all private addresses. A client with a private address can then send a false `X-Forwarded-For` header and pass the filter. This is possible if the client can connect to DINIS directly, or if the proxy adds its address to the header of the client and does not replace the header.
   - In the Docker Compose stack, the default is the Compose network (`DINIS_SUBNET`, `172.30.0.0/24`). Nginx replaces the `X-Forwarded-For` header of the client with the address that it sees.
-  - In some Docker configurations (for example rootless Docker), Nginx sees the same Docker address for all clients. If you set `DINIS_ALLOWED_CLIENT_IPS` in such a configuration, DINIS refuses all clients.
+  - In some Docker configurations (for example rootless Docker), Nginx sees the same Docker address for all clients. All users are then one client for the [limits for one client](api.md#limits-for-one-client). If you set `DINIS_ALLOWED_CLIENT_IPS` in such a configuration, DINIS refuses all clients.
   - If a different proxy is in front of Nginx, Nginx sees the address of that proxy. Refer to the comment in `docker/nginx/conf.d/default.conf`.
 
 ## Update
 
 For the Compose stack, run the commands of [Update](../README.md#update) in the README. Read the part "Before you update" of the new version in [CHANGELOG.md](../CHANGELOG.md) first.
 
-For the standalone binary, get the new version, build it again (refer to [Install the standalone binary](#install-the-standalone-binary)), and start DINIS again. The data file stays.
+For the standalone binary, read the part "Before you update" and make a [backup](#backup) first. Then run this command in the directory of the source code:
+
+```bash
+git pull && go build -o dinis .
+```
+
+Then stop DINIS and start it again. The data file stays. If you gave the binary the capability with `setcap` (refer to [Permission for ICMP sockets](#permission-for-icmp-sockets)), run that command again before the start: a new build removes the capability.
 
 Notes for the Compose stack:
 
@@ -203,14 +209,58 @@ Make a backup before each update. These are the parts:
 | Your settings of the stack | `.env`, and `tls.crt` and `tls.key` in `NGINX_CERT_DIR`. These files have secrets. |
 | Probe results | The Docker volume `influxdb3-data`. This manual has no procedure for a backup of InfluxDB. Refer to the documentation of InfluxDB 3 Core. |
 
-To copy the data directory of the Compose stack, run this command in the directory of DINIS. It makes the directory `dinis-backup`, which must not exist before:
+### Back up the data directory
+
+The commands make a new directory in `dinis-backup/`, with the date and the time in its name. You can run them while DINIS runs. If the directory of that second exists already, they stop and copy nothing.
+
+For the Compose stack, in the directory of DINIS:
 
 ```bash
-docker compose cp dinis:/data ./dinis-backup
+D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" && docker compose cp dinis:/data/. "$D/"
 ```
 
-For the standalone binary, copy the data file and the state file. DINIS replaces each of these files in one step, so you can copy them while DINIS runs.
+For the standalone binary, in the directory where you start it (with a different `-data` value, copy that data file and its state file):
 
-To get the configuration back, import the configuration file, then the CSV file. The CSV import changes only hosts that DINIS monitors, so wait until the discovery sweep is complete. The two files do not contain the discovered and the promoted hosts. Only the copy of the data directory has them.
+```bash
+D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" && cp data/dinis.json data/dinis.state.json "$D/"
+```
+
+### Restore the data directory
+
+**Stop DINIS before you copy.** DINIS keeps its data in memory, and it writes the files again while it runs and when it stops. A copy into the files of a DINIS that runs is lost, without a message.
+
+A restore replaces the current data. To keep the current data too, make a backup of it first. In the commands, put the name of the directory of your backup in place of `<date-time>`.
+
+For the Compose stack, in the directory of DINIS. The first command makes the containers if there are none, for example after `docker compose down` or on a new server. The command before the last one gives the files to the user of DINIS:
+
+```bash
+docker compose up --no-start
+docker compose stop dinis
+docker compose cp dinis-backup/<date-time>/. dinis:/data/
+docker compose run --rm --no-deps dinis-data
+docker compose up -d
+```
+
+For the standalone binary:
+
+1. Stop DINIS (press Ctrl+C, or stop its service).
+2. Copy the two files back:
+   ```bash
+   cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/
+   ```
+3. Start DINIS.
+
+The latency history in memory is not part of the backup.
+
+### Restore only the configuration and the names
+
+For example in a new installation, import the [configuration file](configuration.md#configuration-file), then the [CSV file](configuration.md#host-aliases-and-notes-as-csv). The CSV import changes only hosts that DINIS monitors, so wait until the discovery sweep is complete.
+
+The CSV file has a row for each monitored host, also for the discovered and the promoted ones. But the import does not add hosts and does not promote them:
+
+- A discovered host comes back only if the sweep finds it again. A host that does not reply stays missing.
+- A promoted host comes back only as a discovered host, if the sweep finds it.
+
+A restore of the data directory brings all of them back.
 
 **CAUTION:** `docker compose down -v` deletes the volumes with all data.

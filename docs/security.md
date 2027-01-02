@@ -8,6 +8,7 @@ The default settings are for a safe test network. Before you use DINIS on a diff
 
 - **Set `DINIS_API_TOKEN`.** If you do not set a token, all persons who can connect to the dashboard can change the CIDRs, the exclusions, and the settings. They can also make DINIS ping any address.
 - **Set `DINIS_ALLOWED_HOSTS` to the host names that you use for DINIS.** This gives protection against DNS rebinding attacks from web pages in the browser of an operator.
+- **If you use a reverse proxy of your own, set `DINIS_TRUSTED_PROXIES` to its address.** The proxy must replace the `X-Forwarded-For` and `X-Forwarded-Host` headers of the client. Without this, a client can send a false address or host name. The presets `docker` and `private` trust all private addresses: a client with a private address can then possibly pass `DINIS_ALLOWED_CLIENT_IPS` with a false address. Read [Reverse proxy](installation.md#reverse-proxy) before you set these values.
 - **Protect InfluxDB.**
   - Set a strong `INFLUXDB3_TOKEN`. Do not use the placeholder from `.env.example`. Set the token before the first start: a later change needs more steps. Refer to [Change the InfluxDB token](#change-the-influxdb-token).
   - If you do not set a token, InfluxDB accepts reads and writes without authentication.
