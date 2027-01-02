@@ -89,7 +89,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - The `search` parameter of `/api/hosts` also finds the name of the subnet. Thus, a search can give more hosts than before.
 - The dashboard has a new layout with three pages: **Status**, **Explore**, and **Settings**. Their links are in a bar on the left. On a phone, the bar is at the bottom. **Explore** has the views **Hosts** and **Subnets**.
 - Each view has its own address, for example `#/explore/subnets`. The address of a subnet, for example `#/explore/subnet/192.168.1.0%2F24`, shows only its hosts.
-- The dashboard has one search for subnets and hosts. To open it, click **Search**, or press `/` or `Ctrl+K`.
+- The dashboard has one search for subnets and hosts. To open it, click **Search**, or press `/` or `Ctrl+K`. Spaces around the text have no effect. Upper-case and lower-case letters are equal.
 - The dashboard has a light theme and a dark theme. By default, it uses the theme of your system. In **Settings**, you can select a different theme.
 - **Run discovery**, **Exclusions**, and **Add subnet** are in the view **Subnets**. The settings are in **Settings**. To set the API token, click **Set token** there.
 - The name of the button **Un-enroll Host** is now **Stop monitoring**. The name of the button **Probe Now (Manual Ping)** is now **Probe now**.
