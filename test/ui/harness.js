@@ -67,7 +67,8 @@ const opened = []; // closed after each test
 
 // Gives a page that did not start. Call start() after you prepare the answers.
 async function open(opt = {}) {
-  const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8').replace(/<script [^>]*><\/script>/g, '').replace(/<link[^>]*>/g, '');
+  // jsdom does not run the script elements of the page and loads no file: start() does
+  const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'http://dinis.test/' + (opt.hash || ''), runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   opened.push(w);
