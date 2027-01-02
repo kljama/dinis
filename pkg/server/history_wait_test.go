@@ -65,26 +65,76 @@ func TestHistoryRequestWaitsForALimitedTime(t *testing.T) {
 	}
 }
 
+// Requests that end free their places. The test ends the requests in a fixed order: if all
+// end at the same time, the query that waits can get a free place before DINIS knows that
+// its request ended. Then the number of queries that InfluxDB gets is not always the same.
 func TestCancelledHistoryRequestsFreeTheirPlace(t *testing.T) {
-	srv, coord, stub := slowHistory(t)
+	for name, waitingEndsFirst := range map[string]bool{
+		"the request that waits ends first": true,
+		"the requests that run end first":   false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, coord, stub := slowHistory(t)
+			running, endRunning := context.WithCancel(context.Background())
+			defer endRunning()
+			waiting, endWaiting := context.WithCancel(context.Background())
+			defer endWaiting()
+			block(t, running, srv, stub)
+			third := getHistory(waiting, srv, 3)
+			eventually(t, "3 queries", func() bool { queries, _ := pending(coord); return queries == 3 })
+
+			queries := 2 // the queries that InfluxDB gets
+			if waitingEndsFirst {
+				endWaiting()
+				answerOf(t, third)
+				endRunning()
+			} else {
+				endRunning()
+				queries = 3
+				eventually(t, "the query that waited runs", func() bool { running, _, total, _ := stub.counts(); return running == 1 && total == 3 })
+				endWaiting()
+				answerOf(t, third)
+			}
+			eventually(t, "the queries in InfluxDB stop", func() bool { _, _, _, cancelled := stub.counts(); return cancelled == queries })
+			eventually(t, "no query stays and the places are free", func() bool {
+				calls, _ := pending(coord)
+				return calls == 0 && len(coord.histSlots) == 0
+			})
+
+			// The same host and window, and a new one: each gets a place
+			next := []<-chan int{status(getHistory(context.Background(), srv, 1)), status(getHistory(context.Background(), srv, 4))}
+			eventually(t, "2 new queries", func() bool { running, _, total, _ := stub.counts(); return running == 2 && total == queries+2 })
+			close(stub.release)
+			for _, done := range next {
+				if code := <-done; code != http.StatusOK {
+					t.Errorf("expected 200, got %d", code)
+				}
+			}
+		})
+	}
+}
+
+// A query can get a free place after all its requests ended: Go selects one of the cases
+// that are ready at random. Then the query must free the place, and InfluxDB must not get
+// it. The test calls runHistoryCall directly, many times, because a request cannot make
+// this occur each time.
+func TestEndedHistoryQueryKeepsNoPlace(t *testing.T) {
+	_, coord, stub := slowHistory(t)
+	close(stub.release) // a query that gets to InfluxDB must not stop the test
 	ctx, cancel := context.WithCancel(context.Background())
-	block(t, ctx, srv, stub)
-	waiting := getHistory(ctx, srv, 3)
-	eventually(t, "3 queries", func() bool { queries, _ := pending(coord); return queries == 3 })
-
 	cancel()
-	answerOf(t, waiting)
-	eventually(t, "the 2 queries in InfluxDB stop", func() bool { _, _, _, cancelled := stub.counts(); return cancelled == 2 })
-	eventually(t, "no query stays", func() bool { queries, _ := pending(coord); return queries == 0 })
-
-	// The same host and window, and a new one: each gets a place
-	next := []<-chan int{status(getHistory(context.Background(), srv, 1)), status(getHistory(context.Background(), srv, 4))}
-	eventually(t, "2 new queries", func() bool { running, _, total, _ := stub.counts(); return running == 2 && total == 4 })
-	close(stub.release)
-	for _, done := range next {
-		if code := <-done; code != http.StatusOK {
-			t.Errorf("expected 200, got %d", code)
+	for i := range 1000 { // about half of the calls get a place
+		call := &historyCall{cancel: cancel, done: make(chan struct{})}
+		coord.runHistoryCall(ctx, call, "192.0.2.9", "192.0.2.9", 24*time.Hour)
+		if !errors.Is(call.err, context.Canceled) {
+			t.Fatalf("call %d: expected %v, got %v", i, context.Canceled, call.err)
 		}
+		if used := len(coord.histSlots); used != 0 {
+			t.Fatalf("call %d: expected no place in use, got %d", i, used)
+		}
+	}
+	if _, _, total, _ := stub.counts(); total != 0 {
+		t.Errorf("expected no query in InfluxDB, got %d", total)
 	}
 }
 
