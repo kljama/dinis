@@ -67,11 +67,10 @@ func (c *Coordinator) subnetsWithName(search string) map[string]bool {
 }
 
 // subnetRows returns one row for each configured CIDR, with the number of its hosts. A host
-// is in the CIDR of its field cidr. A request gets the rows of the cache if their count
-// started after the last change of a host or a target before the request, and they are not
-// older than snapshotCacheTTL. The other requests count, one after the other. So the
-// requests that wait for a count share the next one, also while hosts change all the time.
-// The caller must not change the rows.
+// is in the CIDR of its field cidr. Only one count runs at a time. A request can use the
+// count of a different request only if that count started after the last change of a host or
+// a target before the request, and if it is not older than snapshotCacheTTL. If not, the
+// request counts again. The caller must not change the rows.
 func (c *Coordinator) subnetRows() []subnetRow {
 	cache := &c.subnetCache
 	// The generation of the request, not of the end of its wait

@@ -168,14 +168,14 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 | `page` | The page number. The first page is 1. The default is 1. |
 | `limit` | The number of subnets on each page. The default is 25. The maximum is 500. |
 
-- `worst` puts the subnet with the highest percentage of `DOWN` hosts first. The percentage is `down / (up + down)`. If the percentages are equal, the subnet with more `DOWN` hosts comes first.
+- `worst` puts the subnet with the highest percentage of `DOWN` hosts first. The percentage is `down / (up + down)`. If a subnet has no `UP` hosts and no `DOWN` hosts, its percentage is 0 %. If the percentages are equal, the subnet with more `DOWN` hosts comes first.
 - `name` sorts by the name. For a subnet without a name, DINIS uses the range.
 - `range` sorts by the address. If two ranges have the same address, the larger range comes first.
 - If `down` or `sort` has no value, DINIS uses the default. For each other value that is not in the table, DINIS returns `400`.
 - The parameters `page` and `limit` accept the same values as in `/api/hosts`.
 - DINIS counts a host in one subnet only: the subnet of the field `cidr` of the host. This is usually the smallest enabled CIDR that contains the host.
 - A disabled CIDR is also in the list. A host that is not in a configured CIDR is not in a count. An example is a promoted host without its range.
-- DINIS keeps the counts for a maximum of 1 second. After a status change, it counts again. Requests that wait at the same time use the same count.
+- DINIS keeps the counts for a maximum of 1 second. After a status change, it counts again. A request can use the count of a different request only if that count started after the last change before the request.
 - The limit for large requests is also applicable to this endpoint. Refer to [Limits for one client](#limits-for-one-client).
 
 ### Query parameters for `/api/hosts`

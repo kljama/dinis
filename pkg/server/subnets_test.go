@@ -216,8 +216,9 @@ func TestSubnetListWithoutSubnets(t *testing.T) {
 	}
 }
 
-// Requests that wait for a count share the next one, also while hosts change all the time:
-// here a host changes during each count, and a host changes before each request.
+// A count that started after the last change before a request is good for this request, also
+// if hosts change all the time. Here a host changes during each count and before each
+// request: the 7 requests that come during the first count share the second one.
 func TestConcurrentSubnetRequestsShareACount(t *testing.T) {
 	_, coord := subnetServer(t)
 	var counts atomic.Int32
