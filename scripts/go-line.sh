@@ -57,7 +57,7 @@ check() {
 }
 
 set_release() {
-  local new=$1 old_text="**Go $OLD or a later version.**" readme
+  local new=$1 old_text="**Go $OLD or a newer version.**" readme
   if ! newer "$new"; then
     echo "\"$new\" is not a full release of Go that is newer than $OLD" >&2
     return 1
@@ -67,7 +67,7 @@ set_release() {
     echo "README.md does not have the text \"$old_text\"" >&2
     return 1
   fi
-  printf '%s\n' "${readme/"$old_text"/"**Go $new or a later version.**"}" >README.md
+  printf '%s\n' "${readme/"$old_text"/"**Go $new or a newer version.**"}" >README.md
   sed -i "s/^go .*/go $new/" go.mod
 }
 

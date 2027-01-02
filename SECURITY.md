@@ -1,16 +1,21 @@
 # Security
 
-## Report a vulnerability
+## Send a report of a vulnerability
 
-Do not write about a vulnerability in a public place, for example in a pull request.
+Do not write about a vulnerability in a public location, for example in a pull request.
 
-Send a private report on GitHub: open <https://github.com/kljama/dinis/security/advisories/new>. You need a GitHub account. Only the maintainer of DINIS and you can read the report.
+Send a private report on GitHub:
 
-Write in the report:
+1. Get a GitHub account. It is necessary for the report.
+2. Open <https://github.com/kljama/dinis/security/advisories/new>.
 
-- the version of DINIS (`dinis -version`, or the first lines of the log), and how you installed it
-- the steps that show the problem
-- what an attacker can do with it
+Only you and the maintainer of DINIS can read the report.
+
+Write these items in the report:
+
+- The version of DINIS (`dinis -version`, or the first lines of the log), and the method that you used to install it
+- The steps that show the problem
+- The actions that an attacker can do with it.
 
 Do not send tokens, passwords, or the data of your network.
 
@@ -20,4 +25,11 @@ Only the newest version gets corrections. [CHANGELOG.md](CHANGELOG.md) has the c
 
 ## Known limits
 
-The default settings are for a safe test network: for example, DINIS has no authentication without `DINIS_API_TOKEN`. The [security manual](docs/security.md) and the section [Reverse proxy](docs/installation.md#reverse-proxy) of the installation manual have the settings for other networks, and the limits of these settings, for example of the presets `docker` and `private`. A default or a limit that they or the section [Security](README.md#security) of the README describe is not a vulnerability. A way around one of these settings that they do not describe is one.
+The default settings are for a safe test network. For example, without `DINIS_API_TOKEN`, DINIS has no authentication.
+
+For other networks, refer to these texts:
+
+- The [security manual](docs/security.md)
+- The section [Reverse proxy](docs/installation.md#reverse-proxy) of the installation manual.
+
+They give the settings for other networks, and the limits of these settings (for example, of the presets `docker` and `private`). A default or a limit is not a vulnerability, if these texts or the section [Security](README.md#security) of the README give it. A method that goes around one of these settings is a vulnerability, if these texts do not give the method.
