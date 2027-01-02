@@ -64,7 +64,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 
 - The field `downSince` of a `DOWN` host in the API.
 - A check of the documentation for some rules of ASD-STE100 Simplified Technical English. It operates with `go test ./...`. Refer to [Documentation language](docs/development.md#documentation-language).
-- The fleet history. DINIS saves the number of hosts with each status (`UP`, `DOWN`, `PENDING`) each 5 minutes. It keeps 7 days.
+- The fleet history. DINIS saves the number of hosts with each status (`UP`, `DOWN`, `PENDING`) each 5 minutes. It keeps a maximum of 2016 samples, which are the samples of 7 days.
 - The endpoint `GET /api/fleet/history?window=24h|7d` returns the fleet history. The InfluxDB export is not necessary.
 - The new file `<data>.history.json` contains the fleet history, for example `data/dinis.history.json`. Add it to your backup.
 

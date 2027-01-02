@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -24,11 +25,15 @@ const (
 	maxFleetSamples    = int(fleetHistoryKeep / fleetSampleInterval)
 )
 
-// fleetHistory is the fleet history in memory. The samples are in the order of their time.
+// fleetHistory is the fleet history in memory. The samples are in the order in which DINIS
+// added them, which is not the order of their time after the clock was set back.
 // A change makes a new slice, so a reader can use the old one without the lock.
 type fleetHistory struct {
 	mu      sync.RWMutex
 	samples []store.FleetSample
+	// keepFile: DINIS could not read the history file at the start, and does not write it.
+	// Set before Start only.
+	keepFile bool
 }
 
 func (f *fleetHistory) get() []store.FleetSample {
@@ -43,27 +48,35 @@ func (f *fleetHistory) set(samples []store.FleetSample) {
 	f.samples = samples
 }
 
-// loadFleetHistory reads the history file. A file that DINIS cannot use gives a warning and
-// an empty history, and does not stop the start. The next sample replaces the file.
+// loadFleetHistory reads the history file. A problem with the file gives a warning and an
+// empty history, and does not stop the start. The next sample replaces a file with content
+// that DINIS cannot use. DINIS does not write a file that it could not read (for example one
+// of another user): its content can be good.
 func (c *Coordinator) loadFleetHistory() {
 	samples, err := c.store.LoadFleetHistory()
 	if err != nil {
+		result := "the next sample replaces the file"
+		if !errors.Is(err, store.ErrFleetHistoryContent) {
+			c.fleet.keepFile = true
+			result = "does not write this file. Correct the cause, then start DINIS again"
+		}
 		// The error can have a part of the file: in quotes, and with a maximum length
 		text := err.Error()
 		if len(text) > maxLoggedPathLen {
 			text = text[:maxLoggedPathLen]
 		}
-		log.Printf("[DINIS] Warning: cannot read the fleet history file %s. DINIS starts with an empty fleet history. Cause: %s", strconv.Quote(c.store.FleetHistoryPath()), strconv.Quote(text))
+		log.Printf("[DINIS] Warning: cannot read the fleet history file %s. DINIS starts with an empty fleet history and %s. Cause: %s", strconv.Quote(c.store.FleetHistoryPath()), result, strconv.Quote(text))
 		return
 	}
-	// The file can be from another program
+	// The file can be from another program. DINIS cannot save a time with a year after 9999,
+	// which a time with a zone can have in UTC.
 	samples = slices.DeleteFunc(samples, func(s store.FleetSample) bool {
-		return s.Time.IsZero() || s.Up < 0 || s.Down < 0 || s.Pending < 0
+		year := s.Time.UTC().Year()
+		return s.Time.IsZero() || year < 0 || year > 9999 || s.Up < 0 || s.Down < 0 || s.Pending < 0
 	})
 	for i := range samples {
 		samples[i].Time = samples[i].Time.UTC().Truncate(time.Second)
 	}
-	slices.SortFunc(samples, func(a, b store.FleetSample) int { return a.Time.Compare(b.Time) })
 	c.fleet.set(samples[max(0, len(samples)-maxFleetSamples):])
 }
 
@@ -82,15 +95,22 @@ func (c *Coordinator) fleetLoop() {
 }
 
 // sampleFleet adds the sample of the time now to the fleet history and saves it, if the
-// history has no sample for this part of the clock time. There is no sample while more than
-// 1 % of the hosts are not pinged yet (for example after a restart), and none without
-// hosts. Excluded hosts do not count: DINIS does not ping them. Only one goroutine at a time
-// calls this function.
+// last two samples that DINIS added are not of this part of the clock time. There is no
+// sample while more than 1 % of the hosts are not pinged yet (for example after a restart),
+// and none without hosts. Excluded hosts do not count: DINIS does not ping them. Only one
+// goroutine at a time calls this function.
+//
+// The clock can be wrong, for example on a host without a battery clock before NTP syncs.
+// So the time of a sample removes no other sample: the history loses only the sample that
+// DINIS added first, when it is full. Two samples, not one, stop a clock that two sources
+// set in turn from filling the history.
 func (c *Coordinator) sampleFleet(now time.Time) {
 	now = now.UTC().Truncate(time.Second)
 	samples := c.fleet.get()
-	if n := len(samples); n > 0 && samples[n-1].Time.Truncate(fleetSampleInterval).Equal(now.Truncate(fleetSampleInterval)) {
-		return
+	for _, s := range samples[max(0, len(samples)-2):] {
+		if s.Time.Truncate(fleetSampleInterval).Equal(now.Truncate(fleetSampleInterval)) {
+			return
+		}
 	}
 	summary := c.pinger.GetSummary()
 	hosts := summary.UpCount + summary.DownCount + summary.PendingCount
@@ -98,17 +118,13 @@ func (c *Coordinator) sampleFleet(now time.Time) {
 		return
 	}
 
-	// The samples of the last 7 days before this one. A sample that is later than this one
-	// is from before the clock was set back, and it leaves the history.
-	kept := make([]store.FleetSample, 0, len(samples)+1)
-	for _, s := range samples {
-		if s.Time.After(now.Add(-fleetHistoryKeep)) && s.Time.Before(now) {
-			kept = append(kept, s)
-		}
-	}
-	kept = append(kept, store.FleetSample{Time: now, Up: summary.UpCount, Down: summary.DownCount, Pending: summary.PendingCount})
+	// A new slice, because of the readers
+	kept := append(slices.Clip(samples), store.FleetSample{Time: now, Up: summary.UpCount, Down: summary.DownCount, Pending: summary.PendingCount})
 	kept = kept[max(0, len(kept)-maxFleetSamples):]
 	c.fleet.set(kept)
+	if c.fleet.keepFile {
+		return
+	}
 
 	// After a save that failed, the history stays in memory, and the next save writes it
 	if err := c.store.SaveFleetHistory(kept); err != nil {
@@ -116,7 +132,8 @@ func (c *Coordinator) sampleFleet(now time.Time) {
 	}
 }
 
-// fleetSamples returns the samples of the time window before now. The result is not nil.
+// fleetSamples returns the samples of the time window before now, in the order of their
+// time. The result is not nil.
 func (c *Coordinator) fleetSamples(now time.Time, window time.Duration) []store.FleetSample {
 	res := []store.FleetSample{}
 	for _, s := range c.fleet.get() {
@@ -124,6 +141,7 @@ func (c *Coordinator) fleetSamples(now time.Time, window time.Duration) []store.
 			res = append(res, s)
 		}
 	}
+	slices.SortStableFunc(res, func(a, b store.FleetSample) int { return a.Time.Compare(b.Time) })
 	return res
 }
 

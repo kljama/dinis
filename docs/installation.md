@@ -313,7 +313,7 @@ Make a backup before each update. These are the parts:
 
 The commands make a new directory in `dinis-backup/`, with the date and the time in its name. You can use them while DINIS operates. If there is a directory of that second, the commands stop and copy no files. They do not copy `.env` and the certificate files. Save a copy of these files too.
 
-For the Compose stack, enter this command in the directory of DINIS. The copy contains `dinis.json`, `dinis.state.json`, and `dinis.history.json`.
+For the Compose stack, enter this command in the directory of DINIS. The copy contains `dinis.json` and `dinis.state.json`. After the first fleet sample, it also contains `dinis.history.json`.
 
 ```bash
 D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" && docker compose cp dinis:/data/. "$D/"
@@ -329,7 +329,7 @@ The file `data/dinis.history.json` is there only after the first fleet sample. I
 
 ### Restore the data directory
 
-**CAUTION:** Stop DINIS before you copy. DINIS keeps its data in memory and writes its files again. Thus, it can replace the files that you copied. The copied files can also have a different user as their owner. DINIS then does not start again (`permission denied`). If you copied into a DINIS that operates, do all steps to restore the data again.
+**CAUTION:** Stop DINIS before you copy. DINIS keeps its data in memory and writes its files again. Thus, it can replace the files that you copied. The copied files can also have a different user as their owner. Then it is possible that DINIS does not start again (`permission denied`), or that it cannot read the [fleet history file](how-it-works.md#fleet-history-file). If you copied into a DINIS that operates, do all steps to restore the data again.
 
 **CAUTION:** When you restore, you replace the data of DINIS. To keep that data too, make a backup of it first.
 
@@ -357,7 +357,11 @@ For the standalone binary:
    mkdir -p data && cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/ && { [ ! -f dinis-backup/<date-time>/dinis.history.json ] || cp dinis-backup/<date-time>/dinis.history.json data/; }
    ```
    If the backup has no `dinis.history.json`, DINIS keeps the fleet history that it has. If you use a different `-data` value, copy the three files into the directory of the data file. Before you copy, make sure that this directory is there. If it is not there, make it.
-3. Start DINIS.
+3. If a different user (for example, `root`) copied the files, change the owner of the directory and the files. Replace `<user>` with the user of DINIS:
+   ```bash
+   chown <user> data data/dinis*
+   ```
+4. Start DINIS.
 
 The latency history in memory is not part of the backup.
 

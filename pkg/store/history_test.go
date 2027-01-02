@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,6 +49,23 @@ func TestFleetHistoryFileHasMode0600(t *testing.T) {
 	got, err := s.LoadFleetHistory()
 	if err != nil || len(got) != 1 || got[0] != want[0] {
 		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// DINIS reads a history file of a maximum of 1 MiB.
+func TestFleetHistoryReadLimit(t *testing.T) {
+	s := &Store{filePath: filepath.Join(t.TempDir(), "dinis.json")}
+	content := `{"samples":[{"up":1}]}`
+	content += strings.Repeat(" ", 1<<20-len(content))
+	for size, want := range map[int]int{1 << 20: 1, 1<<20 + 1: 0} {
+		raw := content + strings.Repeat(" ", size-len(content))
+		if err := os.WriteFile(s.FleetHistoryPath(), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.LoadFleetHistory()
+		if len(got) != want || (err == nil) != (want == 1) {
+			t.Errorf("%d bytes: %d samples, %v", size, len(got), err)
+		}
 	}
 }
 

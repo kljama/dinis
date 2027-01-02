@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -182,7 +184,9 @@ func TestFleetSampleComesWhenTheHostsArePinged(t *testing.T) {
 	expectSamples(t, storedSamples(t, dataPath), sample(fleetNow.Add(10*time.Second), 3, 0, 0))
 }
 
-func TestFleetHistoryKeepsSevenDays(t *testing.T) {
+// The answer has the samples of the last 7 days. The file keeps older ones until it is
+// full, because DINIS does not know if the clock is correct.
+func TestFleetHistoryGivesSevenDays(t *testing.T) {
 	dataPath := noTargetsDir(t)
 	week := 7 * 24 * time.Hour
 	old := []store.FleetSample{
@@ -197,7 +201,9 @@ func TestFleetHistoryKeepsSevenDays(t *testing.T) {
 
 	coord.sampleFleet(fleetNow)
 
-	expectSamples(t, storedSamples(t, dataPath), old[2], old[3], sample(fleetNow, 5, 0, 0))
+	now := sample(fleetNow, 5, 0, 0)
+	expectSamples(t, storedSamples(t, dataPath), old[0], old[1], old[2], old[3], now)
+	expectSamples(t, coord.fleetSamples(fleetNow, week), old[2], old[3], now)
 }
 
 // A file can have more samples than 7 days, for example one from another program.
@@ -222,17 +228,105 @@ func TestFleetHistoryHasAtMost2016Samples(t *testing.T) {
 	}
 }
 
-// After the clock was set back, the samples of the future leave the history. The history
-// stays in the order of the time.
-func TestFleetHistoryAfterTheClockWasSetBack(t *testing.T) {
-	dataPath := noTargetsDir(t)
-	writeHistory(t, dataPath, sample(fleetNow.Add(-time.Hour), 1, 0, 0), sample(fleetNow.Add(time.Hour), 2, 0, 0))
-	_, coord, _ := startOn(t, dataPath)
-	setFleet(coord, 5, 0, 0, 0)
+// fullHistory returns 2016 samples, one for each 5 minutes before fleetNow.
+func fullHistory() []store.FleetSample {
+	var all []store.FleetSample
+	for i := range 2016 {
+		all = append(all, sample(fleetNow.Add(time.Duration(i-2016)*5*time.Minute), i, 0, 0))
+	}
+	return all
+}
 
+// A host without a battery clock can take a sample before it has the correct time. That
+// sample must cost no more than a usual one: the place of the oldest sample.
+func TestFleetHistoryWithAClockAt1970(t *testing.T) {
+	dataPath := noTargetsDir(t)
+	old := fullHistory()
+	writeHistory(t, dataPath, old...)
+	_, coord, stop := startOn(t, dataPath)
+	setFleet(coord, 5, 0, 0, 0)
+	epoch := sample(time.Date(1970, 1, 1, 0, 1, 0, 0, time.UTC), 5, 0, 0)
+
+	coord.sampleFleet(epoch.Time)
+
+	expectSamples(t, storedSamples(t, dataPath), append(slices.Clone(old[1:]), epoch)...)
+	// While the clock is wrong, the samples of the future are not in the answer
+	expectSamples(t, coord.fleetSamples(epoch.Time, 7*24*time.Hour), epoch)
+
+	// After a restart with the correct clock, the sample of 1970 is still the newest one of
+	// the file: the next sample replaces the oldest one, not the one of 1970
+	stop()
+	_, coord, _ = startOn(t, dataPath)
+	setFleet(coord, 6, 0, 0, 0)
 	coord.sampleFleet(fleetNow)
 
-	expectSamples(t, storedSamples(t, dataPath), sample(fleetNow.Add(-time.Hour), 1, 0, 0), sample(fleetNow, 5, 0, 0))
+	now := sample(fleetNow, 6, 0, 0)
+	expectSamples(t, storedSamples(t, dataPath), append(slices.Clone(old[2:]), epoch, now)...)
+	// old[1] is not there, and old[0] to old[1] are more than 7 days before fleetNow
+	expectSamples(t, coord.fleetSamples(fleetNow, 7*24*time.Hour), append(slices.Clone(old[2:]), now)...)
+}
+
+// A clock that goes back 2 hours and then forward again removes no sample. The file has the
+// samples in the sequence in which DINIS added them, the answer in the sequence of time.
+func TestFleetHistoryWhenTheClockGoesBackAndForward(t *testing.T) {
+	dataPath := noTargetsDir(t)
+	var old []store.FleetSample
+	for i := range 36 { // the 3 hours before fleetNow
+		old = append(old, sample(fleetNow.Add(time.Duration(i-36)*5*time.Minute+time.Second), i, 0, 0))
+	}
+	writeHistory(t, dataPath, old...)
+	_, coord, _ := startOn(t, dataPath)
+	setFleet(coord, 100, 0, 0, 0)
+	back1 := sample(fleetNow.Add(-2*time.Hour+2*time.Second), 100, 0, 0)
+	back2 := sample(fleetNow.Add(-2*time.Hour+5*time.Minute+2*time.Second), 100, 0, 0)
+
+	coord.sampleFleet(back1.Time)
+	coord.sampleFleet(back2.Time)
+
+	expectSamples(t, storedSamples(t, dataPath), append(slices.Clone(old), back1, back2)...)
+	// old[12] is at -2 h + 1 s, old[13] at -1 h 55 min + 1 s
+	expectSamples(t, coord.fleetSamples(back2.Time, 24*time.Hour),
+		append(slices.Clone(old[:13]), back1, old[13], back2)...)
+
+	forward := sample(fleetNow.Add(15*time.Minute), 100, 0, 0)
+	coord.sampleFleet(forward.Time)
+
+	expectSamples(t, storedSamples(t, dataPath), append(slices.Clone(old), back1, back2, forward)...)
+	want := append(slices.Clone(old[:13]), back1, old[13], back2)
+	want = append(append(want, old[14:]...), forward)
+	expectSamples(t, coord.fleetSamples(forward.Time, 24*time.Hour), want...)
+}
+
+// A clock that is far ahead for a short time removes no more than one sample for each of
+// its own samples.
+func TestFleetHistoryAfterAClockThatWasAhead(t *testing.T) {
+	dataPath := noTargetsDir(t)
+	old := fullHistory()
+	writeHistory(t, dataPath, old...)
+	_, coord, _ := startOn(t, dataPath)
+	setFleet(coord, 5, 0, 0, 0)
+	ahead := sample(time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC), 5, 0, 0)
+
+	coord.sampleFleet(ahead.Time)
+	coord.sampleFleet(fleetNow)
+
+	expectSamples(t, storedSamples(t, dataPath), append(slices.Clone(old[2:]), ahead, sample(fleetNow, 5, 0, 0))...)
+}
+
+// Two time sources that set the clock in turn must not fill the file: one sample for each
+// 5 minutes of each of the two times.
+func TestFleetHistoryWithAClockThatChangesAllTheTime(t *testing.T) {
+	dataPath := noTargetsDir(t)
+	_, coord, _ := startOn(t, dataPath)
+	setFleet(coord, 5, 0, 0, 0)
+	other := fleetNow.Add(-2 * time.Hour)
+
+	for i := range 10 {
+		coord.sampleFleet(fleetNow.Add(time.Duration(i) * 10 * time.Second))
+		coord.sampleFleet(other.Add(time.Duration(i) * 10 * time.Second))
+	}
+
+	expectSamples(t, storedSamples(t, dataPath), sample(fleetNow, 5, 0, 0), sample(other, 5, 0, 0))
 }
 
 func TestFleetHistorySurvivesARestart(t *testing.T) {
@@ -275,10 +369,16 @@ func TestFleetHistoryFileWithWrongEntries(t *testing.T) {
 	expectSamples(t, coord.fleetSamples(at, 24*time.Hour),
 		sample(at.Add(-10*time.Minute), 1, 0, 0), sample(at.Add(-5*time.Minute), 2, 0, 0))
 
-	// The times are whole seconds in UTC, also if the file has them in another form
-	writeTestFile(t, fleetPath(dataPath), `{"samples":[{"time":"2027-01-10T13:00:00.5+01:00","up":1}]}`)
-	_, coord, _ = startOn(t, noTargetsWith(t, fleetPath(dataPath)))
+	// The times are whole seconds in UTC, also if the file has them in another form. A year
+	// after 9999 in UTC cannot be saved.
+	writeTestFile(t, fleetPath(dataPath), `{"samples":[{"time":"2027-01-10T13:00:00.5+01:00","up":1},
+		{"time":"9999-12-31T23:00:00-05:00","up":2}]}`)
+	dataPath = noTargetsWith(t, fleetPath(dataPath))
+	_, coord, _ = startOn(t, dataPath)
 	expectSamples(t, coord.fleetSamples(at, 24*time.Hour), sample(at, 1, 0, 0))
+	setFleet(coord, 3, 0, 0, 0)
+	coord.sampleFleet(at.Add(5 * time.Minute))
+	expectSamples(t, storedSamples(t, dataPath), sample(at, 1, 0, 0), sample(at.Add(5*time.Minute), 3, 0, 0))
 }
 
 func TestFleetHistoryEndpoint(t *testing.T) {
@@ -380,8 +480,69 @@ func TestFleetHistoryHasTheFiltersOfTheAPI(t *testing.T) {
 	}
 }
 
-// A history file that DINIS cannot use does not stop the start: DINIS writes one warning,
-// starts with an empty history, and the next sample replaces the file.
+// DINIS does not replace a history file that it cannot read, for example one of another
+// user after a restore. It writes one warning, and the history stays in memory.
+func TestHistoryFileThatDINISCannotReadStays(t *testing.T) {
+	const content = `{"samples":[{"time":"2027-01-10T11:00:00Z","up":7}]}`
+	for name, make := range map[string]func(path string) error{
+		"no permission": func(p string) error {
+			if err := os.WriteFile(p, []byte(content), 0600); err != nil {
+				return err
+			}
+			return os.Chmod(p, 0)
+		},
+		"a directory":      func(p string) error { return os.Mkdir(p, 0700) },
+		"a named pipe":     func(p string) error { return syscall.Mkfifo(p, 0600) },
+		"a link to itself": func(p string) error { return os.Symlink(p, p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataPath := noTargetsDir(t)
+			if err := make(fleetPath(dataPath)); err != nil {
+				t.Fatal(err)
+			}
+			if name == "no permission" {
+				if f, err := os.Open(fleetPath(dataPath)); err == nil {
+					f.Close()
+					t.Skip("this user can read a file without permission bits")
+				}
+			}
+			before, err := os.Lstat(fleetPath(dataPath))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := captureLog(t)
+
+			_, coord, stop := startOn(t, dataPath)
+			setFleet(coord, 1, 0, 0, 0)
+			coord.sampleFleet(fleetNow)
+			coord.sampleFleet(fleetNow.Add(5 * time.Minute))
+			expectSamples(t, coord.fleetSamples(fleetNow.Add(5*time.Minute), 24*time.Hour),
+				sample(fleetNow, 1, 0, 0), sample(fleetNow.Add(5*time.Minute), 1, 0, 0))
+			stop()
+
+			after, err := os.Lstat(fleetPath(dataPath))
+			if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
+				t.Errorf("the file changed: %v, %v", after, err)
+			}
+			if name == "no permission" {
+				if err := os.Chmod(fleetPath(dataPath), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if raw, err := os.ReadFile(fleetPath(dataPath)); err != nil || string(raw) != content {
+					t.Errorf("content %s, %v", raw, err)
+				}
+			}
+			text := out.String()
+			if strings.Count(text, "Warning: cannot read the fleet history file") != 1 ||
+				!strings.Contains(text, "does not write this file") || strings.Contains(text, "Error saving") {
+				t.Errorf("log: %q", text)
+			}
+		})
+	}
+}
+
+// A history file with content that DINIS cannot use does not stop the start: DINIS writes
+// one warning, starts with an empty history, and the next sample replaces the file.
 func TestHistoryFileThatDINISCannotUse(t *testing.T) {
 	long := strings.Repeat("9", 100000)
 	for name, make := range map[string]func(path string) error{
@@ -395,8 +556,6 @@ func TestHistoryFileThatDINISCannotUse(t *testing.T) {
 		"too large": func(p string) error {
 			return os.WriteFile(p, []byte(`{"samples":[]}`+strings.Repeat(" ", 1<<20)), 0600)
 		},
-		"a named pipe":     func(p string) error { return syscall.Mkfifo(p, 0600) },
-		"a link to itself": func(p string) error { return os.Symlink(p, p) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			dataPath := noTargetsDir(t)
@@ -471,6 +630,57 @@ func TestFleetHistoryThatCannotBeSaved(t *testing.T) {
 	}
 	coord.sampleFleet(fleetNow.Add(5 * time.Minute))
 	expectSamples(t, storedSamples(t, dataPath), sample(fleetNow, 1, 0, 0), sample(fleetNow.Add(5*time.Minute), 1, 0, 0))
+}
+
+// DINIS writes one line for the first save that fails, and it counts the next ones. The
+// count gets its line when DINIS stops, not only after a minute.
+func TestStopWritesTheCountOfFleetSaveErrors(t *testing.T) {
+	dataPath := noTargetsDir(t)
+	_, coord, stop := startOn(t, dataPath)
+	setFleet(coord, 1, 0, 0, 0)
+	out := captureLog(t)
+	if err := os.Mkdir(fleetPath(dataPath)+".tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
+	coord.sampleFleet(fleetNow)
+	coord.sampleFleet(fleetNow.Add(5 * time.Minute))
+
+	stop()
+
+	if want := "1 more error(s) of this kind in the last minute. The last one: Error saving the fleet history"; !strings.Contains(out.String(), want) {
+		t.Errorf("log: %q", out.String())
+	}
+}
+
+// Stop waits until the loop of the fleet history has ended, so a save is complete when the
+// process ends.
+func TestStopWaitsForTheFleetLoop(t *testing.T) {
+	captureLog(t)
+	_, coord, stop := startOn(t, noTargetsDir(t))
+	coord.fleetCheckEvery = time.Millisecond
+	// The loop stops at this lock when it reads the history
+	coord.fleet.mu.Lock()
+	unlock := sync.OnceFunc(coord.fleet.mu.Unlock)
+	defer unlock()
+	coord.Start()
+	time.Sleep(100 * time.Millisecond)
+
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("Stop did not wait for the loop of the fleet history")
+	case <-time.After(500 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-stopped:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Stop did not return")
+	}
 }
 
 // A DINIS that runs saves a sample by itself. The only target is an address of this system.

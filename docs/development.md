@@ -115,7 +115,7 @@ Use these technical nouns (rule 1.5) for these things. Use only one term for eac
 | status | The value `UP`, `DOWN`, `PENDING`, or `EXCLUDED` of a host. |
 | outage | The time during which a host is `DOWN`. |
 | data file, state file, fleet history file, alert file, lock file | The files of DINIS in the data directory. |
-| fleet history | The number of hosts for each status over time. |
+| fleet history | The number of hosts for each status at different times. |
 | fleet sample | One entry of the fleet history. |
 | settings | The runtime values that `/api/settings` gives. |
 | configuration | The CIDRs, the exclusion rules, and the settings. |

@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -33,6 +34,10 @@ func (s *Store) FleetHistoryPath() string {
 	return strings.TrimSuffix(s.filePath, filepath.Ext(s.filePath)) + ".history.json"
 }
 
+// ErrFleetHistoryContent marks an error of LoadFleetHistory about the content: DINIS read
+// the file, but it cannot use it. Each other error says that DINIS did not read the file.
+var ErrFleetHistoryContent = errors.New("content that DINIS cannot use")
+
 // LoadFleetHistory returns the samples of the history file, as they are in the file. It
 // returns nothing if there is no file. The text of an error can have a part of the content
 // of the file: quote it before you write it to the log.
@@ -60,11 +65,11 @@ func (s *Store) LoadFleetHistory() ([]FleetSample, error) {
 		return nil, err
 	}
 	if len(raw) > maxFleetHistoryBytes {
-		return nil, fmt.Errorf("the file is larger than %d bytes", maxFleetHistoryBytes)
+		return nil, fmt.Errorf("%w: the file is larger than %d bytes", ErrFleetHistoryContent, maxFleetHistoryBytes)
 	}
 	var history fleetHistory
 	if err := json.Unmarshal(raw, &history); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrFleetHistoryContent, err)
 	}
 	return history.Samples, nil
 }
