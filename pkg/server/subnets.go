@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -134,7 +135,8 @@ func compareWorstSubnets(a, b *subnetRow) int {
 		compareSubnetNames(a, b))
 }
 
-// handleSubnets answers GET /api/subnets?search=&down=true&sort=worst|name|range&page=&limit=.
+// handleSubnets answers
+// GET /api/subnets?search=&down=true&minDown=&minDownPercent=&sort=worst|name|range&page=&limit=.
 func (s *Server) handleSubnets(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -155,6 +157,20 @@ func (s *Server) handleSubnets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "The query parameter down must be true or false")
 		return
 	}
+	// 0: no filter
+	minDown, ok := queryNumber(w, query, "minDown", 0)
+	if !ok {
+		return
+	}
+	minPercent := 0
+	if value := query.Get("minDownPercent"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 100 {
+			writeError(w, http.StatusBadRequest, "The query parameter minDownPercent must be a whole number from 1 to 100")
+			return
+		}
+		minPercent = n
+	}
 	compare, ok := map[string]func(a, b *subnetRow) int{
 		"": compareWorstSubnets, "worst": compareWorstSubnets, "name": compareSubnetNames, "range": compareSubnetRanges,
 	}[query.Get("sort")]
@@ -169,6 +185,14 @@ func (s *Server) handleSubnets(w http.ResponseWriter, r *http.Request) {
 	for i := range all {
 		row := &all[i]
 		if down == "true" && row.Down == 0 {
+			continue
+		}
+		if row.Down < minDown {
+			continue
+		}
+		// down / (up + down) against minPercent / 100, without a division. Without UP and
+		// DOWN hosts, the percentage is 0.
+		if minPercent > 0 && int64(row.Down)*100 < int64(minPercent)*int64(max(1, row.Up+row.Down)) {
 			continue
 		}
 		if search != "" && !strings.Contains(row.lowerName, search) && !strings.Contains(row.Range, search) {

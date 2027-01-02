@@ -167,14 +167,18 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 |---|---|
 | `search` | The text to find in the name or in the range. Capital letters and small letters are equal. |
 | `down` | `true` shows only the subnets with `DOWN` hosts. `false` (default) shows all subnets. |
+| `minDown` | A whole number of 1 or more. DINIS shows only the subnets with this number of `DOWN` hosts or more. |
+| `minDownPercent` | A whole number from 1 to 100. DINIS shows only the subnets with this percentage of `DOWN` hosts or more. |
 | `sort` | `worst` (default), `name` or `range`. |
 | `page` | The page number. The first page is 1. The default is 1. |
 | `limit` | The number of subnets on each page. The default is 25. The maximum is 500. |
 
 - `worst` puts the subnet with the highest percentage of `DOWN` hosts first. The percentage is `down / (up + down)`. If a subnet has no `UP` hosts and no `DOWN` hosts, its percentage is 0 %. If the percentages are equal, the subnet with more `DOWN` hosts comes first.
+- `minDownPercent` uses the same percentage. If you send `minDown` and `minDownPercent`, a subnet must agree with each of them. `total` and `totalPages` are for the subnets that agree with all parameters.
+- The overview of the dashboard uses `?minDown=3&minDownPercent=10&sort=worst&limit=5`.
 - `name` sorts by the name. For a subnet without a name, DINIS uses the range.
 - `range` sorts by the address. If two ranges have the same address, the larger range comes first.
-- If `down` or `sort` has no value, DINIS uses the default. For each other value that is not in the table, DINIS returns `400`.
+- If `down`, `minDown`, `minDownPercent`, or `sort` has no value, DINIS uses the default. By default, `minDown` and `minDownPercent` remove no subnet. For each other value that is not in the table, DINIS returns `400`.
 - The parameters `page` and `limit` accept the same values as in `/api/hosts`.
 - DINIS counts a host in one subnet only: the subnet of the field `cidr` of the host. This is usually the smallest enabled CIDR that contains the host.
 - A disabled CIDR is also in the list. A host that is not in a configured CIDR is not in a count. An example is a promoted host without its range.
