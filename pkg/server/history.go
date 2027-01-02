@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -77,6 +78,10 @@ type cachedRetention struct {
 	expires time.Time
 	period  time.Duration // 0: no retention period
 	found   bool          // InfluxDB gave the period of the database
+
+	// For knownHistoryWindow, which does not wait for mu while DINIS reads the period
+	window  atomic.Int64 // the longest window of the last read, 0: no read yet
+	reading atomic.Bool  // knownHistoryWindow started a read
 }
 
 // databaseRetention returns the retention period that the database has. This can be a
@@ -96,15 +101,21 @@ func (c *Coordinator) databaseRetention() (time.Duration, bool) {
 		// the token cannot read this table, and DINIS uses the configuration.
 		r.found = r.found && err == nil
 		r.expires = time.Now().Add(retentionCacheTTL)
+		r.window.Store(int64(c.windowOfRetention(r.period, r.found)))
 	}
 	return r.period, r.found
 }
 
-// maxHistoryWindow is the longest window that DINIS asks InfluxDB for: the retention period
-// of the database. If DINIS cannot read it, the period of the configuration applies. With no
-// period in the two, the maximum is 365 days.
+// maxHistoryWindow is the longest window that DINIS asks InfluxDB for (windowOfRetention).
+// It reads the retention period of the database if the last read is a minute old.
 func (c *Coordinator) maxHistoryWindow() time.Duration {
-	if period, found := c.databaseRetention(); found {
+	return c.windowOfRetention(c.databaseRetention())
+}
+
+// windowOfRetention is the retention period of the database. If DINIS cannot read it, the
+// period of the configuration applies. With no period in the two, the maximum is 365 days.
+func (c *Coordinator) windowOfRetention(period time.Duration, found bool) time.Duration {
+	if found {
 		if period <= 0 {
 			return unlimitedHistoryWindow
 		}
@@ -115,6 +126,33 @@ func (c *Coordinator) maxHistoryWindow() time.Duration {
 	}
 	// The limit of 100 years keeps the result in the range of a duration
 	return time.Duration(min(c.retentionDays, 36500)) * 24 * time.Hour
+}
+
+// memoryHistoryWindow is the longest history window without InfluxDB: the hour rollups that
+// DINIS keeps in memory.
+const memoryHistoryWindow = timeseries.HourRollupRetention * time.Hour
+
+// knownHistoryWindow is the longest history window of a host, for the summary. It never
+// waits for InfluxDB. If the last read of the retention period is a minute old, it starts a
+// new read and returns the window of the last one. Before the first read is complete, it
+// returns 0.
+func (c *Coordinator) knownHistoryWindow() time.Duration {
+	if c.influxQuery == nil {
+		return memoryHistoryWindow
+	}
+	r := &c.retention
+	// The lock is not free while a read is in progress
+	if r.mu.TryLock() {
+		old := !time.Now().Before(r.expires)
+		r.mu.Unlock()
+		if old && r.reading.CompareAndSwap(false, true) {
+			go func() {
+				defer r.reading.Store(false)
+				c.databaseRetention()
+			}()
+		}
+	}
+	return time.Duration(r.window.Load())
 }
 
 // influxHistory returns the history of a host from InfluxDB. The answer comes from the cache,

@@ -32,9 +32,11 @@ Most of them operate with 1,000 and with 10,000 entries.
 - The UP and DOWN hosts have a full latency history. The EXCLUDED hosts have no latency
   history.
 - The benchmarks in `pkg/server/bench_subnets_test.go` are different: their hosts have no
-  latency history. They operate with 10,000 and with 100,000 hosts. They measure the count,
-  the search, and the sort of many hosts. Their results do not include the time and the
-  memory of the latency history.
+  latency history. They operate with 10,000 and with 100,000 hosts.
+  `BenchmarkMatrixOfLargeSubnetJSON` is different: it operates with 10,000 and with 65,000 hosts
+  in one /16 subnet. These benchmarks measure how DINIS counts hosts, finds text in their
+  fields, and sorts them, and how it makes the heatmap of one subnet. Their results do not include
+  the time and the memory of the latency history.
 - For an outage, there are benchmarks of probe failures and of a host that goes DOWN and
   comes back. The benchmark of the target list operates with DOWN hosts.
 - No benchmark sends a packet to a different computer. It is not necessary to start a benchmark
