@@ -385,6 +385,18 @@ jobs:
         working-directory: test/ui
         run: npm test
 
+      # The result must not change with the language or the time zone of the computer.
+      # Node.js reads them from these variables. The first command makes sure that it does.
+      - name: Run the Dashboard Tests with a German Locale
+        working-directory: test/ui
+        env:
+          LANG: de_DE.UTF-8
+          LC_ALL: de_DE.UTF-8
+          TZ: Pacific/Auckland
+        run: |
+          test "$(node -p '(1.5).toLocaleString()')" = "1,5"
+          npm test
+
   e2e:
     name: E2E Integration Test
     runs-on: ubuntu-latest
