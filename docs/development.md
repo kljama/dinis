@@ -115,7 +115,9 @@ Use these technical nouns (rule 1.5) for these things. Use only one term for eac
 | sweep | A discovery sweep: one probe run through the addresses of the targets. |
 | status | The value `UP`, `DOWN`, `PENDING`, or `EXCLUDED` of a host. |
 | outage | The time during which a host is `DOWN`. |
-| data file, state file, alert file, lock file | The files of DINIS in the data directory. |
+| data file, state file, fleet history file, alert file, lock file | The files of DINIS in the data directory. |
+| fleet history | The number of hosts for each status at different times. |
+| fleet sample | One entry of the fleet history. |
 | settings | The runtime values that `/api/settings` gives. |
 | configuration | The CIDRs, the exclusion rules, and the settings. |
 | exclusion rule | An address or a range to which DINIS sends no probes. |
@@ -163,7 +165,7 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
 ├── docker/
 │   ├── influxdb3/        # Start script of the InfluxDB service. It sets the limits for the retention period.
 │   └── nginx/            # Configuration of the Nginx reverse proxy. certs/ holds tls.crt and tls.key.
-├── data/                 # Default directory for the data file and the state file
+├── data/                 # Default directory for the data file, the state file, and the fleet history file
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
 ├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits). doccheck/ checks the links of the Markdown files. stecheck/ checks them for some rules of ASD-STE100.
 ├── docs/                 # The manuals. adr/ has the decisions about the project, with their reasons.
@@ -175,6 +177,6 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
     ├── pinger/           # ICMP sockets, probe engine, probe schedule for each host, UP and DOWN status
     ├── server/           # Coordinator for the engine, the discovery, and the storage. REST API, SSE, health check, metrics, CSV and configuration file.
     │   └── web_dist/     # Built-in web dashboard. fonts/ has the fonts Inter and JetBrains Mono with their licenses (SIL Open Font License 1.1).
-    ├── store/            # Data file and state file with atomic writes, lock for one process
+    ├── store/            # Data file, state file, and fleet history file with atomic writes, lock for one process
     └── timeseries/       # Latency history in memory, rollups, outlier detection
 ```

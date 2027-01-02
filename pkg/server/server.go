@@ -124,6 +124,11 @@ type Coordinator struct {
 	histSlots     chan struct{}           // one value for each query that runs
 	histWait      time.Duration           // historyQueryWait; shorter in tests
 
+	// The fleet history (see fleet.go)
+	fleet           fleetHistory
+	fleetCheckEvery time.Duration // fleetCheckInterval; a test sets a shorter time before Start
+	fleetSaveErrors repeatedError
+
 	startedAt time.Time
 }
 
@@ -166,6 +171,7 @@ func NewCoordinator(st *store.Store) *Coordinator {
 		discoveryStatus: DiscoveryStatus{
 			IntervalMin: settings.DiscoveryIntervalMin,
 		},
+		fleetCheckEvery: fleetCheckInterval,
 	}
 
 	p.OnStateChange = c.handleEngineStateChange
@@ -181,6 +187,7 @@ func NewCoordinator(st *store.Store) *Coordinator {
 	}
 	// With no state file, write it now: DINIS reads the alert file of 1.x one time only
 	c.saveDownState()
+	c.loadFleetHistory()
 
 	return c
 }
@@ -224,7 +231,11 @@ func (c *Coordinator) Start() {
 	logHistoryMemory(c.store.GetSettings().MaxMetricHosts, c.pinger.GetTimeseriesStore().Stats().HourHistory)
 	logProbeMode(c.pinger.ProbeMode())
 	c.pinger.Start()
-	c.wg.Add(4)
+	c.wg.Add(5)
+	go func() {
+		defer c.wg.Done()
+		c.fleetLoop()
+	}()
 	go func() {
 		defer c.wg.Done()
 		c.lastReplyLoop()
@@ -268,6 +279,7 @@ func (c *Coordinator) Stop() {
 		c.requestSaveErrors.flush()
 		c.stateSaveErrors.flush()
 		c.historyErrors.flush()
+		c.fleetSaveErrors.flush()
 		c.CloseStreams()
 	})
 }
@@ -1946,6 +1958,7 @@ func (s *Server) routes() {
 
 	// Summary & Stats
 	s.mux.HandleFunc("/api/summary", s.handleGetSummary)
+	s.mux.HandleFunc("/api/fleet/history", s.handleFleetHistory)
 
 	// Hosts
 	s.mux.HandleFunc("/api/hosts", s.largeRequest(s.handleHosts))
