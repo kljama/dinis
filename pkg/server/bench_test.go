@@ -268,9 +268,14 @@ func (d *discardResponse) Write(p []byte) (int, error) {
 // run to the next. So there is no collection while the benchmark runs (up to a limit of
 // the memory): ns/op does not have the time of the collections.
 func benchRequest(b *testing.B, url string, handler func(*Server) http.HandlerFunc) {
-	for _, n := range benchSizes {
+	benchRequestOn(b, benchSizes, func(b *testing.B, n int) *Coordinator { return benchCoordinator(b, n) }, url, handler)
+}
+
+// benchRequestOn is benchRequest with these numbers of hosts and this fixture.
+func benchRequestOn(b *testing.B, sizes []int, fixture func(*testing.B, int) *Coordinator, url string, handler func(*Server) http.HandlerFunc) {
+	for _, n := range sizes {
 		b.Run(fmt.Sprintf("hosts=%d", n), func(b *testing.B) {
-			c := benchCoordinator(b, n)
+			c := fixture(b, n)
 			h := handler(NewServer(c, ""))
 			req := httptest.NewRequest(http.MethodGet, url, nil)
 			request := func() {
