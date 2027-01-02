@@ -11,7 +11,7 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 ### Before you update
 
 - **The default retention period is 7 days. It was 60 days.** This is applicable only to a new database. Refer to [the decision record](docs/adr/0003-retention-7-days.md).
-- **Without a value, DINIS does not change a database that is there.** This is the condition: `INFLUXDB3_RETENTION_DAYS` is not set or is empty, and `-influxdb-retention-days` is not on the command line. Previous versions then set 60 days at each start. With this version, the database keeps the period that it has. If it has no period, it continues to have none, and InfluxDB keeps all data. The log then says how to set a period.
+- **Without a value, DINIS does not change a database that is there.** This is the condition: `INFLUXDB3_RETENTION_DAYS` is not set or is empty, and `-influxdb-retention-days` is not on the command line. Previous versions then set 60 days at each start. With this version, the database keeps the period that it has. If it has no period, it continues to have none, and InfluxDB keeps all data. The log then tells you how to set a period.
 - **With a value, there is no change.** DINIS sets it also on a database that is there. A `.env` from the previous `.env.example` has `INFLUXDB3_RETENTION_DAYS=60`, thus your database keeps 60 days.
 - **CAUTION:** Before you replace your `.env` with the new `.env.example`, change `INFLUXDB3_RETENTION_DAYS=7` to your value. With `7`, InfluxDB deletes all data from before the last 7 days.
 - **Docker Compose:** update `docker-compose.yml` together with DINIS. The previous file gives `60` to the two services if `.env` has no value. Thus, DINIS then sets 60 days, and a new database also gets 60 days.
