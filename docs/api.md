@@ -107,6 +107,7 @@ curl -N http://localhost:8080/api/stream
 | `GET` | `/health`, `/api/health` | Health check. It does not use authentication. It returns `200` for the status `ok` or `degraded`, and `503` for `fail`. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/metrics` | Metrics in the Prometheus text format. If you set a token, the request must contain it. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
+| `GET` | `/api/fleet/history` | Returns the fleet history: the number of hosts with each status at different times (`?window=24h` or `7d`). Refer to [Fleet history](#fleet-history). |
 | `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, send it in a header, or add a ticket with `?ticket=`. Refer to [Event stream](#event-stream-sse). |
 | `POST` | `/api/stream/ticket` | Gives a ticket for one stream connection. You can use the ticket for 30 seconds. The request must contain the API token header. |
 | `GET` | `/api/cidrs` | Returns the configured CIDRs. |
@@ -195,6 +196,35 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`, `downsince-desc`, `downsince-asc`. The default is `ip-asc`. `downsince-desc` puts the newest outage first. Hosts without `downSince` come last. |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the list of the last latency values only to the hosts on the page. |
 
+### Fleet history
+
+DINIS saves one fleet sample each 5 minutes. A sample has the number of hosts for each status at one time. The response has the samples of a maximum of the last 7 days. The InfluxDB export is not necessary.
+
+The `window` parameter is `24h` or `7d`. Without the parameter, DINIS uses `24h`. For each other value, DINIS returns `400`. This is also applicable to an empty value and to two values. This parameter is not a Go duration: DINIS does not accept `168h`.
+
+```bash
+curl "http://localhost:8080/api/fleet/history?window=24h"
+```
+
+```json
+{"window":"24h","intervalSec":300,"samples":[{"time":"2027-01-02T14:10:55Z","up":2,"down":1,"pending":0}]}
+```
+
+| Field | Content |
+|---|---|
+| `window` | The window of the request. |
+| `intervalSec` | The usual time between two samples, in seconds (`300`). The time between two samples of a response can be shorter or longer. |
+| `samples` | The samples, in the sequence of their time. |
+| `time` | The time of the sample, in UTC. |
+| `up`, `down`, `pending` | The number of hosts with the status `UP`, `DOWN`, or `PENDING`. |
+
+- The numbers do not include excluded hosts.
+- DINIS saves no sample while more than 1 % of the hosts have the status `PENDING`, for example after a start. Excluded hosts do not count for this limit.
+- DINIS saves no sample if there is no host to probe.
+- There are no samples for the times when DINIS did not operate.
+- After a change of the server clock, refer to [Clock changes](how-it-works.md#clock-changes).
+- For the file of the fleet history, refer to [Data storage](how-it-works.md#data-storage).
+
 ### Request bodies
 
 - DINIS reads the body of a request only if the request uses it. For example, `DELETE /api/cidrs?cidr=...` does not read a body.
@@ -215,6 +245,26 @@ A client can send too many requests. These limits then keep the probes at their 
 #### Requests of the first row
 
 More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard shows a message that the page does not show new data, and it sends a request for the data again each 3 seconds.
+
+#### History queries of InfluxDB
+
+A [history window](#history-windows) of more than 2 hours with the InfluxDB export uses a query in InfluxDB. A query of many days uses much memory there.
+
+- DINIS runs a maximum of 2 of these queries at the same time, for all clients.
+- A subsequent query waits for a maximum of 10 seconds. After that, DINIS returns `503` with the header `Retry-After`. The chart of the dashboard shows the cause, and the dashboard tries again.
+- A maximum of 32 queries run or wait. For one more, DINIS returns `503` immediately.
+- For requests with the same host and window at the same time, DINIS does only one query.
+- There is no limit for each client. One client can cause all 32 queries. Then other clients get `503` for a different host or window.
+- When the last client of a query closes its connection, DINIS stops the query. InfluxDB 3 Core then also stops its work for this query.
+
+Also with this limit, the kernel can stop InfluxDB if one of these conditions occurs:
+
+- Other programs, for example Grafana or InfluxDB 3 Explorer, send large queries.
+- One query uses more memory than InfluxDB has.
+- 2 queries at the same time use more memory than InfluxDB has.
+- A second DINIS sends queries to the same InfluxDB.
+
+Refer to [Retention and query range](influxdb-grafana.md#retention-and-query-range).
 
 #### Other limits of a connection
 
@@ -263,6 +313,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - `jitterMs` is the mean difference between two probes with a reply in sequence. The first probe with a reply in the window has no previous probe.
 - DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
+- The queries in InfluxDB have a limit. If there are too many of them at the same time, DINIS returns `503`. Refer to [History queries of InfluxDB](#history-queries-of-influxdb).
 
 #### Errors from InfluxDB
 

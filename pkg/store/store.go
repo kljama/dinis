@@ -330,6 +330,12 @@ func (s *Store) changeUnsafe(change func(d *StoreData) error) error {
 // writeFileAtomic writes data to a temporary file, syncs it and renames it over path, so a
 // crash leaves either the old or the new content.
 func writeFileAtomic(path string, raw []byte) error {
+	return writeFileAtomicMode(path, raw, 0)
+}
+
+// writeFileAtomicMode is writeFileAtomic for a file with the permission bits mode. With the
+// mode 0, the file has the default of os.Create.
+func writeFileAtomicMode(path string, raw []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
@@ -339,6 +345,15 @@ func writeFileAtomic(path string, raw []byte) error {
 	f, err := os.Create(tmpFile)
 	if err != nil {
 		return fmt.Errorf("failed to create tmp file: %w", err)
+	}
+	// Before the content is in the file. A temporary file that is left from an earlier run
+	// keeps its old mode without this.
+	if mode != 0 {
+		if err := f.Chmod(mode); err != nil {
+			f.Close()
+			_ = os.Remove(tmpFile)
+			return fmt.Errorf("failed to set the mode of tmp file: %w", err)
+		}
 	}
 	if _, err := f.Write(raw); err != nil {
 		f.Close()

@@ -66,9 +66,13 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - `/api/hosts` has the new parameter `subnet` and the new sort values `downsince-desc` and `downsince-asc`.
 - The field `downSince` of a `DOWN` host in the API.
 - A check of the documentation for some rules of ASD-STE100 Simplified Technical English. It operates with `go test ./...`. Refer to [Documentation language](docs/development.md#documentation-language).
+- The fleet history. DINIS saves the number of hosts with each status (`UP`, `DOWN`, `PENDING`) each 5 minutes. It keeps a maximum of 2016 samples, which are the samples of 7 days.
+- The endpoint `GET /api/fleet/history?window=24h|7d` returns the fleet history. The InfluxDB export is not necessary.
+- The new file `<data>.history.json` contains the fleet history, for example `data/dinis.history.json`. Add it to your backup.
 
 ### Changed
 
+- DINIS runs a maximum of 2 history queries in InfluxDB at the same time. Before, some queries of many days at the same time could make the kernel stop InfluxDB. A query that waits more than 10 seconds gets `503`. This limit is not applicable to Grafana or to other programs, and it does not make one query smaller. Refer to [History queries of InfluxDB](docs/api.md#history-queries-of-influxdb).
 - The documentation is in `README.md` (first start) and in the manuals in `docs/`.
 - The documentation is in ASD-STE100 Simplified Technical English, but the released sections of this file did not change. The README gives the minimum Go version as "or a newer version".
 - The `search` parameter of `/api/hosts` also finds the name of the subnet. Thus, a search can give more hosts than before.

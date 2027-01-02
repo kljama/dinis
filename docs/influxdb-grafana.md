@@ -66,6 +66,8 @@ With the InfluxDB defaults, the history windows of more than approximately 72 ho
 
 For the method that DINIS uses to read history windows, refer to [History windows](api.md#history-windows).
 
+DINIS runs a maximum of 2 history queries in InfluxDB at the same time, because a query of many days uses much memory there. Refer to [History queries of InfluxDB](api.md#history-queries-of-influxdb) for the limits of this protection.
+
 ## InfluxDB 3 Explorer
 
 **CAUTION:** Set a limit on the access to port 8888. The Explorer operates in admin mode and has no login. The configured connection uses the InfluxDB admin token. Because of this, all persons who can connect to port 8888 have admin access to InfluxDB.

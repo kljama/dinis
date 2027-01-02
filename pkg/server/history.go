@@ -23,11 +23,33 @@ const (
 	historyCacheMax = 512
 	// historyMaxPoints: windows longer than this many hours use buckets of several hours.
 	historyMaxPoints = 720
+	// historyMaxQueries: the history queries that DINIS runs in InfluxDB at the same time.
+	// A query of 7 days of 10,000 hosts uses approximately 1.2 GB there. With 5 of them,
+	// InfluxDB with 4 GB was usually killed, with 2 it was not.
+	historyMaxQueries = 2
+	// historyQueryWait: how long a query waits for one of these places. With the 30 seconds
+	// of the query, the answer comes before the 60 seconds of Nginx.
+	historyQueryWait = 10 * time.Second
+	// historyMaxPending: the queries that run or wait. It limits the goroutines of the
+	// queries. A query more gets the answer of errHistoryBusy immediately.
+	historyMaxPending = 32
 )
+
+var errHistoryBusy = errors.New("DINIS has too many history queries at the same time")
 
 type cachedHistory struct {
 	points  []timeseries.RollupPoint
 	expires time.Time
+}
+
+// historyCall is one history query that waits or runs. All requests for the same host and
+// window use it.
+type historyCall struct {
+	waiters int                // requests that wait for the answer
+	cancel  context.CancelFunc // stops the query when no request waits
+	done    chan struct{}      // closed when points and err are set
+	points  []timeseries.RollupPoint
+	err     error
 }
 
 // historyBucket returns the bucket size for a window: 1 hour, or more for windows over 30
@@ -54,18 +76,83 @@ func (c *Coordinator) maxHistoryWindow() time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
-// influxHistory returns the history of a host from InfluxDB, in the format of the in-memory
-// rollups. The first and the last bucket can be partial: they are marked with Partial.
+// influxHistory returns the history of a host from InfluxDB. The answer comes from the cache,
+// or from a query. Requests for the same host and window at the same time share one query. The
+// query stops when the last of its requests ends.
 func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.Duration) ([]timeseries.RollupPoint, error) {
 	key := ip + "|" + window.String()
-	now := time.Now()
 	c.histMu.Lock()
-	if e, ok := c.histCache[key]; ok && now.Before(e.expires) {
+	if e, ok := c.histCache[key]; ok && time.Now().Before(e.expires) {
 		c.histMu.Unlock()
 		return e.points, nil
 	}
+	call := c.histCalls[key]
+	if call == nil {
+		if len(c.histCalls) >= historyMaxPending {
+			c.histMu.Unlock()
+			return nil, errHistoryBusy
+		}
+		// Not the context of this request: other requests can use the query
+		queryCtx, cancel := context.WithCancel(context.Background())
+		call = &historyCall{cancel: cancel, done: make(chan struct{})}
+		c.histCalls[key] = call
+		go c.runHistoryCall(queryCtx, call, key, ip, window)
+	}
+	call.waiters++
 	c.histMu.Unlock()
 
+	select {
+	case <-call.done:
+		return call.points, call.err
+	case <-ctx.Done():
+	}
+	c.histMu.Lock()
+	defer c.histMu.Unlock()
+	call.waiters--
+	if call.waiters == 0 {
+		call.cancel()
+		// A later request must not get this query
+		if c.histCalls[key] == call {
+			delete(c.histCalls, key)
+		}
+	}
+	return nil, ctx.Err()
+}
+
+// runHistoryCall waits for a place, runs the query and gives the result to all its requests.
+func (c *Coordinator) runHistoryCall(ctx context.Context, call *historyCall, key, ip string, window time.Duration) {
+	defer call.cancel()
+	timer := time.NewTimer(c.histWait)
+	defer timer.Stop()
+	select {
+	case c.histSlots <- struct{}{}:
+		call.points, call.err = c.queryHistory(ctx, ip, window)
+		<-c.histSlots
+	case <-timer.C:
+		call.err = errHistoryBusy
+	case <-ctx.Done():
+		call.err = ctx.Err()
+	}
+
+	c.histMu.Lock()
+	// A call that is not in the map has no request: it stopped
+	if c.histCalls[key] == call {
+		delete(c.histCalls, key)
+		if call.err == nil {
+			if len(c.histCache) >= historyCacheMax {
+				clear(c.histCache)
+			}
+			c.histCache[key] = cachedHistory{points: call.points, expires: time.Now().Add(historyCacheTTL)}
+		}
+	}
+	c.histMu.Unlock()
+	close(call.done)
+}
+
+// queryHistory reads the history of a host from InfluxDB, in the format of the in-memory
+// rollups. The first and the last bucket can be partial: they are marked with Partial.
+func (c *Coordinator) queryHistory(ctx context.Context, ip string, window time.Duration) ([]timeseries.RollupPoint, error) {
+	now := time.Now()
 	bucket := historyBucket(window)
 	rows, err := c.influxQuery.HostHistory(ctx, ip, window, bucket)
 	if err != nil {
@@ -100,13 +187,6 @@ func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.
 		}
 		points = append(points, p)
 	}
-
-	c.histMu.Lock()
-	if len(c.histCache) >= historyCacheMax {
-		clear(c.histCache)
-	}
-	c.histCache[key] = cachedHistory{points: points, expires: now.Add(historyCacheTTL)}
-	c.histMu.Unlock()
 	return points, nil
 }
 
@@ -116,6 +196,9 @@ func (c *Coordinator) influxHistory(ctx context.Context, ip string, window time.
 // error number of the operating system. writeHistoryError writes the details to the log. The
 // chart of the dashboard shows only the first 85 characters: keep each text below that.
 func historyErrorAnswer(err error) string {
+	if errors.Is(err, errHistoryBusy) {
+		return "No history: too many history queries at this time. Try again in some seconds."
+	}
 	if errors.Is(err, influxdb.ErrInvalidURL) {
 		return "No history: the URL of InfluxDB in the configuration of DINIS is not valid"
 	}
@@ -153,11 +236,17 @@ func historyErrorAnswer(err error) string {
 const maxLoggedHistoryError = 1000
 
 // writeHistoryError answers a request whose history InfluxDB does not give: 502 with the
-// text of historyErrorAnswer. The details go to the log. The dashboard sends the request
+// text of historyErrorAnswer. A request that the limit of the queries refuses gets 503 with
+// Retry-After and no log line, because InfluxDB has no error then. The details go to the log. The dashboard sends the request
 // again at each refresh, so the log gets a maximum of one line each minute after the first
 // one (repeatedError). If the client closed the connection (for example, the user closed
 // the page), DINIS stopped the query itself: there is no error of InfluxDB and no line.
 func (s *Server) writeHistoryError(w http.ResponseWriter, r *http.Request, ip string, window time.Duration, err error) {
+	if errors.Is(err, errHistoryBusy) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, historyErrorAnswer(err))
+		return
+	}
 	if r.Context().Err() == nil {
 		text := err.Error()
 		if len(text) > maxLoggedHistoryError {
