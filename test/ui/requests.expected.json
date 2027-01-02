@@ -54,5 +54,10 @@
   "history live": [],
   "save the token": ["POST /api/stream/ticket [Bearer secret]","GET /api/settings [Bearer secret]","GET /api/discovery/status [Bearer secret]","GET /api/cidrs [Bearer secret]","GET /api/exclusions [Bearer secret]","GET /api/summary [Bearer secret]","GET /api/subnets/matrix [Bearer secret]","GET /api/outliers?limit=50 [Bearer secret]","GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true [Bearer secret]","STREAM /api/stream?ticket=tk"],
   "remove the token": ["GET /api/settings","GET /api/discovery/status","GET /api/cidrs","GET /api/exclusions","GET /api/summary","GET /api/subnets/matrix","GET /api/outliers?limit=50","GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true","STREAM /api/stream"],
+  "refresh of the page Overview": ["GET /api/outliers?limit=50","GET /api/summary"],
+  "refresh of the page Hosts": ["GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true","GET /api/summary"],
+  "refresh of the page Subnets": ["GET /api/subnets/matrix","GET /api/summary"],
+  "refresh of the page Settings": ["GET /api/settings","GET /api/summary"],
+  "refresh with an open host card": ["GET /api/hosts/10.0.0.1","GET /api/hosts?page=1&limit=50&status=all&search=&sort=status&lightweight=true","GET /api/summary"],
   "refresh after a lost event": ["GET /api/summary","GET /api/outliers?limit=50"]
 }
