@@ -101,29 +101,18 @@ DINIS keeps its data in these locations:
   If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). DINIS writes the request and the full error to its log. If more such requests come, DINIS does not write a line for each one: it writes one line each minute, with the number of these requests and with the last one. It does the same if it cannot write the state file. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
 - **State file.** This file is in the same directory as the data file. Its name is the name of the data file with `.state.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.state.json`. The file contains the IP address and `downSince` of each `DOWN` host. DINIS saves this file each 5 seconds while the `DOWN` hosts change, and when it stops. A host that is `UP` again, that is excluded, or that DINIS does not monitor now leaves the file.
 
-  After an update from DINIS 1.x, there is no state file. DINIS then takes the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It never changes or deletes that file, so you can go back to 1.x. If DINIS cannot read the file, or if it is larger than 64 MiB (67,108,864 bytes), DINIS writes a warning to the log and starts without these times. It still writes the state file at this start. Thus a later start does not read the alert file again. To try again:
+  After an update from DINIS 1.x, there is no state file. DINIS then takes the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It never changes or deletes that file, so you can go back to 1.x. If DINIS cannot read the file, it writes a warning to the log and starts without these times.
 
-  1. Correct the cause that the warning names, for example the permission of the file. For a file that is too large, see below.
+  DINIS reads an alert file of at most 64 MiB (67,108,864 bytes). The file has the notes of the acknowledgements, so it can be large. With notes of 2000 letters, about 29,000 active alerts reach the limit. With notes of 2000 `<` characters, about 5,400 do. The file also has the history of alerts, so it reaches the limit with somewhat fewer active alerts. If the file is larger, DINIS writes a warning to the log and starts without the old start times, and the `DOWN` hosts get new ones. DINIS does not change the alert file.
+
+  DINIS writes the state file also after such a warning. Thus a later start does not read the alert file again. If you can correct the cause without a change of the content of the file, for example its permission, you can try again:
+
+  1. Correct the cause that the warning names.
   2. Stop DINIS.
   3. Delete the state file.
   4. Start DINIS.
 
-  This deletes the start times that DINIS recorded since the update. A `DOWN` host that is not in the alert file starts as `PENDING`, and gets a new, later start time. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies now.
-
-  The alert file has the notes of the acknowledgements, so it can be large. With notes of 2000 letters, about 29,000 active alerts reach the limit. With notes of 2000 `<` characters, about 5,400 do. The file also has the history of alerts, so it reaches the limit with somewhat fewer active alerts. DINIS needs only `ip` and `startedAt` of each active alert. For a file that is too large, stop DINIS and make a small file with [jq](https://jqlang.org/). The paths are for a data file of your own (a binary that you start yourself, or your own volume): in the Compose stack, the files are in the volume `dinis-data`, not in `data/`. Run the two commands one at a time:
-
-  ```bash
-  cp -n data/dinis.alerts.json data/dinis.alerts.json.orig
-  cmp data/dinis.alerts.json data/dinis.alerts.json.orig &&
-    jq -c '{active: [.active[] | {ip, startedAt}]}' data/dinis.alerts.json.orig > data/dinis.alerts.json.small &&
-    cat data/dinis.alerts.json.small > data/dinis.alerts.json
-  ```
-
-  The first command makes a copy. It does not overwrite a copy that is there. The second command changes the alert file only if the copy is the same as the alert file and `jq` succeeds. The alert file keeps its owner and mode. When the second command runs without a message, delete the state file and start DINIS.
-
-  If `cmp` reports a difference, the second command changes nothing. If the alert file is already the small file, you are done. If the copy is old or not complete, give it a different name, do not delete it, and run the two commands again.
-
-  If you made the small file, put the copy with all the alerts back before you go back to 1.x: the small file has no acknowledgements and no history. The command is `test -s data/dinis.alerts.json.orig && cat data/dinis.alerts.json.orig > data/dinis.alerts.json`. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
+  This deletes the start times that DINIS recorded since the update. A `DOWN` host that is not in the alert file starts as `PENDING`, and gets a new, later start time. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies now. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
 - **Memory.** DINIS keeps a latency history in memory. After a restart, this history is empty. For each host, the history contains:
   - The last 128 raw samples.
   - 1-minute rollups for 2 hours.

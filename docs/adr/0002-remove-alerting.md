@@ -40,13 +40,15 @@ The data file has no change of its format.
 
 If there is no state file and there is `data/dinis.alerts.json`, DINIS takes `ip` and `startedAt` of each active alert. Then it writes the state file at once, so this happens at one start only.
 
-DINIS only reads the old file. A file that it cannot read, that is not a regular file, or that is larger than 64 MiB (67,108,864 bytes) gives a warning, and DINIS starts without these start times. It writes the state file also then. Thus a later start does not read the old file again.
+DINIS only reads the old file. A file that it cannot read, that is not a regular file, or that is larger than 64 MiB (67,108,864 bytes) gives a warning, and DINIS starts without these start times. The `DOWN` hosts get new ones. It writes the state file also then. Thus a later start does not read the old file again.
 
-The old file has the notes of the acknowledgements. With DINIS 1.6.0 and a note of 2000 letters, one active alert took 2,315 bytes, so about 29,000 alerts reach the limit. With a note of 2000 `<` characters, it took 12,315 bytes, so about 5,400 do.
+The old file has the notes of the acknowledgements. With DINIS 1.6.0 and a note of 2000 letters, one active alert took 2,315 bytes, so about 29,000 alerts reach the limit. With a note of 2000 `<` characters, it took 12,315 bytes, so about 5,400 do. The file also has the history of alerts, so it reaches the limit with somewhat fewer active alerts.
 
-To try again:
+There is no command to make a large file smaller, because manual edits of the only copy of the alert data were error prone.
 
-1. Correct the cause of the warning. For a file that is too large, keep a copy of it and make a smaller one with only `ip` and `startedAt` of the active alerts (the command is in the README).
+If you can correct the cause of the warning without a change of the content of the file, for example its permission, you can try again:
+
+1. Correct the cause.
 2. Stop DINIS.
 3. Delete the state file.
 4. Start DINIS.
