@@ -110,6 +110,8 @@ type Coordinator struct {
 	snapFlight map[string]*snapCall
 	snapGen    atomic.Uint64
 
+	subnetCache subnetCache // the counts of the subnet list (see subnets.go)
+
 	// Optional InfluxDB export (SetInfluxDB). With a querier, history windows over 2 hours
 	// come from InfluxDB.
 	influxWriter  *influxdb.Writer
@@ -117,8 +119,6 @@ type Coordinator struct {
 	retentionDays int
 	histMu        sync.Mutex
 	histCache     map[string]cachedHistory
-
-	subnetCache subnetCache // see subnets.go
 
 	startedAt time.Time
 }
