@@ -114,6 +114,30 @@ func TestCancelledHistoryRequestsFreeTheirPlace(t *testing.T) {
 	}
 }
 
+// A query can get a free place after all its requests ended: Go selects one of the cases
+// that are ready at random. Then the query must free the place, and InfluxDB must not get
+// it. The test calls runHistoryCall directly, many times, because a request cannot make
+// this occur each time.
+func TestEndedHistoryQueryKeepsNoPlace(t *testing.T) {
+	_, coord, stub := slowHistory(t)
+	close(stub.release) // a query that gets to InfluxDB must not stop the test
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 1000 { // about half of the calls get a place
+		call := &historyCall{cancel: cancel, done: make(chan struct{})}
+		coord.runHistoryCall(ctx, call, "192.0.2.9", "192.0.2.9", 24*time.Hour)
+		if !errors.Is(call.err, context.Canceled) {
+			t.Fatalf("call %d: expected %v, got %v", i, context.Canceled, call.err)
+		}
+		if used := len(coord.histSlots); used != 0 {
+			t.Fatalf("call %d: expected no place in use, got %d", i, used)
+		}
+	}
+	if _, _, total, _ := stub.counts(); total != 0 {
+		t.Errorf("expected no query in InfluxDB, got %d", total)
+	}
+}
+
 // The query that two requests share continues while one of them waits.
 func TestSharedHistoryQueryContinuesForTheOtherRequest(t *testing.T) {
 	srv, coord, stub := slowHistory(t)
