@@ -65,26 +65,52 @@ func TestHistoryRequestWaitsForALimitedTime(t *testing.T) {
 	}
 }
 
+// Requests that end free their places. The test ends the requests in a fixed order: if all
+// end at the same time, the query that waits can get a free place before DINIS knows that
+// its request ended. Then the number of queries that InfluxDB gets is not always the same.
 func TestCancelledHistoryRequestsFreeTheirPlace(t *testing.T) {
-	srv, coord, stub := slowHistory(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	block(t, ctx, srv, stub)
-	waiting := getHistory(ctx, srv, 3)
-	eventually(t, "3 queries", func() bool { queries, _ := pending(coord); return queries == 3 })
+	for name, waitingEndsFirst := range map[string]bool{
+		"the request that waits ends first": true,
+		"the requests that run end first":   false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, coord, stub := slowHistory(t)
+			running, endRunning := context.WithCancel(context.Background())
+			defer endRunning()
+			waiting, endWaiting := context.WithCancel(context.Background())
+			defer endWaiting()
+			block(t, running, srv, stub)
+			third := getHistory(waiting, srv, 3)
+			eventually(t, "3 queries", func() bool { queries, _ := pending(coord); return queries == 3 })
 
-	cancel()
-	answerOf(t, waiting)
-	eventually(t, "the 2 queries in InfluxDB stop", func() bool { _, _, _, cancelled := stub.counts(); return cancelled == 2 })
-	eventually(t, "no query stays", func() bool { queries, _ := pending(coord); return queries == 0 })
+			queries := 2 // the queries that InfluxDB gets
+			if waitingEndsFirst {
+				endWaiting()
+				answerOf(t, third)
+				endRunning()
+			} else {
+				endRunning()
+				queries = 3
+				eventually(t, "the query that waited runs", func() bool { running, _, total, _ := stub.counts(); return running == 1 && total == 3 })
+				endWaiting()
+				answerOf(t, third)
+			}
+			eventually(t, "the queries in InfluxDB stop", func() bool { _, _, _, cancelled := stub.counts(); return cancelled == queries })
+			eventually(t, "no query stays and the places are free", func() bool {
+				calls, _ := pending(coord)
+				return calls == 0 && len(coord.histSlots) == 0
+			})
 
-	// The same host and window, and a new one: each gets a place
-	next := []<-chan int{status(getHistory(context.Background(), srv, 1)), status(getHistory(context.Background(), srv, 4))}
-	eventually(t, "2 new queries", func() bool { running, _, total, _ := stub.counts(); return running == 2 && total == 4 })
-	close(stub.release)
-	for _, done := range next {
-		if code := <-done; code != http.StatusOK {
-			t.Errorf("expected 200, got %d", code)
-		}
+			// The same host and window, and a new one: each gets a place
+			next := []<-chan int{status(getHistory(context.Background(), srv, 1)), status(getHistory(context.Background(), srv, 4))}
+			eventually(t, "2 new queries", func() bool { running, _, total, _ := stub.counts(); return running == 2 && total == queries+2 })
+			close(stub.release)
+			for _, done := range next {
+				if code := <-done; code != http.StatusOK {
+					t.Errorf("expected 200, got %d", code)
+				}
+			}
+		})
 	}
 }
 
