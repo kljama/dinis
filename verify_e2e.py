@@ -88,7 +88,7 @@ def restorable(alias, notes):
 
     An older DINIS version had no limits for these texts, and it did not make an alias one
     line of text. DINIS keeps such a text, but a test cannot save it again. Refer to
-    "Text fields" in the README.
+    "Text fields" in docs/api.md.
     """
     one_line = alias == " ".join(alias.split())
     control = any(unicodedata.category(c) == "Cc" for c in alias)

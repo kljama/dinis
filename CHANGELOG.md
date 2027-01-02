@@ -10,7 +10,7 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 
 ### Before you update
 
-- **DINIS has no alerting now.** It has no alerts, no acknowledgements and no history of alerts. If you use the alerts of DINIS, make alert rules outside DINIS before you update. The README has the queries for Grafana in [Alerts with Grafana](README.md#alerts-with-grafana), and the limits of these queries. They need the InfluxDB export. DINIS does not come with Grafana.
+- **DINIS has no alerting now.** It has no alerts, no acknowledgements and no history of alerts. If you use the alerts of DINIS, make alert rules outside DINIS before you update. The manual has the queries for Grafana in [Alerts with Grafana](docs/influxdb-grafana.md#alerts-with-grafana), and the limits of these queries. They need the InfluxDB export. DINIS does not come with Grafana.
 - **Removed endpoints:** `GET /api/alerts`, `GET /api/alerts/history`, `POST /api/alerts/acknowledge` and `POST /api/alerts/acknowledge-all`. A request that DINIS accepts gets `404` there, as for each unknown path. A script that uses these endpoints needs a change.
 - **Removed events of `/api/stream`:** `alert_fired`, `alert_acknowledged` and `alert_resolved`. DINIS sends `host_state_change` when a probe changes the status of a host. It sends no event of this kind when you exclude or remove a host that is `DOWN`.
 - **Removed fields of a host** (`/api/hosts`, `/api/hosts/{ip}` and the `host` of `host_state_change`): `alertActive`, `alertId`, `alertAcknowledged`, `alertAckBy`, `alertAckNote`, `alertAckAt` and `alertStartedAt`. In place of `alertStartedAt`, use the new field `downSince`. Only a `DOWN` host has it.
@@ -32,6 +32,10 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 ### Added
 
 - The field `downSince` of a `DOWN` host in the API.
+
+### Changed
+
+- The documentation is now in `README.md` (first start) and in the manuals in `docs/`.
 
 ### Removed
 
@@ -152,30 +156,30 @@ This version corrects faults of the dashboard.
 
 ### Before you update
 
-- **If you use your own reverse proxy:** DINIS now reads all `X-Forwarded-For` lines, and it stops at an item that is not an address. If you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all users in these two cases. Without it, all users can become one client for the [limits](README.md#limits-for-one-client).
+- **If you use your own reverse proxy:** DINIS now reads all `X-Forwarded-For` lines, and it stops at an item that is not an address. If you use `DINIS_ALLOWED_CLIENT_IPS`, DINIS can refuse all users in these two cases. Without it, all users can become one client for the [limits](docs/api.md#limits-for-one-client).
   - Two or more proxies are in a row: add the address of each proxy to `DINIS_TRUSTED_PROXIES`, not only the last one. For a proxy in front of the Nginx of the Compose stack, refer to the comment in [default.conf](docker/nginx/conf.d/default.conf).
-  - The proxy sends a different text in place of the address (for example `unknown`): change the proxy, so that it sends the address of the client. Refer to [Security](README.md#security).
+  - The proxy sends a different text in place of the address (for example `unknown`): change the proxy, so that it sends the address of the client. Refer to [Security](docs/installation.md#reverse-proxy).
 - **If you changed `docker-compose.yml`:** this version also changes the file, and `git pull` stops. Do these steps before the update:
   1. Copy your file, for example to `my-docker-compose.yml`.
   2. Run `git checkout docker-compose.yml`. This removes your changes.
-  3. If you changed a port or the network, set the variable in `.env`: `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`, `NGINX_EXPLORER_PORT`, `INFLUXDB3_PORT`, or the new `DINIS_SUBNET`. A value of `DINIS_TRUSTED_PROXIES` in `.env` must contain the network. Refer to [Network of the containers](README.md#network-of-the-containers).
+  3. If you changed a port or the network, set the variable in `.env`: `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`, `NGINX_EXPLORER_PORT`, `INFLUXDB3_PORT`, or the new `DINIS_SUBNET`. A value of `DINIS_TRUSTED_PROXIES` in `.env` must contain the network. Refer to [Network of the containers](docs/installation.md#network-of-the-containers).
   4. Put your other changes, for example a different directory for `/data`, in `docker-compose.override.yml`. Docker Compose reads this file too, and an update does not change it. Do not put ports in this file: Docker Compose adds them to the ports of `docker-compose.yml`.
 - Your `.env` stays valid. With the Nginx of the Compose stack and no changed files, no other step is necessary.
 
 ### Added
 
-- Docker Compose: `DINIS_SUBNET` sets the network of the containers. Before, the stack did not start if another Docker network used `172.30.0.0/24`. Refer to [Network of the containers](README.md#network-of-the-containers).
+- Docker Compose: `DINIS_SUBNET` sets the network of the containers. Before, the stack did not start if another Docker network used `172.30.0.0/24`. Refer to [Network of the containers](docs/installation.md#network-of-the-containers).
 
 ### Security
 
 - **If you use your own reverse proxy and `DINIS_ALLOWED_CLIENT_IPS`:** a client could send a false address and pass the filter if the proxy adds a second `X-Forwarded-For` line and does not replace the line of the client (for example HAProxy with `option forwardfor`), or if it adds the address with a port. DINIS now uses the address from the proxy. If the proxy sends a word such as `unknown` in place of the address, the filter now refuses the request. The Nginx of the Compose stack replaces the header and does not have this problem.
-- README: a proxy must also replace the `X-Forwarded-Host` header of the client. Refer to [Security](README.md#security).
+- README: a proxy must also replace the `X-Forwarded-Host` header of the client. Refer to [Security](docs/installation.md#reverse-proxy).
 
 ## 1.2.0
 
 ### Before you update
 
-- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. One client can have 64 event streams: DINIS returns `429` at once for more. DINIS can also close the connection if a program does not read a large answer for 15 seconds, or reads it with less than approximately 20 KB each second. Refer to [Limits for one client](README.md#limits-for-one-client).
+- **Programs that use the API:** one client can have 2 requests for the list of hosts, the CSV files or the configuration file at the same time. More requests wait, and DINIS can return `429` or `503`. One client can have 64 event streams: DINIS returns `429` at once for more. DINIS can also close the connection if a program does not read a large answer for 15 seconds, or reads it with less than approximately 20 KB each second. Refer to [Limits for one client](docs/api.md#limits-for-one-client).
 - **If your own reverse proxy is in front of DINIS,** DINIS must see the addresses of the users. If it does not, all users of the proxy are one client for these limits.
   - Without the Nginx of the Compose stack: add the proxy to `DINIS_TRUSTED_PROXIES`.
   - In front of the Nginx of the Compose stack: this variable is not sufficient, because Nginx sends the address that it sees. Refer to the comment in [default.conf](docker/nginx/conf.d/default.conf).
@@ -196,7 +200,7 @@ Do the steps of [Update](README.md#update) in the README. Your hosts, settings a
 
 - **Close port 8888, and look for unknown InfluxDB tokens.** Explorer on port 8888 has no login and uses the admin token. With an old `.env`, this port usually stays open for all systems in the network after the update, and each person who can connect has admin access to InfluxDB. Port 8181 also stays open, and the token of the old `.env.example` is public. If you use this token, change it after the update, with the steps of [Change the InfluxDB token](README.md#change-the-influxdb-token). Do not change it only in `.env`: InfluxDB then refuses the new token, and DINIS loses its probe results. Set the values of the next item. A person who could connect to port 8888 or 8181 before can also have an admin token that still works. Refer to [Unknown admin tokens in InfluxDB](README.md#unknown-admin-tokens-in-influxdb).
 - **Change your `.env`.** An update does not change this file. Compare it with the new `.env.example`:
-  - `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888`: only programs on the server can connect. For a Grafana on another system, refer to [Access from other systems](README.md#access-from-other-systems).
+  - `INFLUXDB3_PORT=127.0.0.1:8181` and `NGINX_EXPLORER_PORT=127.0.0.1:8888`: only programs on the server can connect. For a Grafana on another system, refer to [Access from other systems](docs/installation.md#access-from-other-systems).
   - `DINIS_TRUSTED_PROXIES=172.30.0.0/24`: the old value `docker` trusts all private addresses.
 - **`DINIS_DATA` must be in `/data`.** If it is not, DINIS does not start. DINIS now runs without root, and the new job `dinis-data` changes the owner of the data at the update. If you use a directory of the server for `/data`, stop DINIS (`docker compose stop dinis`) before the update, and then change the owner of the directory: `chown -R 10001:10001 <directory>`. If your data file is in another directory of the container, copy it and the file of the alerts into the volume before you change `.env`, while the old containers run:
   ```bash
@@ -214,7 +218,7 @@ Do the steps of [Update](README.md#update) in the README. Your hosts, settings a
   - The allowed client IPs or the allowed hosts have a value but no item, for example `,`. Before, such a list of client IPs let all clients in, and such a list of hosts refused all names apart from the local ones.
 - **DINIS removes IPv6 targets at the start.** It cannot probe them: an enabled one had the status `DOWN`. The log has a line for each one. A configuration file with an IPv6 target is not valid.
 - **The dashboard does not read the API token from its URL** (`?token=`). Enter the token in the dialog. If you used such a URL, a log can have the token: set a new one.
-- **DINIS refuses changes from pages of other sites.** Add the address of such a page to `DINIS_ALLOWED_ORIGINS`. Behind your own reverse proxy, refer to [Requests from other web pages](README.md#requests-from-other-web-pages).
+- **DINIS refuses changes from pages of other sites.** Add the address of such a page to `DINIS_ALLOWED_ORIGINS`. Behind your own reverse proxy, refer to [Requests from other web pages](docs/security.md#requests-from-other-web-pages).
 - A build from the source code needs Go 1.27.5 or a later version.
 
 **Programs that use the API**
