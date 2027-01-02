@@ -57,7 +57,7 @@ The default retention period is 7 days. DINIS must not delete data of an install
 - The windows **30 Days** and **60 Days** of the dashboard have only 7 days of data with the default.
 - An installation that you update keeps 60 days. For its large queries, the same memory as before is necessary.
 - DINIS sends small queries to InfluxDB to read the retention period. For long history windows, it sends a maximum of one each minute.
-- For a database that DINIS does not change, it sends one more of these queries at the first write after each start, for the log line. The writes do not wait for this query.
+- For a database that DINIS does not change, there is one more query at the first write after each start. It is for the log line, and the writes do not wait for it.
 
 ## Rollback
 
