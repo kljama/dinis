@@ -553,6 +553,11 @@ func TestHistoryFileThatDINISCannotUse(t *testing.T) {
 		"long number": func(p string) error { return os.WriteFile(p, []byte(`{"samples":[{"up":`+long+`}]}`), 0600) },
 		"long time":   func(p string) error { return os.WriteFile(p, []byte(`{"samples":[{"time":"`+long+`"}]}`), 0600) },
 		"deep":        func(p string) error { return os.WriteFile(p, []byte(strings.Repeat("[", 500000)), 0600) },
+		// JSON without a list of samples is not a fleet history
+		"empty object":   func(p string) error { return os.WriteFile(p, []byte(`{}`), 0600) },
+		"null":           func(p string) error { return os.WriteFile(p, []byte(`null`), 0600) },
+		"other object":   func(p string) error { return os.WriteFile(p, []byte(`{"foo":1}`), 0600) },
+		"null as a list": func(p string) error { return os.WriteFile(p, []byte(`{"samples":null}`), 0600) },
 		"too large": func(p string) error {
 			return os.WriteFile(p, []byte(`{"samples":[]}`+strings.Repeat(" ", 1<<20)), 0600)
 		},
@@ -585,6 +590,19 @@ func TestHistoryFileThatDINISCannotUse(t *testing.T) {
 			coord.sampleFleet(fleetNow)
 			expectSamples(t, storedSamples(t, dataPath), sample(fleetNow, 1, 0, 0))
 		})
+	}
+}
+
+// A file with an empty list is a fleet history without samples: no warning.
+func TestHistoryFileWithAnEmptyList(t *testing.T) {
+	dataPath := noTargetsDir(t)
+	writeTestFile(t, fleetPath(dataPath), `{"samples":[]}`)
+	out := captureLog(t)
+
+	startOn(t, dataPath)
+
+	if strings.Contains(out.String(), "fleet history") {
+		t.Errorf("log: %q", out.String())
 	}
 }
 

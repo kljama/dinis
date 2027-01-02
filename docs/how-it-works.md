@@ -189,7 +189,15 @@ The file contains the samples of the [fleet history](api.md#fleet-history). A sa
 
 DINIS saves the file after each new sample. Only the owner of the file can read it (mode `0600`). The file has a maximum of 2016 samples, which are the samples of 7 days.
 
-At the start, DINIS reads a maximum of 1 MiB (1,048,576 bytes). If the file is larger, or if its content is not a fleet history, DINIS writes a warning to the log. DINIS then starts with an empty fleet history, and the next sample replaces the file.
+At the start, DINIS reads a maximum of 1 MiB (1,048,576 bytes). If the file is larger, or if its content is not a fleet history, DINIS writes a warning to the log. DINIS then starts with an empty fleet history, and the next sample replaces the file. A fleet history is a JSON object with a list `samples`. The list can be empty. A value of an incorrect type or format in this list also makes the content incorrect.
+
+At the start, DINIS also removes each sample with an incorrect value from a fleet history. These values are incorrect:
+
+- No time, or the time `0001-01-01T00:00:00Z`.
+- A time with a year that is not from 0 to 9999 in UTC.
+- A number of hosts that is less than zero.
+
+DINIS gives no warning for these samples. The subsequent save of the file does not include them.
 
 If DINIS cannot read the file, it writes a warning to the log. Examples are `permission denied` and a directory with the name of the file. DINIS then starts with an empty fleet history and does not write the file. The new samples stay only in memory. Correct the cause, then start DINIS again.
 
@@ -199,11 +207,11 @@ If DINIS cannot write the file, it writes the error to its log. The samples stay
 
 The time of a sample comes from the clock of the server. This clock can be incorrect, for example on a server without a battery clock before NTP sets the time. An incorrect clock does not delete the fleet history:
 
-- DINIS removes a sample only when the file has 2016 samples. It removes the sample that it added first. This is not always the sample with the minimum time. Thus, a sample with an incorrect time uses only one of the 2016 positions.
+- A clock change does not cause DINIS to remove a sample. When the file has 2016 samples, each new sample replaces the sample that DINIS added first. This is not always the sample with a time before all other sample times. Thus, a sample with an incorrect time uses only one of the 2016 positions.
 - The API does not return a sample with a time that is after the time of the clock. Such a sample stays in the file.
-- The file can have samples from more than 7 days before. The API does not return them.
+- The file can have samples with a time more than 7 days before the time of the clock. The API does not return them.
 - DINIS adds no sample if one of the last two samples that it added is in the same 5-minute period of the clock.
-- A sample keeps its time. DINIS does not correct it after a clock change. Thus, after the clock goes back, the response can have two samples for the same 5-minute period.
+- A sample keeps its time. DINIS does not correct it after a clock change. Thus, if the clock goes back one or more times, the response can have two or more samples for the same 5-minute period.
 
 ### Memory
 

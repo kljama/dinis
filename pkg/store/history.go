@@ -71,6 +71,10 @@ func (s *Store) LoadFleetHistory() ([]FleetSample, error) {
 	if err := json.Unmarshal(raw, &history); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFleetHistoryContent, err)
 	}
+	// Without this check, the next sample replaces such a file with no warning
+	if history.Samples == nil {
+		return nil, fmt.Errorf("%w: the file has no list of samples", ErrFleetHistoryContent)
+	}
 	return history.Samples, nil
 }
 

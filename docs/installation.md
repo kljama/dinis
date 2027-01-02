@@ -357,10 +357,11 @@ For the standalone binary:
    mkdir -p data && cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/ && { [ ! -f dinis-backup/<date-time>/dinis.history.json ] || cp dinis-backup/<date-time>/dinis.history.json data/; }
    ```
    If the backup has no `dinis.history.json`, DINIS keeps the fleet history that it has. If you use a different `-data` value, copy the three files into the directory of the data file. Before you copy, make sure that this directory is there. If it is not there, make it.
-3. If a different user (for example, `root`) copied the files, change the owner of the directory and the files. Replace `<user>` with the user of DINIS:
+3. If a different user (for example, `root`) copied the files, change the owner of the directory and the files. The command in this step is only for the default data file `data/dinis.json`. Enter it as `root`. Replace `<user>` with the user of DINIS:
    ```bash
    chown <user> data data/dinis*
    ```
+   If you use a different `-data` value, change the owner of the copied files to the user of DINIS. Make sure that this user can write in the directory of the data file.
 4. Start DINIS.
 
 The latency history in memory is not part of the backup.
