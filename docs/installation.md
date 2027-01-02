@@ -211,7 +211,7 @@ Make a backup before each update. These are the parts:
 
 ### Back up the data directory
 
-The commands make a new directory in `dinis-backup/`, with the date and the time in its name. You can run them while DINIS runs. If the directory of that second exists already, they stop and copy nothing.
+The commands make a new directory in `dinis-backup/`, with the date and the time in its name. You can run them while DINIS runs. If the directory of that second exists already, they stop and copy nothing. They do not copy `.env` and the certificate files: save a copy of these files too.
 
 For the Compose stack, in the directory of DINIS:
 
@@ -227,9 +227,11 @@ D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" &
 
 ### Restore the data directory
 
-**Stop DINIS before you copy.** DINIS keeps its data in memory, and it writes the files again while it runs and when it stops. A copy into the files of a DINIS that runs is lost, without a message.
+**Stop DINIS before you copy.** DINIS keeps its data in memory and writes its files again, so the copy can be lost. The copied files can also belong to another user, and DINIS then does not start again (`permission denied`). If you copied into a DINIS that runs, do all steps of the restore again.
 
 A restore replaces the current data. To keep the current data too, make a backup of it first. In the commands, put the name of the directory of your backup in place of `<date-time>`.
+
+**On a new server, put your `.env` and your certificate files (`tls.crt` and `tls.key`, in `NGINX_CERT_DIR`) in place before the first command.** Without `.env`, InfluxDB starts without a token, and InfluxDB and InfluxDB 3 Explorer listen on all addresses of the server. The API of DINIS then also has no token.
 
 For the Compose stack, in the directory of DINIS. The first command makes the containers if there are none, for example after `docker compose down` or on a new server. The command before the last one gives the files to the user of DINIS:
 
@@ -246,8 +248,9 @@ For the standalone binary:
 1. Stop DINIS (press Ctrl+C, or stop its service).
 2. Copy the two files back:
    ```bash
-   cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/
+   mkdir -p data && cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/
    ```
+   With a different `-data` value, copy that data file and its state file back into the directory of the data file. The directory must exist: create it first.
 3. Start DINIS.
 
 The latency history in memory is not part of the backup.
