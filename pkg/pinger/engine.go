@@ -104,6 +104,9 @@ type CycleSummary struct {
 	PacketsPerSec  float64   `json:"packetsPerSec"`
 	PacedDelayMs   float64   `json:"pacedDelayMs"`
 	Timestamp      time.Time `json:"timestamp"`
+	// The longest history window of a host, in seconds. The server sets it. It is not in
+	// the JSON while the server does not know it.
+	MaxHistoryWindowSec int64 `json:"maxHistoryWindowSec,omitempty"`
 }
 
 // prober sends the probes: a *SingleProber, or a fake in tests.

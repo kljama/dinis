@@ -151,6 +151,85 @@ func TestSubnetSortSearchAndFilter(t *testing.T) {
 	}
 }
 
+// The overview of the dashboard needs the subnets with at least 3 DOWN hosts and at least
+// 10 % of their hosts down. Small subnets with one DOWN host are at the top of the order
+// "worst", so a client cannot find the large outage in the first page.
+func TestSubnetMinimumFilters(t *testing.T) {
+	srv, coord, _ := startOnContent(t, `{"schemaVersion": 2, "settings": {"autoDiscovery": false}, "cidrs": [
+		{"cidr": "10.0.0.0/24", "description": "at the limit", "enabled": true},
+		{"cidr": "10.0.1.0/24", "description": "below the percent", "enabled": true},
+		{"cidr": "10.0.2.0/24", "description": "two hosts", "enabled": true},
+		{"cidr": "10.0.3.0/24", "description": "all down", "enabled": true},
+		{"cidr": "10.0.4.0/24", "description": "pending", "enabled": true},
+		{"cidr": "192.0.2.1/32", "enabled": true},
+		{"cidr": "192.0.2.2/32", "enabled": true},
+		{"cidr": "198.51.100.0/24", "enabled": true}]}`)
+	hosts := map[string]*pinger.HostState{}
+	add := func(cidr, prefix string, up, down, other int, otherStatus pinger.HostStatus) {
+		subnetHosts(hosts, cidr, prefix, 1, up, pinger.StatusUp)
+		subnetHosts(hosts, cidr, prefix, 1+up, down, pinger.StatusDown)
+		subnetHosts(hosts, cidr, prefix, 1+up+down, other, otherStatus)
+	}
+	add("10.0.0.0/24", "10.0.0", 27, 3, 50, pinger.StatusExcluded) // 10 %: excluded hosts do not count
+	add("10.0.1.0/24", "10.0.1", 28, 3, 0, pinger.StatusUp)        // 9.7 %
+	add("10.0.2.0/24", "10.0.2", 0, 2, 0, pinger.StatusUp)
+	add("10.0.3.0/24", "10.0.3", 0, 3, 0, pinger.StatusUp)
+	add("10.0.4.0/24", "10.0.4", 0, 0, 40, pinger.StatusPending)
+	hosts["192.0.2.1"] = &pinger.HostState{IP: "192.0.2.1", CIDR: "192.0.2.1/32", Status: pinger.StatusDown}
+	hosts["192.0.2.2"] = &pinger.HostState{IP: "192.0.2.2", CIDR: "192.0.2.2/32", Status: pinger.StatusDown}
+	coord.pinger.SetHosts(nil)
+	coord.pinger.SetHosts(hosts)
+	coord.invalidateSnapshots()
+
+	const (
+		limit, below, two, all, pending = "10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24", "10.0.4.0/24"
+		one, other, empty               = "192.0.2.1/32", "192.0.2.2/32", "198.51.100.0/24"
+	)
+	for query, want := range map[string][]string{
+		"?minDown=3&minDownPercent=10&sort=range": {limit, all},
+		"?minDown=3&minDownPercent=10&limit=1":    {all},
+		"?minDown=3&minDownPercent=10&down=false": {all, limit},
+		"?minDown=3&sort=range":                   {limit, below, all},
+		"?minDownPercent=10&sort=range":           {limit, two, all, one, other},
+		"?minDownPercent=100&sort=range":          {two, all, one, other},
+		"?minDown=4":                              nil,
+		fmt.Sprintf("?minDown=%d", math.MaxInt):   nil,
+		// A subnet with no UP and no DOWN hosts has 0 %
+		"?minDownPercent=1&search=10.0.4": nil,
+		"?minDownPercent=1&search=198.":   nil,
+		// No value is no filter
+		"?minDown=&minDownPercent=&sort=range":             {limit, below, two, all, pending, one, other, empty},
+		"?minDown=1&minDownPercent=1&down=true&search=two": {two},
+	} {
+		a := getSubnets(t, srv, query)
+		total := len(want)
+		if strings.Contains(query, "limit=1") {
+			total = 2
+		}
+		if got := subnetRanges(a); got != strings.Join(want, " ") || a.Total != total || a.Subnets == nil {
+			t.Errorf("%s: total %d: %s, expected %d: %v", query, a.Total, got, total, want)
+		}
+	}
+
+	for _, tc := range []struct{ query, message string }{
+		{"?minDown=0", "The query parameter minDown must be a whole number from 1 to "},
+		{"?minDown=-1", "The query parameter minDown must be"},
+		{"?minDown=x", "The query parameter minDown must be"},
+		{"?minDown=1.5", "The query parameter minDown must be"},
+		{"?minDown=99999999999999999999", "The query parameter minDown must be"},
+		{"?minDownPercent=0", "The query parameter minDownPercent must be a whole number from 1 to 100"},
+		{"?minDownPercent=101", "The query parameter minDownPercent must be a whole number from 1 to 100"},
+		{"?minDownPercent=-5", "The query parameter minDownPercent must be a whole number from 1 to 100"},
+		{"?minDownPercent=10%25", "The query parameter minDownPercent must be a whole number from 1 to 100"},
+		{"?minDownPercent=9.5", "The query parameter minDownPercent must be a whole number from 1 to 100"},
+	} {
+		rec := serve(srv, http.MethodGet, "/api/subnets"+tc.query, "")
+		if rec.Code != http.StatusBadRequest || !strings.HasPrefix(rec.Body.String(), `{"error":"`+tc.message) {
+			t.Errorf("%s: %d %s", tc.query, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestSubnetPages(t *testing.T) {
 	srv, _ := subnetServer(t)
 	for _, tc := range []struct {

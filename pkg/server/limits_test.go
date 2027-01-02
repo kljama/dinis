@@ -131,6 +131,7 @@ func TestLargeRequestsHaveALimit(t *testing.T) {
 		{"POST", "/api/config/preview", true},
 		{"GET", "/api/summary", false},
 		{"GET", "/api/subnets/matrix", false},
+		{"GET", "/api/subnets/matrix?cidr=10.0.0.0/24", true},
 		{"GET", "/api/cidrs", false},
 		{"GET", "/metrics", false},
 		{"GET", "/health", false},
