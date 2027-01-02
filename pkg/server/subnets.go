@@ -51,6 +51,18 @@ func subnetNames(cidrs []store.CIDRConfig) map[string]string {
 	return names
 }
 
+// subnetsWithName returns the CIDRs whose description contains search, which is in lower
+// case. The result is not nil.
+func (c *Coordinator) subnetsWithName(search string) map[string]bool {
+	found := map[string]bool{}
+	for cidr, name := range subnetNames(c.store.GetCIDRs()) {
+		if strings.Contains(strings.ToLower(name), search) {
+			found[cidr] = true
+		}
+	}
+	return found
+}
+
 // subnetRows returns one row for each configured CIDR, with the number of its hosts. A host
 // is in the CIDR of its field cidr. The rows are from the cache if no host and no target
 // changed since the count, for a maximum of snapshotCacheTTL. Requests that come while

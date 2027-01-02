@@ -2528,13 +2528,15 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pageStr := r.URL.Query().Get("page")
-	limitStr := r.URL.Query().Get("limit")
-	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
-	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
-	subnet := strings.TrimSpace(r.URL.Query().Get("subnet"))
-	sortField := r.URL.Query().Get("sort")
-	lightweight := r.URL.Query().Get("lightweight") == "true"
+	// One parse of the query string for the parameters of the list
+	query := r.URL.Query()
+	pageStr := query.Get("page")
+	limitStr := query.Get("limit")
+	search := strings.ToLower(strings.TrimSpace(query.Get("search")))
+	status := strings.ToLower(strings.TrimSpace(query.Get("status")))
+	subnet := strings.TrimSpace(query.Get("subnet"))
+	sortField := query.Get("sort")
+	lightweight := query.Get("lightweight") == "true"
 
 	var allHosts []*pinger.HostState
 	if lightweight {
@@ -2549,15 +2551,11 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The names of the subnets for the search, in lower case. A host without an alias has
-	// the name of its subnet as its alias, a host with an alias does not.
-	var subnetSearchNames map[string]string
-	if search != "" {
-		subnetSearchNames = subnetNames(s.coord.store.GetCIDRs())
-		for cidr, name := range subnetSearchNames {
-			subnetSearchNames[cidr] = strings.ToLower(name)
-		}
-	}
+	// The subnets whose name has the search text. DINIS makes the list only for the first
+	// host that no other field matches: the names are not necessary for a search for an
+	// address. A host without an alias has the name of its subnet as its alias, a host with
+	// an alias does not.
+	var namedSubnets map[string]bool
 
 	filtered := []*pinger.HostState{} // not nil: a page with no hosts has [] and not null
 	for _, h := range allHosts {
@@ -2573,9 +2571,13 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 			matchCIDR := strings.Contains(strings.ToLower(h.CIDR), search)
 			matchExcl := strings.Contains(strings.ToLower(h.ExclusionReason), search)
 			matchNotes := strings.Contains(strings.ToLower(h.Notes), search)
-			if !matchIP && !matchAlias && !matchCIDR && !matchExcl && !matchNotes &&
-				!strings.Contains(subnetSearchNames[h.CIDR], search) {
-				continue
+			if !matchIP && !matchAlias && !matchCIDR && !matchExcl && !matchNotes {
+				if namedSubnets == nil {
+					namedSubnets = s.coord.subnetsWithName(search)
+				}
+				if !namedSubnets[h.CIDR] {
+					continue
+				}
 			}
 		}
 
