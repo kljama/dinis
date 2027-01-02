@@ -197,7 +197,7 @@ At the start, DINIS also removes each sample with an incorrect value from a flee
 - A time with a year that is not from 0 to 9999 in UTC.
 - A number of hosts that is less than zero.
 
-DINIS gives no warning for these samples. The subsequent save of the file does not include them.
+DINIS gives no warning for these samples. DINIS does not include these samples when it subsequently saves the file.
 
 If DINIS cannot read the file, it writes a warning to the log. Examples are `permission denied` and a directory with the name of the file. DINIS then starts with an empty fleet history and does not write the file. The new samples stay only in memory. Correct the cause, then start DINIS again.
 
