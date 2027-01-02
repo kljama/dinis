@@ -32,6 +32,9 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 ### Added
 
 - The field `downSince` of a `DOWN` host in the API.
+- The fleet history. DINIS saves the number of `UP`, `DOWN` and pending hosts each 5 minutes. It keeps 7 days.
+- The endpoint `GET /api/fleet/history?window=24h|7d` returns the fleet history. The InfluxDB export is not necessary.
+- The new file `<data>.history.json` holds the fleet history, for example `data/dinis.history.json`. Add it to your backup.
 
 ### Changed
 

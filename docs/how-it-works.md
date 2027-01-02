@@ -108,6 +108,13 @@ DINIS keeps its data in these locations:
   If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). DINIS writes the request and the full error to its log. If more such requests come, DINIS does not write a line for each one: it writes one line each minute, with the number of these requests and with the last one. It does the same if it cannot write the state file. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
 - **State file.** This file is in the same directory as the data file. Its name is the name of the data file with `.state.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.state.json`. The file contains the IP address and `downSince` of each `DOWN` host. DINIS saves this file each 5 seconds while the `DOWN` hosts change, and when it stops. A host that is `UP` again, that is excluded, or that DINIS does not monitor now leaves the file.
 
+- **Fleet history file.** This file is in the same directory as the data file. Its name is the name of the data file with `.history.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.history.json`.
+  - The file contains the samples of the [fleet history](api.md#fleet-history): the time and the number of `UP`, `DOWN` and pending hosts.
+  - DINIS saves the file after each new sample. Only the owner of the file can read it (mode `0600`).
+  - The file has a maximum of 2016 samples. These are the samples of 7 days.
+  - At the start, DINIS reads a maximum of 1 MiB (1,048,576 bytes). If DINIS cannot read the file, it writes a warning to the log. DINIS then starts with an empty fleet history, and the next sample replaces the file.
+  - If DINIS cannot write the file, it writes the error to its log. The samples stay in memory, and the next save that works writes them.
+
 - **Memory.** DINIS keeps a latency history in memory. After a restart, this history is empty. For each host, the history contains:
   - The last 128 raw samples (more if `timeoutMs` is longer than 1 second).
   - 1-minute rollups for 2 hours.

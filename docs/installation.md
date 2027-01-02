@@ -205,7 +205,7 @@ Make a backup before each update. These are the parts:
 |---|---|
 | CIDRs, exclusion rules, settings | The [configuration file](configuration.md#configuration-file). |
 | Aliases and notes of the monitored hosts | The [CSV export](configuration.md#host-aliases-and-notes-as-csv). |
-| All data of DINIS: the data file and the state file | A copy of the data directory (see below). Refer to [Data storage](how-it-works.md#data-storage). |
+| All data of DINIS: the data file, the state file and the fleet history file | A copy of the data directory (see below). Refer to [Data storage](how-it-works.md#data-storage). |
 | Your settings of the stack | `.env`, and `tls.crt` and `tls.key` in `NGINX_CERT_DIR`. These files have secrets. |
 | Probe results | The Docker volume `influxdb3-data`. This manual has no procedure for a backup of InfluxDB. Refer to the documentation of InfluxDB 3 Core. |
 
@@ -213,17 +213,19 @@ Make a backup before each update. These are the parts:
 
 The commands make a new directory in `dinis-backup/`, with the date and the time in its name. You can run them while DINIS runs. If the directory of that second exists already, they stop and copy nothing. They do not copy `.env` and the certificate files: save a copy of these files too.
 
-For the Compose stack, in the directory of DINIS:
+For the Compose stack, in the directory of DINIS. The copy contains `dinis.json`, `dinis.state.json` and `dinis.history.json`:
 
 ```bash
 D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" && docker compose cp dinis:/data/. "$D/"
 ```
 
-For the standalone binary, in the directory where you start it (with a different `-data` value, copy that data file and its state file):
+For the standalone binary, go to the directory where you start DINIS. Then run this command. It copies `data/dinis.json`, `data/dinis.state.json` and `data/dinis.history.json`:
 
 ```bash
-D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" && cp data/dinis.json data/dinis.state.json "$D/"
+D="dinis-backup/$(date +%Y%m%d-%H%M%S)" && mkdir -p dinis-backup && mkdir "$D" && cp data/dinis.json data/dinis.state.json "$D/" && { [ ! -f data/dinis.history.json ] || cp data/dinis.history.json "$D/"; }
 ```
+
+The file `data/dinis.history.json` is there only after the first fleet sample. With a different `-data` value, copy that data file, its state file and its fleet history file.
 
 ### Restore the data directory
 
@@ -246,11 +248,11 @@ docker compose up -d
 For the standalone binary:
 
 1. Stop DINIS (press Ctrl+C, or stop its service).
-2. Copy the two files back:
+2. Copy `dinis.json`, `dinis.state.json` and `dinis.history.json` back:
    ```bash
-   mkdir -p data && cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/
+   mkdir -p data && cp dinis-backup/<date-time>/dinis.json dinis-backup/<date-time>/dinis.state.json data/ && { [ ! -f dinis-backup/<date-time>/dinis.history.json ] || cp dinis-backup/<date-time>/dinis.history.json data/; }
    ```
-   With a different `-data` value, copy that data file and its state file back into the directory of the data file. The directory must exist: create it first.
+   If the backup has no `dinis.history.json`, DINIS keeps the current fleet history. With a different `-data` value, copy the three files into the directory of the data file. The directory must exist: create it first.
 3. Start DINIS.
 
 The latency history in memory is not part of the backup.
