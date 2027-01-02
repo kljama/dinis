@@ -324,7 +324,7 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 		log.Printf("[INFLUXDB] Created database %q with retention period %s", w.bucket, w.retention)
 		return nil
 	case status == http.StatusConflict && w.keepExisting:
-		log.Printf("[INFLUXDB] Database %q exists. DINIS does not change its retention period, because INFLUXDB3_RETENTION_DAYS and -influxdb-retention-days are not set", w.bucket)
+		w.logKeptDatabase(ctx)
 		return nil
 	case status == http.StatusConflict:
 		// The database exists: apply the retention period to it
@@ -343,6 +343,23 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 	log.Printf("[INFLUXDB] Warning: could not set retention period %s on database %q (status %d: %q); writing without it", w.retention, w.bucket, status, shortText(msg))
 	return nil
 }
+
+// logKeptDatabase writes the log line of a database that DINIS does not change. A database
+// without a retention period grows without a limit, so the line then says this.
+func (w *Writer) logKeptDatabase(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, retentionLookupWait)
+	defer cancel()
+	q := &Querier{url: w.url, db: w.bucket, token: w.token, client: w.client}
+	// If DINIS cannot read the period, the second line is also correct
+	if period, found, err := q.RetentionPeriod(ctx); err == nil && found && period == 0 {
+		log.Printf("[INFLUXDB] Database %q is there and has no retention period: InfluxDB keeps all data. DINIS does not change it. To set a period, set INFLUXDB3_RETENTION_DAYS or -influxdb-retention-days, and start DINIS again. InfluxDB then deletes the data that is not in the period", w.bucket)
+		return
+	}
+	log.Printf("[INFLUXDB] Database %q is there. DINIS does not change its retention period, because INFLUXDB3_RETENTION_DAYS and -influxdb-retention-days are not set", w.bucket)
+}
+
+// retentionLookupWait: the first write waits for the retention period a maximum of this time.
+const retentionLookupWait = 5 * time.Second
 
 func (w *Writer) configureDatabase(ctx context.Context, method string, body []byte) (int, string, error) {
 	req, err := newRequest(ctx, method, w.url, "/api/v3/configure/database", body)

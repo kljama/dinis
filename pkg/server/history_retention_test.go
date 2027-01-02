@@ -98,3 +98,41 @@ func TestHistoryWindowFollowsTheRetentionPeriod(t *testing.T) {
 		})
 	}
 }
+
+// DINIS reads the retention period again after a minute: a change of the database then has an
+// effect without a new start.
+func TestRetentionPeriodIsReadAgainAfterAMinute(t *testing.T) {
+	srv, coord, cleanup := setupTestServer(t)
+	defer cleanup()
+	stub := &retentionInflux{databases: `[{"database_name":"dinis","retention_period_ns":604800000000000}]`}
+	influx := httptest.NewServer(stub)
+	defer influx.Close()
+	coord.SetInfluxDB(nil, influxdb.NewQuerier(influxdb.Config{URL: influx.URL, Bucket: "dinis"}), 0)
+	window := func(host string) string {
+		return serve(srv, http.MethodGet, "/api/hosts/192.0.2."+host+"/history?window=1440h", "").Header().Get("X-History-Window")
+	}
+
+	before := time.Now()
+	if got := window("1"); got != "168h0m0s" {
+		t.Fatalf("expected the window 168h0m0s, got %q", got)
+	}
+	expires := coord.retention.expires
+	if expires.Before(before.Add(time.Minute)) || expires.After(time.Now().Add(time.Minute)) {
+		t.Errorf("expected the period to expire in 1 minute, got %v", expires.Sub(before))
+	}
+	stub.mu.Lock()
+	stub.databases = `[{"database_name":"dinis","retention_period_ns":5184000000000000}]`
+	stub.mu.Unlock()
+	if got := window("2"); got != "168h0m0s" {
+		t.Errorf("before the minute ends: expected the window 168h0m0s, got %q", got)
+	}
+	coord.retention.expires = time.Now() // the minute ends
+	if got := window("3"); got != "1440h0m0s" {
+		t.Errorf("after the minute: expected the window 1440h0m0s, got %q", got)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.lookups != 2 {
+		t.Errorf("expected 2 requests for the retention period, got %d", stub.lookups)
+	}
+}

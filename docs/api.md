@@ -256,7 +256,9 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
 - The maximum window is the retention period of the database. DINIS makes a longer window shorter.
 - The response header `X-History-Window` gives the window that DINIS used, for example `168h0m0s`.
-- DINIS reads the retention period from InfluxDB, a maximum of one time each minute. If it cannot read it, it uses `INFLUXDB3_RETENTION_DAYS`. With no period or no value, the maximum is 365 days.
+- DINIS reads the retention period from InfluxDB, a maximum of one time each minute. 
+  - If the database has no retention period, the maximum is 365 days.
+  - If DINIS cannot read the period, or if there is no database, the maximum is the value of `INFLUXDB3_RETENTION_DAYS` (or `-influxdb-retention-days`). Without a value, or with `0`, it is 365 days.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
 - The first point and the last point have `"partial": true`. They contain only a part of their period.
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all probes with a reply in the point.
@@ -350,7 +352,7 @@ scrape_configs:
 | `dinis_influxdb_buffer_bytes` | The probe data that InfluxDB does not have at this time. |
 | `dinis_influxdb_write_errors_total` | The InfluxDB writes and database setups that had a failure after all retries. |
 | `dinis_influxdb_lines_dropped_total` | The probe results that DINIS did not write to InfluxDB (buffer full, or rejected by InfluxDB). |
-| `dinis_influxdb_database_ready` | `1` when the database has its retention period. |
+| `dinis_influxdb_database_ready` | `1` after the setup of the database, or if there is no setup (`INFLUXDB3_RETENTION_DAYS=0`). It does not show the retention period of the database. |
 | `dinis_influxdb_last_write_timestamp_seconds` | The last InfluxDB write without a failure (Unix time). |
 | `dinis_build_info{version}`, `dinis_start_time_seconds` | The version and the start time of DINIS. |
 | `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | The Go runtime values. |
