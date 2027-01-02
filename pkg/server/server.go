@@ -118,6 +118,8 @@ type Coordinator struct {
 	histMu        sync.Mutex
 	histCache     map[string]cachedHistory
 
+	subnetCache subnetCache // see subnets.go
+
 	startedAt time.Time
 }
 
@@ -420,12 +422,7 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 	}
 
 	index := newCIDRIndex(cidrs)
-	descriptions := make(map[string]string, len(cidrs))
-	for _, cfg := range cidrs {
-		if _, ok := descriptions[cfg.CIDR]; !ok && cfg.Description != "" {
-			descriptions[cfg.CIDR] = cfg.Description
-		}
-	}
+	descriptions := subnetNames(cidrs)
 
 	// One snapshot each, instead of a locked lookup for every host
 	statuses := c.pinger.GetStatusMap()
@@ -1947,7 +1944,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/hosts", s.largeRequest(s.handleHosts))
 	s.mux.HandleFunc("/api/hosts/", s.handleHostDetailOrAction)
 
-	// Subnet Matrix & Heatmap
+	// Subnet list, Subnet Matrix & Heatmap
+	s.mux.HandleFunc("/api/subnets", s.handleSubnets)
 	s.mux.HandleFunc("/api/subnets/matrix", s.handleSubnetsMatrix)
 
 	// Outlier & degraded host queue
@@ -2504,6 +2502,18 @@ func getStatusWeight(h *pinger.HostState) int {
 	return 6
 }
 
+// pageBounds returns the part of a list of total entries that is the page with this number,
+// and the number of pages. page and limit are 1 or more.
+func pageBounds(page, limit, total int) (start, end, totalPages int) {
+	// A page after the last page is empty. The comparison comes before the multiplication:
+	// with a very large page number, (page-1)*limit overflows to 0 or to a negative number.
+	start = total
+	if page-1 <= total/limit {
+		start = min((page-1)*limit, total)
+	}
+	return start, min(start+limit, total), (total + limit - 1) / limit
+}
+
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -2522,6 +2532,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	limitStr := r.URL.Query().Get("limit")
 	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
 	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	subnet := strings.TrimSpace(r.URL.Query().Get("subnet"))
 	sortField := r.URL.Query().Get("sort")
 	lightweight := r.URL.Query().Get("lightweight") == "true"
 
@@ -2533,13 +2544,28 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// If no query parameters, maintain legacy response format (raw slice) for backward compatibility
-	if pageStr == "" && limitStr == "" && search == "" && status == "" && sortField == "" {
+	if pageStr == "" && limitStr == "" && search == "" && status == "" && subnet == "" && sortField == "" {
 		writeJSON(w, http.StatusOK, allHosts)
 		return
 	}
 
+	// The names of the subnets for the search, in lower case. A host without an alias has
+	// the name of its subnet as its alias, a host with an alias does not.
+	var subnetSearchNames map[string]string
+	if search != "" {
+		subnetSearchNames = subnetNames(s.coord.store.GetCIDRs())
+		for cidr, name := range subnetSearchNames {
+			subnetSearchNames[cidr] = strings.ToLower(name)
+		}
+	}
+
 	filtered := []*pinger.HostState{} // not nil: a page with no hosts has [] and not null
 	for _, h := range allHosts {
+		// Subnet filter: the exact text of the CIDR
+		if subnet != "" && h.CIDR != subnet {
+			continue
+		}
+
 		// Search filter
 		if search != "" {
 			matchIP := strings.Contains(strings.ToLower(h.IP), search)
@@ -2547,7 +2573,8 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 			matchCIDR := strings.Contains(strings.ToLower(h.CIDR), search)
 			matchExcl := strings.Contains(strings.ToLower(h.ExclusionReason), search)
 			matchNotes := strings.Contains(strings.ToLower(h.Notes), search)
-			if !matchIP && !matchAlias && !matchCIDR && !matchExcl && !matchNotes {
+			if !matchIP && !matchAlias && !matchCIDR && !matchExcl && !matchNotes &&
+				!strings.Contains(subnetSearchNames[h.CIDR], search) {
 				continue
 			}
 		}
@@ -2633,6 +2660,16 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 				return a.h.LatencyMs < b.h.LatencyMs
 			}
 			return cmpIP(a, b)
+		case "downsince-desc", "downsince-asc":
+			// Only a DOWN host has downSince. The other hosts come last.
+			hasA, hasB := a.h.DownSince != nil, b.h.DownSince != nil
+			if hasA != hasB {
+				return hasA
+			}
+			if hasA && !a.h.DownSince.Equal(*b.h.DownSince) {
+				return a.h.DownSince.After(*b.h.DownSince) == (sortField == "downsince-desc")
+			}
+			return cmpIP(a, b)
 		case "loss":
 			if a.h.PacketLoss != b.h.PacketLoss {
 				return a.h.PacketLoss > b.h.PacketLoss
@@ -2647,23 +2684,12 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	total := len(filtered)
-
-	// A page after the last page is empty. The comparison comes before the multiplication:
-	// with a very large page number, (page-1)*limit overflows to 0 or to a negative number.
-	start := total
-	if page-1 <= total/limit {
-		start = min((page-1)*limit, total)
-	}
-	end := min(start+limit, total)
+	start, end, totalPages := pageBounds(page, limit, total)
 
 	pagedHosts := filtered[start:end]
 	if lightweight {
 		// The snapshot has no latency history; add it for the hosts of this page only
 		s.coord.pinger.FillLatencyHistory(pagedHosts)
-	}
-	totalPages := 0
-	if limit > 0 {
-		totalPages = (total + limit - 1) / limit
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{

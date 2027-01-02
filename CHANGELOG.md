@@ -31,11 +31,14 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 
 ### Added
 
+- The endpoint `GET /api/subnets` returns each configured subnet with the number of its hosts. It has search, a filter, sort and pages.
+- `/api/hosts` has the new parameter `subnet` and the new sort values `downsince-desc` and `downsince-asc`.
 - The field `downSince` of a `DOWN` host in the API.
 
 ### Changed
 
 - The documentation is now in `README.md` (first start) and in the manuals in `docs/`.
+- The `search` parameter of `/api/hosts` also finds the name of the subnet. A search can now give more hosts.
 
 ### Removed
 

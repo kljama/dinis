@@ -113,6 +113,7 @@ curl -N http://localhost:8080/api/stream
 | `POST` | `/api/hosts/{ip}/promote` | Makes the host a static target. DINIS monitors a static target also after you delete its range. |
 | `PUT`, `POST` | `/api/hosts/{ip}/meta` | Sets the alias and the notes. The request replaces both values. If a field is not in the request, its value becomes empty. If DINIS does not monitor the host, DINIS returns `404`. Refer to [Text fields](#text-fields). |
 | `DELETE` | `/api/hosts/{ip}/enrollment` | Removes a discovered host or a promoted host from the monitored hosts. For a single-IP CIDR target, DINIS returns `409`. If DINIS does not have the host, DINIS returns `404`. Refer to [Remove a target](how-it-works.md#remove-a-target). |
+| `GET` | `/api/subnets` | Returns the configured subnets with the number of their hosts. Refer to [Subnet list](#subnet-list). |
 | `GET` | `/api/subnets/matrix` | Returns the subnet heatmap: the hosts in groups for each subnet, with the health of each block. DINIS divides ranges larger than /24 into /24 blocks. |
 | `GET` | `/api/outliers` | Returns the hosts with packet loss, high latency, or high jitter (`?limit=50`, maximum 500). |
 | `GET` | `/api/exclusions` | Returns the exclusion rules. |
@@ -122,6 +123,40 @@ curl -N http://localhost:8080/api/stream
 | `GET` | `/api/config` | Returns the configuration file: the CIDRs, the exclusion rules, and the settings. Refer to [Configuration file](configuration.md#configuration-file). |
 | `PUT`, `POST` | `/api/config` | Replaces the configuration with a configuration file. Refer to [Configuration file](configuration.md#configuration-file). |
 | `POST` | `/api/config/preview` | Shows the changes and the errors of a configuration file. DINIS changes nothing. |
+
+### Subnet list
+
+`GET /api/subnets` returns one entry for each configured CIDR. The response is a JSON object with `total`, `page`, `limit`, `totalPages` and `subnets`.
+
+```bash
+curl "http://localhost:8080/api/subnets?down=true&sort=worst"
+```
+
+```json
+{"limit":25,"page":1,"subnets":[{"name":"LAN","range":"192.168.1.0/24","up":40,"down":3,"pending":0,"excluded":1}],"total":1,"totalPages":1}
+```
+
+| Field of an entry | Content |
+|---|---|
+| `name` | The description of the CIDR. It can be empty. |
+| `range` | The CIDR. |
+| `up`, `down`, `pending`, `excluded` | The number of monitored hosts with this status. |
+
+| Parameter | Values |
+|---|---|
+| `search` | The text to find in the name or in the range. Upper case and lower case are equal. |
+| `down` | `true` shows only the subnets with `DOWN` hosts. `false` (default) shows all subnets. |
+| `sort` | `worst` (default), `name` or `range`. |
+| `page` | The page number. The first page is 1. The default is 1. |
+| `limit` | The number of subnets on each page. The default is 25. The maximum is 500. |
+
+- `worst` puts the subnet with the largest share of `DOWN` hosts first. The share is `down / (up + down)`. With equal shares, more `DOWN` hosts come first.
+- `name` sorts by the name. For a subnet without a name, DINIS uses the range.
+- `range` sorts by the address.
+- For each other value of `down` or `sort`, DINIS returns `400`. For `page` and `limit`, the same values are wrong as for `/api/hosts`.
+- DINIS counts a host in one subnet only: the `cidr` of the host. This is usually the smallest enabled CIDR that contains the host.
+- A disabled CIDR is also in the list. A host outside all configured CIDRs is not in a count, for example a promoted host without its range.
+- DINIS keeps the counts for a maximum of 1 second. After a status change, it counts again.
 
 ### Query parameters for `/api/hosts`
 
@@ -133,8 +168,9 @@ curl -N http://localhost:8080/api/stream
 | `page` | The page number. The first page is 1. A page after the last page contains no hosts. If the parameter has no value, DINIS uses 1. For another value that is not a whole number of 1 or more, and for a number that is too large for the computer (for example, `99999999999999999999`), DINIS returns `400`. |
 | `limit` | The number of hosts on each page. The default is 50, also if the parameter has no value. The maximum is 500: a larger number gives 500, if it is not too large for the computer. The values that are wrong for `page` are also wrong for `limit`: DINIS returns `400`. The maximum and the wrong values are the same for the `limit` of `/api/outliers` (default 50). |
 | `status` | `all`, `up`, `down` (all `DOWN` hosts), `pending`, `excluded`. Another value gives no hosts. |
-| `search` | The text to find in the IP, the alias, the CIDR, the notes, or the exclusion reason |
-| `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`. The default is `ip-asc`. |
+| `search` | The text to find in the IP, the alias, the CIDR, the notes, the exclusion reason, or the name of the subnet |
+| `subnet` | A CIDR. DINIS returns only the hosts with this `cidr`. Use the text of `range` from `/api/subnets`. |
+| `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`, `downsince-desc`, `downsince-asc`. The default is `ip-asc`. `downsince-desc` puts the newest outage first. Hosts without `downSince` come last. |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the recent latency list only to the hosts on the page. |
 
 ### Request bodies
