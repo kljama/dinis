@@ -287,10 +287,13 @@
   // The open dialogs, the top one last. Each has the element that gets the focus again.
   const openDialogs = [];
   const dialogElements = [el.cidrModal, el.editCidrModal, el.exclusionsModal, el.hostDetailModal, el.modalAuth];
-  // Dialogs with text that the user typed and did not save
+  // Dialogs with text that the user typed and did not save. Only an open dialog gets the mark:
+  // a field of a dialog that closes can send "change" after the close, when the focus moves.
   const typedDialogs = new Set();
   dialogElements.forEach(modal => {
-    ['input', 'change'].forEach(type => modal.addEventListener(type, () => typedDialogs.add(modal)));
+    ['input', 'change'].forEach(type => modal.addEventListener(type, () => {
+      if (openDialogs.some(d => d.modal === modal)) typedDialogs.add(modal);
+    }));
   });
 
   // A host card, a table row and a list entry get a new element at each refresh. The key finds
@@ -535,7 +538,7 @@
     // Dialogs are for the page that the user leaves. The token dialog is for all pages.
     const dialogs = openDialogs.map(d => d.modal).filter(m => m !== el.modalAuth);
     if (dialogs.some(m => typedDialogs.has(m)) &&
-        !confirm('You did not save the text in the dialog. Discard it and go to a different page?')) {
+        !confirm('You did not save the text in the dialog. If you go to a different page, the dashboard discards it. Do you want to continue?')) {
       history.pushState(null, '', `#${state.page}`); // stay on the page, without "hashchange"
       return;
     }
@@ -2987,7 +2990,7 @@
   // the two runs at a time (handleSaveSettings has the check for the other order).
   function importMustWait() {
     if (!savingSettings) return false;
-    showToast('The Save is not complete. Wait, then import the file again.', 'error');
+    showToast('The Save is not complete. Wait. Then import the file again.', 'error');
     return true;
   }
 

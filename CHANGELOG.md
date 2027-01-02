@@ -80,7 +80,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - On the Settings page, **Save** sends only the fields that you changed. Thus it does not overwrite changes of other users in the other fields.
 - The Settings page keeps the changes that you did not save when you go to a different page. Then the text **(not saved)** shows next to **Settings**. Before you reload or close the page, the browser asks you.
 - While a dialog contains text that you did not save, the dashboard asks you before it goes to a different page. The browser also asks you before you reload the page, close it, or leave the dashboard.
-- You cannot import a configuration while a Save of the settings is not complete.
+- In one browser tab, you cannot import a configuration while a Save of the settings is not complete. A Save in a different tab, or by a different user, does not stop an import.
 
 ### Removed
 
