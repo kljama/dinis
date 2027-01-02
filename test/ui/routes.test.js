@@ -54,4 +54,3 @@ ui('each page refreshes its own data', async () => {
   }
   return [got.join('; ') === 'hosts: /api/hosts; subnets: /api/subnets/matrix; settings: /api/settings; overview: /api/outliers', got.join('; ')];
 });
-

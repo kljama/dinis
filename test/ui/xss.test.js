@@ -39,4 +39,3 @@ ui('XSS: an error text of DINIS makes no element in a list without data', async 
   const bad = t.doc.querySelectorAll('img, script, iframe, [onerror], [onload]').length;
   return [bad === 0 && !t.w.__xss && shown.length === lists.length && t.id('emptyStateTitle').textContent.includes('<img'), `${bad} elements, the text is in: ${shown.join()}`];
 });
-
