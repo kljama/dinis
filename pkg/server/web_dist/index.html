@@ -50,60 +50,54 @@
     </p>
 
     <!-- ============================ Overview ============================ -->
+    <!-- Only counts of the fleet: no host name, no address, and no list that grows with it -->
     <section class="page" id="page-overview" aria-labelledby="titleOverview">
-      <div class="page-head">
-        <h1 id="titleOverview">Overview</h1>
+      <h1 id="titleOverview" class="sr">Overview</h1>
+
+      <!-- A problem of the probes or of the export -->
+      <div id="monitorProblem" role="status"></div>
+
+      <div id="overviewEmpty" hidden>
+        <h2 class="overview-title">DINIS does not monitor a host.</h2>
+        <div class="buttons">
+          <button type="button" class="btn primary" id="btnEmptyAddSubnet">Add subnet</button>
+          <button type="button" class="btn quiet" id="btnEmptyImport">Import configuration</button>
+        </div>
       </div>
 
-      <dl class="figures" id="metricsBar">
-        <div class="figure">
-          <dt>Monitored hosts</dt>
-          <dd id="kpiTotal">--</dd>
-          <dd class="figure-sub" id="kpiCidrCount">-- subnets</dd>
+      <div id="overviewData">
+        <div class="health">
+          <a class="big" id="linkHealth" href="#hosts"><b id="healthShare">--</b> <span id="healthLabel">Loading...</span></a>
+          <p class="counts">
+            <a id="linkUp" href="#hosts" hidden><svg class="mk up" aria-hidden="true"><use href="#s-up"></use></svg><span id="overviewUp"></span></a>
+            <a id="linkDown" class="bad" href="#hosts" hidden><svg class="mk down" aria-hidden="true"><use href="#s-down"></use></svg><span id="overviewDown"></span></a>
+            <span id="noneDown" hidden>none down</span>
+            <a id="linkPending" href="#hosts" hidden><svg class="mk pend" aria-hidden="true"><use href="#s-pend"></use></svg><span id="overviewPending"></span></a>
+          </p>
+          <p class="delta" id="healthDelta"></p>
         </div>
-        <div class="figure">
-          <dt><svg class="mk up" aria-hidden="true"><use href="#s-up"></use></svg> Up</dt>
-          <dd id="kpiUp">--</dd>
-          <dd class="figure-sub" id="kpiHealthRate">--% up</dd>
-        </div>
-        <div class="figure">
-          <dt><svg class="mk down" aria-hidden="true"><use href="#s-down"></use></svg> Down</dt>
-          <dd id="kpiDown">--</dd>
-        </div>
-        <div class="figure">
-          <dt><svg class="mk excl" aria-hidden="true"><use href="#s-excl"></use></svg> Excluded</dt>
-          <dd id="kpiExcluded">--</dd>
-          <dd class="figure-sub" id="kpiExclRuleCount">-- rules</dd>
-        </div>
-        <div class="figure">
-          <dt>Average reply time</dt>
-          <dd id="kpiAvgLatency">--</dd>
-          <dd class="figure-sub" id="kpiPacingRate" title="DINIS spreads the probes across the interval">Spread across the interval</dd>
-        </div>
-      </dl>
 
-      <div class="block-head">
-        <h2 id="titleOutliers">Outliers <span class="count" id="outliersCountBadge" style="display:none;">0</span></h2>
-        <button type="button" id="btnRefreshOutliers" class="btn quiet">Refresh</button>
-      </div>
-      <p class="muted small">Hosts with probes that get no reply, slow replies, or an outage.</p>
-      <div class="table-container" tabindex="0" role="region" aria-labelledby="titleOutliers">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Severity</th>
-              <th>Host</th>
-              <th>Subnet</th>
-              <th>Loss</th>
-              <th>Average</th>
-              <th>P95</th>
-              <th>Jitter</th>
-              <th>Probes</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="outliersTableBody"></tbody>
-        </table>
+        <div class="block">
+          <div class="block-head">
+            <h2 id="titleTrend">Hosts up</h2>
+            <div class="seg" role="group" aria-label="Time range">
+              <button type="button" class="active" aria-pressed="true" data-trend="24h">24 h</button>
+              <button type="button" aria-pressed="false" data-trend="7d">7 d</button>
+            </div>
+          </div>
+          <div id="trendChart" class="trend"></div>
+        </div>
+
+        <div class="block">
+          <div class="block-head">
+            <h2 id="titleWorst">Subnets to look at</h2>
+          </div>
+          <p class="muted" id="worstMissing" hidden></p>
+          <div id="worstSubnets"></div>
+          <a class="btn quiet" id="linkSubnetsDown" href="#subnets" hidden></a>
+        </div>
+
+        <p class="monitor" id="monitorLine"></p>
       </div>
     </section>
 
@@ -128,6 +122,7 @@
           <option value="latency-desc">Slowest first</option>
           <option value="latency-asc">Fastest first</option>
           <option value="loss">Most loss first</option>
+          <option value="downsince-desc">Newest outage first</option>
         </select>
       </div>
 
@@ -137,6 +132,7 @@
           <button type="button" class="chip" aria-pressed="false" data-filter="down">Down <span class="count" id="countDown">0</span></button>
           <button type="button" class="chip" aria-pressed="false" data-filter="up">Up <span class="count" id="countUp">0</span></button>
           <button type="button" class="chip" aria-pressed="false" data-filter="excluded">Excluded <span class="count" id="countExcluded">0</span></button>
+          <button type="button" class="chip" aria-pressed="false" data-filter="pending">Not probed <span class="count" id="countPending">0</span></button>
         </div>
         <div class="seg" role="group" aria-label="View">
           <button type="button" id="btnViewGrid" class="active" aria-pressed="true">Cards</button>
@@ -188,6 +184,12 @@
         </button>
         <button type="button" id="btnOpenExclusions" class="btn quiet">Exclusions</button>
         <button type="button" id="btnOpenCIDR" class="btn primary">Add subnet</button>
+      </div>
+
+      <!-- A link of the overview shows only some subnets -->
+      <div id="subnetFilter" class="subnet-filter" hidden>
+        <span id="subnetFilterText"></span>
+        <button type="button" class="btn quiet" id="btnShowAllSubnets">Show all subnets</button>
       </div>
 
       <p class="muted small" id="matrixSubnetCount">0 subnets</p>

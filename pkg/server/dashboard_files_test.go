@@ -257,7 +257,7 @@ func TestDashboardChecksFailedRequests(t *testing.T) {
 		}
 	}
 	for _, text := range []string{
-		"No outliers.",
+		"No subnet has a large outage",
 		"No CIDRs configured. Add a subnet above.",
 		"No subnets. To add a subnet, click",
 		"No IP exclusion rules defined.",

@@ -62,7 +62,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 
 ### Added
 
-- The endpoint `GET /api/subnets` returns each configured subnet with the number of its hosts. It has search, a filter, sort and pages. The limit for large requests is also applicable to it.
+- The endpoint `GET /api/subnets` returns each configured subnet with the number of its hosts. It has search, a filter, sort and pages. The limit for large requests is also applicable to it. With `minDown` and `minDownPercent`, it returns only the subnets with that number and that percentage of `DOWN` hosts or more.
 - `/api/hosts` has the new parameter `subnet` and the new sort values `downsince-desc` and `downsince-asc`.
 - The field `downSince` of a `DOWN` host in the API.
 - A check of the documentation for some rules of ASD-STE100 Simplified Technical English. It operates with `go test ./...`. Refer to [Documentation language](docs/development.md#documentation-language).
@@ -77,6 +77,9 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - The documentation is in ASD-STE100 Simplified Technical English, but the released sections of this file did not change. The README gives the minimum Go version as "or a newer version".
 - The `search` parameter of `/api/hosts` also finds the name of the subnet. Thus, a search can give more hosts than before.
 - The dashboard has a new layout with four pages: Overview, Hosts, Subnets, and Settings. Each page has its own address, for example `#hosts`.
+- The Overview page shows only numbers for all hosts. It has no host names, and no list that becomes longer with more hosts. It shows the percentage of hosts that are up, and compares it with the percentage of 24 hours before. It has a chart for 24 hours or 7 days. It shows a maximum of five subnets that have at least 3 hosts down and at least 10 % of their hosts down. It also shows if DINIS sends the probes at the correct time, and if the InfluxDB export operates.
+- **Removed from the Overview page:** the table "Outliers". To find such hosts, open the Hosts page and sort with **Most loss first** or **Slowest first**. The average reply time, the probe rate, the number of addresses, and the number of exclusion rules do not show in the dashboard. `GET /api/outliers` and `GET /api/summary` did not change. While you see the Overview page, no message shows for a host that changes to `DOWN` or to `UP`.
+- The Hosts page has the filter **Not probed** and the sort **Newest outage first**.
 - The dashboard has a light theme and a dark theme. By default, it uses the theme of your system. On the Settings page, you can select a different theme.
 - **Run discovery**, **Exclusions**, and **Add subnet** are on the Subnets page. The settings are on the Settings page. To set the API token, click **Set token** on that page.
 - The name of the button **Un-enroll Host** is now **Stop monitoring**. The name of the button **Probe Now (Manual Ping)** is now **Probe now**.

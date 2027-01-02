@@ -59,8 +59,16 @@
     page: 'overview', // one of PAGES
     hosts: new Map(),      // IP -> Host object (current page / cache)
     subnetsMatrix: [],     // SubnetMatrixBlock[]
-    outliers: [],          // OutlierHost[]
+    // The subnets that a link of the overview shows: {down: true}, {cidr, name}, or null for all
+    subnetFilter: null,
     summary: null,
+    // Data of the overview
+    fleet: null,           // answer of /api/fleet/history?window=7d
+    fleetClock: 0,         // time of DINIS minus time of the browser, in ms
+    trendWindow: '24h',    // '24h' or '7d'
+    worstSubnets: null,    // subnets with a large outage, 5 or less
+    subnetsDown: 0,        // number of subnets with DOWN hosts
+    health: null,          // answer of /health
     discoveryStatus: {
       isScanning: false,
       lastRun: null,
@@ -108,7 +116,7 @@
 
   // DOM Elements
   const el = {
-    // Header & KPIs
+    // Header
     liveStatusBadge: document.getElementById('liveStatusBadge'),
     liveStatusText: document.getElementById('liveStatusText'),
     loadErrorBanner: document.getElementById('loadErrorBanner'),
@@ -116,29 +124,43 @@
     btnRetry: document.getElementById('btnRetry'),
     btnRunDiscovery: document.getElementById('btnRunDiscovery'),
     btnDiscoveryText: document.getElementById('btnDiscoveryText'),
-    kpiTotal: document.getElementById('kpiTotal'),
-    kpiCidrCount: document.getElementById('kpiCidrCount'),
-    kpiUp: document.getElementById('kpiUp'),
-    kpiHealthRate: document.getElementById('kpiHealthRate'),
-    kpiDown: document.getElementById('kpiDown'),
-    kpiAvgLatency: document.getElementById('kpiAvgLatency'),
-    kpiPacingRate: document.getElementById('kpiPacingRate'),
-    kpiExcluded: document.getElementById('kpiExcluded'),
-    kpiExclRuleCount: document.getElementById('kpiExclRuleCount'),
+    // Overview
+    pageOverview: document.getElementById('page-overview'),
+    monitorProblem: document.getElementById('monitorProblem'),
+    monitorLine: document.getElementById('monitorLine'),
+    overviewEmpty: document.getElementById('overviewEmpty'),
+    overviewData: document.getElementById('overviewData'),
+    btnEmptyAddSubnet: document.getElementById('btnEmptyAddSubnet'),
+    btnEmptyImport: document.getElementById('btnEmptyImport'),
+    linkHealth: document.getElementById('linkHealth'),
+    healthShare: document.getElementById('healthShare'),
+    healthLabel: document.getElementById('healthLabel'),
+    linkUp: document.getElementById('linkUp'),
+    overviewUp: document.getElementById('overviewUp'),
+    linkDown: document.getElementById('linkDown'),
+    overviewDown: document.getElementById('overviewDown'),
+    noneDown: document.getElementById('noneDown'),
+    linkPending: document.getElementById('linkPending'),
+    overviewPending: document.getElementById('overviewPending'),
+    healthDelta: document.getElementById('healthDelta'),
+    trendChart: document.getElementById('trendChart'),
+    trendButtons: document.querySelectorAll('[data-trend]'),
+    titleWorst: document.getElementById('titleWorst'),
+    worstMissing: document.getElementById('worstMissing'),
+    worstSubnets: document.getElementById('worstSubnets'),
+    linkSubnetsDown: document.getElementById('linkSubnetsDown'),
     // Pages
     main: document.getElementById('main'),
     header: document.querySelector('.top'),
     navLinks: document.querySelectorAll('.nav a'),
-    outliersCountBadge: document.getElementById('outliersCountBadge'),
     themeButtons: document.querySelectorAll('[data-theme-set]'),
 
     // View 1: Subnet Matrix
     matrixGridContainer: document.getElementById('matrixGridContainer'),
     matrixSubnetCount: document.getElementById('matrixSubnetCount'),
-
-    // View 2: Outliers Board
-    outliersTableBody: document.getElementById('outliersTableBody'),
-    btnRefreshOutliers: document.getElementById('btnRefreshOutliers'),
+    subnetFilter: document.getElementById('subnetFilter'),
+    subnetFilterText: document.getElementById('subnetFilterText'),
+    btnShowAllSubnets: document.getElementById('btnShowAllSubnets'),
 
     // View 3: Explorer Toolbar & Controls
     hostSearchInput: document.getElementById('hostSearchInput'),
@@ -148,6 +170,7 @@
     countDown: document.getElementById('countDown'),
     countUp: document.getElementById('countUp'),
     countExcluded: document.getElementById('countExcluded'),
+    countPending: document.getElementById('countPending'),
     sortSelect: document.getElementById('sortSelect'),
     btnViewGrid: document.getElementById('btnViewGrid'),
     btnViewTable: document.getElementById('btnViewTable'),
@@ -464,7 +487,10 @@
   const refreshFetchers = {
     summary: () => fetchSummary(),
     matrix: () => fetchSubnetsMatrix(),
-    outliers: () => fetchOutliers(),
+    worst: () => fetchWorstSubnets(),
+    netsDown: () => fetchSubnetsDown(),
+    health: () => fetchHealth(),
+    fleet: () => fetchFleet(),
     hosts: () => fetchHosts(state.currentPage),
     settings: () => fetchSettings(),
     discovery: () => fetchDiscoveryStatus(),
@@ -504,8 +530,11 @@
 
   // The data of the page that is open, which the periodic refresh gets
   function currentViewKinds() {
+    const overview = ['worst', 'netsDown', 'health'];
+    // A new sample comes each 5 minutes, and the answer has all samples of 7 days
+    if (Date.now() - fleetRequestedAt >= FLEET_REFRESH_MS) overview.push('fleet');
     return {
-      overview: ['outliers'],
+      overview,
       hosts: ['hosts'],
       subnets: ['matrix'],
       settings: ['settings'] // so the form shows the changes of other users
@@ -529,6 +558,10 @@
       else link.removeAttribute('aria-current');
     });
     document.title = `DINIS · ${name[0].toUpperCase()}${name.slice(1)}`;
+    // The filter of a link of the overview is for one visit of the page
+    if (name !== 'subnets' && state.subnetFilter) showSubnets(null);
+    // The chart takes the width of the page, and a hidden page has no width
+    if (name === 'overview') renderOverview();
   }
 
   // The hash changed: a link, or Back and Forward of the browser
@@ -548,7 +581,7 @@
     showPage(name);
     document.documentElement.scrollTop = 0;
 
-    if (name === 'overview') fetchOutliers();
+    if (name === 'overview') fetchOverview();
     else if (name === 'hosts') fetchHosts(state.currentPage);
     else if (name === 'subnets') fetchSubnetsMatrix();
     else loadSettingsForm();
@@ -630,10 +663,8 @@
       hideMatrixTooltip();
     });
 
-    // Outliers refresh
-    if (el.btnRefreshOutliers) {
-      el.btnRefreshOutliers.addEventListener('click', () => fetchOutliers());
-    }
+    // The links of the overview and the filter that they set
+    setupOverviewListeners();
 
     // Explorer Pagination
     el.btnPrevPage.addEventListener('click', () => {
@@ -906,13 +937,7 @@
 
     sse.addEventListener('summary_update', (e) => {
       try {
-        const before = state.summary;
         state.summary = JSON.parse(e.data);
-        // A removed or excluded host sends no event. The number on the outlier tab can
-        // change with it.
-        if (before && (before.totalTargets !== state.summary.totalTargets || before.excludedCount !== state.summary.excludedCount)) {
-          scheduleRefresh('outliers');
-        }
         markLoaded('summary');
         renderKPIs();
       } catch (err) {
@@ -932,12 +957,12 @@
 
         scheduleRender();
         // Summary arrives via summary_update; refetch the rest at most once per second
-        const kinds = ['outliers']; // also for the number of outliers
         if (state.page === 'subnets') {
-          kinds.push('matrix');
+          scheduleRefresh('matrix');
         }
-        scheduleRefresh(...kinds);
 
+        // The overview has only counts of the fleet, so it shows no message with a host
+        if (state.page === 'overview') return;
         if (payload.newStatus === 'DOWN') {
           showToast(`Host ${host.ip} (${host.alias || host.cidr}) is DOWN!`, 'error');
         } else if (payload.oldStatus === 'DOWN' && payload.newStatus === 'UP') {
@@ -1034,20 +1059,24 @@
 
   // Each kind of data that the page loads. "render" shows it again when a request fails: a list
   // without data must not say that all hosts are online.
-  function newDataKind(label, render) {
-    return { label, render, request: 0, latest: null, loadedAt: 0, error: '' };
+  function newDataKind(label, render, options) {
+    return { label, render, request: 0, latest: null, loadedAt: 0, error: '', ...options };
   }
 
   const dataKinds = {
     summary: newDataKind('summary', () => renderKPIs()),
     matrix: newDataKind('subnet heatmap', () => renderSubnetMatrix()),
-    outliers: newDataKind('outliers', () => renderOutliers()),
+    worst: newDataKind('subnets to look at', () => renderOverview()),
+    netsDown: newDataKind('subnets with hosts down', () => renderOverview()),
+    // /health answers 503 with its report if the monitoring does not work
+    health: newDataKind('health report', () => renderOverview(), { reportStatus: 503 }),
+    fleet: newDataKind('fleet history', () => renderOverview()),
     hosts: newDataKind('hosts', () => renderHosts()),
     // The form keeps its values if this fails: Save sends only the changed fields
     settings: newDataKind('settings', () => {}),
     discovery: newDataKind('discovery', () => {}),
-    cidrs: newDataKind('subnets', () => { renderCIDRTable(); renderSettingsSubnetsList(); renderKPIs(); }),
-    exclusions: newDataKind('exclusions', () => { renderExclusionTable(); renderKPIs(); })
+    cidrs: newDataKind('subnets', () => { renderCIDRTable(); renderSettingsSubnetsList(); }),
+    exclusions: newDataKind('exclusions', () => renderExclusionTable())
   };
 
   // Loads one kind of data and gives it to "apply". If this fails, the page keeps the old data
@@ -1065,10 +1094,12 @@
     const request = ++load.request;
     let data = null;
     let error = '';
+    let response = null;
     try {
       // Without a time limit, a request that hangs stops the refresh of its kind of data
       const res = await apiFetch(url, { signal: AbortSignal.timeout(60000) });
-      if (!res.ok) {
+      response = res;
+      if (!res.ok && res.status !== load.reportStatus) {
         error = await errorText(res);
       } else {
         data = await res.json().catch(() => { error = 'the answer is not valid'; });
@@ -1081,7 +1112,7 @@
     if (!error) {
       markLoaded(kind);
       try {
-        apply(data);
+        apply(data, response);
       } catch (e) {
         console.error(`Failed to show ${load.label}:`, e);
         error = 'the page cannot show the answer';
@@ -1107,7 +1138,7 @@
     return Object.keys(dataKinds).filter(kind => dataKinds[kind].error);
   }
 
-  // An empty list has a meaning (for example "no outliers") only if the last request worked. If
+  // An empty list has a meaning (for example "no large outage") only if the last request worked. If
   // not, this gives the text to show in its place.
   function missingDataText(kind) {
     const load = dataKinds[kind];
@@ -1140,7 +1171,7 @@
       fetchExclusions(),
       fetchSummary(),
       fetchSubnetsMatrix(),
-      fetchOutliers(),
+      fetchOverview(),
       fetchHosts(1)
     ]);
     renderAll(); // some parts show two kinds of data
@@ -1151,6 +1182,344 @@
       state.summary = data;
       renderKPIs();
     });
+  }
+
+  // The data of the overview. The summary has its own request and the event stream.
+  function fetchOverview() {
+    return Promise.all([fetchWorstSubnets(), fetchSubnetsDown(), fetchHealth(), fetchFleet()]);
+  }
+
+  // The server selects the subnets with a large outage: at least 3 hosts down and at least
+  // 10 % of the subnet down. Many small subnets with one host down can be at the top of the
+  // order "worst", so the dashboard cannot do this with a page of all subnets.
+  function fetchWorstSubnets() {
+    return loadData('worst', '/api/subnets?minDown=3&minDownPercent=10&sort=worst&limit=5', data => {
+      state.worstSubnets = data.subnets.slice(0, 5);
+      renderOverview();
+    });
+  }
+
+  function fetchSubnetsDown() {
+    return loadData('netsDown', '/api/subnets?down=true&limit=1', data => {
+      state.subnetsDown = data.total;
+      renderOverview();
+    });
+  }
+
+  function fetchHealth() {
+    return loadData('health', '/health', report => {
+      if (!report.probing) throw new Error('no health report');
+      state.health = report;
+      renderOverview();
+    });
+  }
+
+  // The answer for 7 days is also good for 24 hours
+  const FLEET_REFRESH_MS = 60000;
+  let fleetRequestedAt = 0;
+
+  function fetchFleet() {
+    fleetRequestedAt = Date.now();
+    return loadData('fleet', '/api/fleet/history?window=7d', (data, response) => {
+      if (!Array.isArray(data.samples)) throw new Error('no samples');
+      state.fleet = data;
+      // The samples have the time of DINIS. The clock of the browser can be wrong.
+      const date = Date.parse(response.headers.get('Date') || '');
+      state.fleetClock = date ? date - Date.now() : 0;
+      renderOverview();
+    });
+  }
+
+  // -------------------------------------------------------------
+  // OVERVIEW: only counts of the fleet
+  // -------------------------------------------------------------
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const TREND_WINDOWS = {
+    '24h': { ms: DAY_MS, name: 'the last 24 hours' },
+    '7d': { ms: 7 * DAY_MS, name: 'the last 7 days' }
+  };
+
+  function setupOverviewListeners() {
+    // A link opens a page with a filter. With a modifier key, the browser opens a new tab,
+    // and the filter of this tab does not change.
+    const onLink = (link, set) => link.addEventListener('click', e => {
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      set(e);
+      el.main.focus({ preventScroll: true }); // the link goes out of view
+    });
+    onLink(el.linkHealth, () => showHosts('all', 'status'));
+    onLink(el.linkUp, () => showHosts('up', 'status'));
+    onLink(el.linkDown, () => showHosts('down', 'downsince-desc'));
+    onLink(el.linkPending, () => showHosts('pending', 'status'));
+    onLink(el.linkSubnetsDown, () => showSubnets({ down: true }));
+    el.worstSubnets.addEventListener('click', e => {
+      const row = e.target.closest('a[data-cidr]');
+      if (!row || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      showSubnets({ cidr: row.dataset.cidr, name: row.dataset.name });
+      el.main.focus({ preventScroll: true });
+    });
+    el.btnShowAllSubnets.addEventListener('click', () => {
+      showSubnets(null);
+      el.main.focus({ preventScroll: true }); // the button goes out of view
+    });
+
+    el.trendButtons.forEach(button => button.addEventListener('click', () => {
+      state.trendWindow = button.dataset.trend;
+      el.trendButtons.forEach(b => setSelected(b, b === button));
+      renderTrend();
+    }));
+    window.addEventListener('resize', () => renderTrend());
+
+    el.btnEmptyAddSubnet.addEventListener('click', openCIDRModal);
+    el.btnEmptyImport.addEventListener('click', () => el.inputImportConfig.click());
+  }
+
+  // Sets the filter of the Hosts page. The link then opens the page, and that loads the hosts.
+  function showHosts(filter, sort) {
+    el.filterChips.forEach(chip => setSelected(chip, chip.dataset.filter === filter));
+    state.filter = filter;
+    state.sort = sort;
+    el.sortSelect.value = sort;
+    state.search = '';
+    el.hostSearchInput.value = '';
+    el.btnClearSearch.style.display = 'none';
+    state.currentPage = 1;
+  }
+
+  function showSubnets(filter) {
+    state.subnetFilter = filter;
+    // Make all cards again: a card that comes back must not go to the end of the list
+    el.matrixGridContainer.textContent = '';
+    renderSubnetMatrix();
+  }
+
+  // Sets the HTML code of an element only if it changes, so that a refresh does not make
+  // the same elements again
+  const shownHtml = new WeakMap();
+
+  function setHtml(element, html) {
+    if (shownHtml.get(element) === html) return;
+    shownHtml.set(element, html);
+    element.innerHTML = html;
+  }
+
+  // The same for a text: a live region can read the same text again
+  function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  // A share of hosts (0 to 1). Only a share of all hosts shows as 100 %.
+  function formatShare(share) {
+    if (share >= 1) return '100 %';
+    return `${Math.min(99.9, Math.round(share * 1000) / 10).toFixed(1)} %`;
+  }
+
+  // The share of hosts up. Excluded hosts and hosts without a result do not count.
+  function shareUp(up, down) {
+    return up + down > 0 ? up / (up + down) : null;
+  }
+
+  function fleetNow() {
+    return Date.now() + state.fleetClock;
+  }
+
+  function fleetPoints() {
+    return (state.fleet ? state.fleet.samples : [])
+      .map(s => ({ time: Date.parse(s.time), share: shareUp(s.up, s.down) }))
+      .filter(p => p.share !== null && !isNaN(p.time));
+  }
+
+  function renderOverview() {
+    const focused = document.activeElement;
+    const s = state.summary;
+    const empty = !!s && s.upCount + s.downCount + s.pendingCount === 0;
+    el.overviewEmpty.hidden = !empty;
+    el.overviewData.hidden = empty;
+    // The line is a part of the data, and with no hosts it is not in view. The box is.
+    renderMonitor();
+    if (!empty) {
+      renderHealthFigure();
+      renderTrend();
+      renderWorstSubnets();
+    }
+    // A link or a list that is hidden now cannot keep the focus
+    if (focused && el.pageOverview.contains(focused) && focused.closest('[hidden]')) {
+      el.main.focus({ preventScroll: true });
+    }
+  }
+
+  function renderHealthFigure() {
+    const s = state.summary;
+    const share = s ? shareUp(s.upCount, s.downCount) : null;
+    setText(el.healthShare, share === null ? '--' : formatShare(share));
+
+    let label = 'of hosts up';
+    if (!s) label = missingDataText('summary') || 'Loading...';
+    else if (share === null) label = 'No host has a result.';
+    else if (dataKinds.summary.error && dataKinds.summary.loadedAt) label += ` at ${formatTime(dataKinds.summary.loadedAt)}`;
+    setText(el.healthLabel, label);
+
+    el.linkUp.hidden = !s;
+    el.linkDown.hidden = !s || s.downCount === 0;
+    el.noneDown.hidden = !s || s.downCount > 0;
+    // Hosts that wait for their first probe show only if they are more than 1 % of the hosts
+    el.linkPending.hidden = !s || s.pendingCount * 100 <= s.upCount + s.downCount + s.pendingCount;
+    if (s) {
+      setText(el.overviewUp, `${s.upCount.toLocaleString()} up`);
+      setText(el.overviewDown, `${s.downCount.toLocaleString()} down`);
+      setText(el.overviewPending, `${s.pendingCount.toLocaleString()} not probed`);
+    }
+    renderComparison(share);
+  }
+
+  // Better, worse or the same as the sample of 24 hours before (15 minutes more or less)
+  function renderComparison(share) {
+    let kind = '';
+    let text = '';
+    const none = 'DINIS cannot compare with 24 h before.';
+    if (share !== null && !state.fleet) {
+      text = dataKinds.fleet.error ? `${none} ${missingDataText('fleet')}` : '';
+    } else if (share !== null) {
+      const target = fleetNow() - DAY_MS;
+      const tolerance = 15 * 60 * 1000;
+      const points = fleetPoints();
+      const distance = p => Math.abs(p.time - target);
+      const then = points.filter(p => distance(p) <= tolerance).sort((a, b) => distance(a) - distance(b))[0];
+      if (!then) {
+        if (points.length === 0) text = `${none} The fleet history is empty.`;
+        else if (points[0].time > target) text = `${none} The fleet history starts at ${formatTime(points[0].time)}.`;
+        else text = `${none} There is no fleet sample from that time.`;
+      } else {
+        const change = (share - then.share) * 100; // in points
+        if (Math.abs(change) < 0.1) {
+          text = 'The same as 24 h before';
+        } else {
+          kind = change < 0 ? 'worse' : 'better';
+          text = `${change < 0 ? 'Worse' : 'Better'} than 24 h before (${formatShare(then.share)})`;
+        }
+      }
+    }
+    el.healthDelta.className = `delta ${kind}`.trim();
+    const arrow = kind ? `<svg class="i" aria-hidden="true"><use href="#${kind === 'worse' ? 'i-down' : 'i-up'}"></use></svg>` : '';
+    setHtml(el.healthDelta, text ? `${arrow}<span>${escapeHtml(text)}</span>` : '');
+  }
+
+  // The chart of the share of hosts up. It has a gap where DINIS has no sample. The y axis
+  // does not start at 0, and it shows at least 1 %, so that small changes do not look large.
+  function renderTrend() {
+    const win = TREND_WINDOWS[state.trendWindow];
+    // A full minute: the chart is not made again at each refresh
+    const now = Math.ceil(fleetNow() / 60000) * 60000;
+    const start = now - win.ms;
+    const points = fleetPoints().filter(p => p.time >= start);
+    if (points.length === 0) {
+      const missing = state.fleet ? 'No samples in this time range. DINIS saves one sample each 5 minutes.' : missingDataText('fleet') || 'Loading...';
+      setHtml(el.trendChart, `<p>${escapeHtml(missing)}</p>`);
+      return;
+    }
+
+    const lowest = points.reduce((min, p) => Math.min(min, p.share), 1);
+    const min = lowest * 100;
+    const step = [0.1, 0.5, 1, 2, 5, 10, 25, 50].find(v => (100 - min) / v <= 3.6) || 50;
+    const low = Math.max(0, Math.min(99, 100 - step * Math.max(1, Math.ceil((100 - min) / step + 0.15))));
+    const gap = 100 - low <= 1.0001 ? 0.5 : step;
+
+    const width = el.trendChart.clientWidth || 800;
+    const height = 150, bottom = 20, left = 52;
+    const x = time => (left + Math.min(1, (time - start) / win.ms) * (width - left - 3)).toFixed(1);
+    const y = percent => (8 + (100 - percent) / (100 - low) * (height - bottom - 8)).toFixed(1);
+
+    let grid = '';
+    for (let i = 0; 100 - i * gap >= low - 1e-9; i++) {
+      const tick = Math.round((100 - i * gap) * 10) / 10;
+      grid += `<line class="grid-line" x1="${left}" x2="${width}" y1="${y(tick)}" y2="${y(tick)}"></line>` +
+        `<text x="${left - 8}" y="${Number(y(tick)) + 4}" text-anchor="end">${tick} %</text>`;
+    }
+
+    // Each part of the clock time has a maximum of one sample. A part without a sample is a gap.
+    const interval = (state.fleet.intervalSec || 300) * 1000;
+    const part = p => Math.floor(p.time / interval);
+    const segments = [];
+    points.forEach((p, i) => {
+      if (i === 0 || part(p) - part(points[i - 1]) > 1) segments.push([]);
+      segments[segments.length - 1].push(`${x(p.time)} ${y(p.share * 100)}`);
+    });
+    const line = segments.map(seg => `M${seg.join('L')}${seg.length === 1 ? 'h0.1' : ''}`).join('');
+
+    const s = state.summary;
+    const current = s ? shareUp(s.upCount, s.downCount) : null;
+    const label = `Percentage of hosts up in ${win.name}. Lowest ${formatShare(Math.min(lowest, current === null ? 1 : current))}.` +
+      (current === null ? '' : ` At this time ${formatShare(current)}.`);
+    setHtml(el.trendChart, `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)}">${grid}` +
+      `<path class="trend-line" d="${line}"></path>` +
+      `<text x="${left}" y="${height - 3}">${escapeHtml(formatAxisTime(start))}</text>` +
+      `<text x="${width}" y="${height - 3}" text-anchor="end">${escapeHtml(formatAxisTime(now))}</text></svg>`);
+  }
+
+  // The time at an end of the chart, without seconds. The date shows if it is not today.
+  function formatAxisTime(value) {
+    const date = new Date(value);
+    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString()} ${time}`;
+  }
+
+  function renderWorstSubnets() {
+    const list = state.worstSubnets || [];
+    const missing = missingDataText('worst');
+    // Only an answer of the last request can tell that no subnet has a large outage
+    setText(el.titleWorst, list.length === 0 && !missingDataText('worst') ? 'No subnet has a large outage' : 'Subnets to look at');
+    el.worstMissing.hidden = !missing;
+    setText(el.worstMissing, missing);
+
+    const rows = list.map(net => {
+      const probed = net.up + net.down;
+      const percent = probed ? Math.round(net.down / probed * 100) : 0;
+      const name = net.name || net.range;
+      return `<a class="worst" href="#subnets" data-cidr="${escapeHtml(net.range)}" data-name="${escapeHtml(name)}">` +
+        `<b>${escapeHtml(name)}</b> ` +
+        `<svg class="bar" aria-hidden="true"><rect class="bar-track" width="100%" height="8" rx="4"></rect>` +
+        `<rect class="bar-fill" width="${percent}%" height="8" rx="4"></rect></svg> ` +
+        `<span>${Number(net.down).toLocaleString()} of ${probed.toLocaleString()} down</span></a>`;
+    }).join('');
+    keepFocus(el.worstSubnets, () => setHtml(el.worstSubnets, rows));
+
+    const total = state.subnetsDown;
+    el.linkSubnetsDown.hidden = total === 0;
+    setText(el.linkSubnetsDown, `All ${total.toLocaleString()} ${total === 1 ? 'subnet' : 'subnets'} with hosts down`);
+  }
+
+  // The state of DINIS itself, from /health: a quiet line if all is well, and a warning box
+  // if the probes are late or the export fails
+  function renderMonitor() {
+    const report = state.health;
+    const problems = [];
+    if (report && report.probing.status !== 'ok') {
+      problems.push({
+        title: report.probing.status === 'fail' ? 'The monitoring does not operate.' : 'The probes have a problem.',
+        text: 'The numbers on this page can be incorrect.',
+        message: report.probing.message
+      });
+    }
+    const influx = report && report.influxdb;
+    if (influx && influx.status !== 'ok') {
+      problems.push({
+        title: 'The InfluxDB export does not operate.',
+        text: 'Grafana gets no new data. Thus its alerts possibly do not fire.',
+        message: influx.message
+      });
+    }
+    setHtml(el.monitorProblem, problems.length === 0 ? '' :
+      `<div class="problem">${statusMark('warn')}<div>${problems.map(p =>
+        `<p><strong>${p.title}</strong> ${p.text}${p.message ? ` DINIS: ${escapeHtml(p.message)}.` : ''}</p>`).join('')}</div></div>`);
+
+    const missing = missingDataText('health');
+    let line = '';
+    if (missing) line = `<span>Health report: ${escapeHtml(missing)}</span>`;
+    else if (problems.length === 0) {
+      line = `${statusMark('up')}<span>DINIS sends the probes at the correct time.${influx ? ' The InfluxDB export operates.' : ''}</span>`;
+    }
+    setHtml(el.monitorLine, line);
   }
 
   let shownSettings = ''; // the settings that the lists of subnets show
@@ -1203,13 +1572,6 @@
     });
   }
 
-  function fetchOutliers() {
-    return loadData('outliers', '/api/outliers?limit=50', data => {
-      state.outliers = data || [];
-      renderOutliers();
-    });
-  }
-
   // Fetch Paginated Hosts (Explorer)
   let requestedHostsQuery = '';
   let loadedHostsQuery = '';
@@ -1253,49 +1615,23 @@
   function renderAll() {
     try { renderKPIs(); } catch (e) { console.error('renderKPIs error:', e); }
     try { renderSubnetMatrix(); } catch (e) { console.error('renderSubnetMatrix error:', e); }
-    try { renderOutliers(); } catch (e) { console.error('renderOutliers error:', e); }
     try { renderHosts(); } catch (e) { console.error('renderHosts error:', e); }
     try { renderCIDRTable(); } catch (e) { console.error('renderCIDRTable error:', e); }
     try { renderExclusionTable(); } catch (e) { console.error('renderExclusionTable error:', e); }
   }
 
+  // The figures of the summary: the overview, and the numbers of the filters of Hosts
   function renderKPIs() {
+    renderOverview();
     const s = state.summary;
     if (!s) return;
-
-    el.kpiTotal.textContent = s.totalTargets.toLocaleString();
-    el.kpiCidrCount.textContent = `${dataKinds.cidrs.loadedAt ? state.cidrs.length : '--'} subnets, ${s.subnetCapacity.toLocaleString()} addresses`;
-
-    el.kpiUp.textContent = s.upCount.toLocaleString();
-    const activeTotal = s.upCount + s.downCount;
-    const healthRate = activeTotal > 0 ? ((s.upCount / activeTotal) * 100).toFixed(1) : '100.0';
-    el.kpiHealthRate.textContent = `${healthRate}% up`;
-
-    el.kpiDown.textContent = s.downCount.toLocaleString();
-    el.kpiAvgLatency.textContent = s.avgLatencyMs > 0 ? `${s.avgLatencyMs.toFixed(2)} ms` : '--';
-
-    if (s.packetsPerSec > 0) {
-      el.kpiPacingRate.textContent = `${s.packetsPerSec} probes/s, one each ${s.pacedDelayMs} ms`;
-    } else {
-      el.kpiPacingRate.textContent = 'Spread across the interval';
-    }
-
-    el.kpiExcluded.textContent = s.excludedCount.toLocaleString();
-    el.kpiExclRuleCount.textContent = `${dataKinds.exclusions.loadedAt ? state.exclusions.length : '--'} rules`;
 
     // Filter Chip Badge Counts
     if (el.countAll) el.countAll.textContent = (s.totalTargets || 0).toLocaleString();
     if (el.countDown) el.countDown.textContent = (s.downCount || 0).toLocaleString();
     if (el.countUp) el.countUp.textContent = (s.upCount || 0).toLocaleString();
     if (el.countExcluded) el.countExcluded.textContent = (s.excludedCount || 0).toLocaleString();
-
-    // Number of outliers
-    if (state.outliers.length > 0) {
-      el.outliersCountBadge.style.display = 'inline';
-      el.outliersCountBadge.textContent = state.outliers.length;
-    } else {
-      el.outliersCountBadge.style.display = 'none';
-    }
+    el.countPending.textContent = (s.pendingCount || 0).toLocaleString();
   }
 
   // -------------------------------------------------------------
@@ -1307,7 +1643,15 @@
   }
 
   function renderSubnetCards() {
-    const blocks = state.subnetsMatrix || [];
+    const all = state.subnetsMatrix || [];
+    const filter = state.subnetFilter;
+    // A subnet larger than /24 has one block for each /24. parentCidr is the subnet.
+    const blocks = !filter ? all : all.filter(b => filter.cidr
+      ? (b.parentCidr || b.cidr) === filter.cidr
+      : b.offlineCount > 0);
+
+    el.subnetFilter.hidden = !filter;
+    setText(el.subnetFilterText, !filter ? '' : filter.cidr ? `Only the subnet ${filter.name}` : 'Only subnets with hosts down');
 
     matrixCellsByIP.clear();
     blocks.forEach(block => {
@@ -1324,10 +1668,16 @@
       if (missing) el.matrixSubnetCount.textContent = '-- subnets';
       hoveredMatrixEl = null;
       hideMatrixTooltip();
+      let title = 'No subnets';
+      let hint = 'Add a subnet to see its hosts.';
+      if (filter && all.length > 0) {
+        title = filter.cidr ? 'This subnet has no hosts.' : 'No subnet has hosts down.';
+        hint = '';
+      }
       el.matrixGridContainer.innerHTML = `
         <div class="empty">
-          <h2>${missing ? escapeHtml(missing) : 'No subnets'}</h2>
-          <p>${missing ? '' : 'Add a subnet to see its hosts.'}</p>
+          <h2>${escapeHtml(missing || title)}</h2>
+          <p>${missing ? '' : hint}</p>
         </div>
       `;
       return;
@@ -1606,77 +1956,6 @@
       return;
     }
     showMatrixTooltip(hoveredMatrixEl);
-  }
-
-  // -------------------------------------------------------------
-  // VIEW 2: Outliers & Exception Board
-  // -------------------------------------------------------------
-
-  function renderOutliers() {
-    keepFocus(el.outliersTableBody, renderOutlierRows);
-  }
-
-  function renderOutlierRows() {
-    el.outliersTableBody.innerHTML = '';
-    const list = state.outliers || [];
-
-    if (list.length === 0) {
-      el.outliersTableBody.innerHTML = `
-        <tr>
-          <td colspan="9" class="muted">
-            ${escapeHtml(missingDataText('outliers')) || 'No outliers.'}
-          </td>
-        </tr>
-      `;
-      return;
-    }
-
-    list.forEach(o => {
-      const tr = document.createElement('tr');
-
-      const severity = o.severity ?? o.Severity ?? 'DEGRADED';
-      const ip = o.ip ?? o.IP ?? '';
-      const alias = o.alias ?? o.Alias ?? '';
-      const subnet = o.subnet ?? o.Subnet ?? '';
-      const packetLossPct = o.packetLossPct ?? o.PacketLossPct ?? 0;
-      const avgLatencyMs = o.avgLatencyMs ?? o.AvgLatencyMs ?? 0;
-      const p95LatencyMs = o.p95LatencyMs ?? o.P95LatencyMs ?? 0;
-      const jitterMs = o.jitterMs ?? o.JitterMs ?? 0;
-      const sampleCount = o.sampleCount ?? o.SampleCount ?? 0;
-
-      let sevClass = 'severity-degraded';
-      let sevMark = 'warn';
-      if (severity === 'CRITICAL') {
-        sevClass = 'severity-critical';
-        sevMark = 'down';
-      } else if (severity === 'WARNING') sevClass = 'severity-warning';
-
-      tr.dataset.ip = ip;
-      tr.innerHTML = `
-        <td><span class="state ${sevClass}">${statusMark(sevMark)}${escapeHtml(severity)}</span></td>
-        <td>
-          <strong class="mono">${escapeHtml(ip)}</strong>
-          ${alias ? `<span class="sub">${escapeHtml(alias)}</span>` : ''}
-        </td>
-        <td class="muted mono">${escapeHtml(subnet || '--')}</td>
-        <td class="nowrap ${packetLossPct > 0 ? 'bad' : ''}"><strong>${packetLossPct.toFixed(1)}%</strong></td>
-        <td class="nowrap">${avgLatencyMs ? avgLatencyMs.toFixed(2) + ' ms' : '--'}</td>
-        <td class="nowrap"><strong>${p95LatencyMs ? p95LatencyMs.toFixed(2) + ' ms' : '--'}</strong></td>
-        <td class="nowrap">${jitterMs > 0 ? jitterMs.toFixed(2) + ' ms' : '--'}</td>
-        <td class="muted nowrap">${sampleCount} probes</td>
-        <td>
-          <button type="button" class="btn quiet btn-outlier-inspect" data-ip="${escapeHtml(ip)}">Show host</button>
-        </td>
-      `;
-
-      tr.querySelector('.btn-outlier-inspect').addEventListener('click', (e) => {
-        e.stopPropagation();
-        openHostDetailModal(ip);
-      });
-      tr.addEventListener('click', () => openHostDetailModal(ip));
-
-      el.outliersTableBody.appendChild(tr);
-    });
   }
 
   // -------------------------------------------------------------
@@ -2322,7 +2601,6 @@
       await Promise.all([
         fetchExclusions(),
         fetchSubnetsMatrix(),
-        fetchOutliers(),
         fetchHosts(state.currentPage),
         fetchSummary(),
         state.selectedHostIP === ip ? openHostDetailModal(ip) : null
@@ -2345,7 +2623,6 @@
         if (state.selectedHostIP === ip) closeHostDetailModal();
         await Promise.all([
           fetchSubnetsMatrix(),
-          fetchOutliers(),
           fetchHosts(state.currentPage),
           fetchSummary()
         ]);
@@ -2461,7 +2738,6 @@
           await Promise.all([
             fetchCIDRs(),
             fetchSubnetsMatrix(),
-            fetchOutliers(),
             fetchHosts(state.currentPage),
             fetchSummary()
           ]);
@@ -2559,7 +2835,6 @@
         await Promise.all([
           fetchCIDRs(),
           fetchSubnetsMatrix(),
-          fetchOutliers(),
           fetchHosts(state.currentPage),
           fetchSummary()
         ]);
@@ -2656,7 +2931,6 @@
         await Promise.all([
           fetchCIDRs(),
           fetchSubnetsMatrix(),
-          fetchOutliers(),
           fetchHosts(state.currentPage),
           fetchSummary()
         ]);
@@ -2715,7 +2989,6 @@
         await Promise.all([
           fetchExclusions(),
           fetchSubnetsMatrix(),
-          fetchOutliers(),
           fetchHosts(state.currentPage),
           fetchSummary()
         ]);
@@ -2751,7 +3024,6 @@
         await Promise.all([
           fetchExclusions(),
           fetchSubnetsMatrix(),
-          fetchOutliers(),
           fetchHosts(state.currentPage),
           fetchSummary()
         ]);

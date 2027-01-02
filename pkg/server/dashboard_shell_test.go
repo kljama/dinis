@@ -50,6 +50,29 @@ func TestDashboardScriptFindsItsElements(t *testing.T) {
 	}
 }
 
+// The overview has only counts of the fleet: no table, and no list of hosts. The server
+// selects the subnets with a large outage.
+func TestDashboardOverviewHasOnlyCounts(t *testing.T) {
+	files := dashboardFiles(t)
+	page := regexp.MustCompile(`(?s)<section\b[^>]*\sid="page-overview".*?</section>`).FindString(files["index.html"])
+	if page == "" || strings.Contains(page, "<table") {
+		t.Errorf("expected an overview without a table, got %q", page)
+	}
+	for _, request := range []string{
+		"'/api/subnets?minDown=3&minDownPercent=10&sort=worst&limit=5'",
+		"'/api/subnets?down=true&limit=1'",
+		"'/api/fleet/history?window=7d'",
+		"loadData('health', '/health'",
+	} {
+		if !strings.Contains(files["app.js"], request) {
+			t.Errorf("app.js has no request %s", request)
+		}
+	}
+	if strings.Contains(files["app.js"], "/api/outliers") {
+		t.Error("app.js requests the list of outliers, which has one entry for each host")
+	}
+}
+
 // Status is a shape and a color. Each shape is a symbol in index.html.
 func TestDashboardStatusShapesAndIcons(t *testing.T) {
 	files := dashboardFiles(t)
