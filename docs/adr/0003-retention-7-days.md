@@ -30,21 +30,21 @@ DINIS did not operate during the measurements. A test program made data in the f
 
 ### Limits of the measurements
 
-- Other containers did builds and tests on the same host during some of the runs. Different runs of the same condition gave times with a difference of approximately 10 % or less.
+- During some of the runs, other containers on the same host did tests and built software. Different runs of the same condition gave times with a difference of approximately 10 % or less.
 - The machine had 12 processors, and the InfluxDB container had 8 of them. Other hardware gives other times.
 - There are only some runs of each condition.
-- **Not measured:** 50,000 hosts, and a probe interval of 10 seconds. These values give 5 to 6 times more probe results. It is very possible that a query then uses much more time and memory.
+- **Not measured:** 50,000 hosts, and a probe interval of 10 seconds. 50,000 hosts give 5 times more probe results, and an interval of 10 seconds gives 6 times more. It is very possible that a query then uses much more time and memory.
 - Not measured: memory limits other than 4 GB and 8 GB, and the effect of a retention period of 7 days that operates for some weeks.
 
 ## Decision
 
-The default retention period is 7 days. An update must not delete data of an installation. Thus, the default has an effect only on a new database:
+The default retention period is 7 days. DINIS must not delete data of an installation when you update it. Thus, the default has an effect only on a new database:
 
 | `INFLUXDB3_RETENTION_DAYS` or `-influxdb-retention-days` | New database | Database that is there |
 |---|---|---|
 | Not set, or an empty variable | 7 days | DINIS does not change it. It writes a line to its log. |
 | A number of days | This period | DINIS sets this period. This did not change. |
-| `0` | DINIS does not change it. | DINIS does not change it. |
+| `0` or less | DINIS does not change it. | DINIS does not change it. |
 
 - Docker Compose gives the two services an empty variable if `.env` has no value.
 - The `influxdb3` service keeps its query limits for 60 days with an empty variable. Previous versions set 60 days on a database without a value. With limits for 7 days, queries cannot read the data of such a database from before the last 7 days. A database of 7 days gets the same limits. With 7 days of data, the time of one query of 7 days was 1.2 s with the limits for 7 days and for 60 days. The effect of the larger limits on the start of InfluxDB with such a database was not measured.
@@ -53,10 +53,11 @@ The default retention period is 7 days. An update must not delete data of an ins
 
 ## Results
 
-- A new installation keeps less history. To keep more, set the variable, and give InfluxDB more memory.
+- A new installation keeps less history. To keep more, set the variable. Also give InfluxDB more memory.
 - The windows **30 Days** and **60 Days** of the dashboard have only 7 days of data with the default.
 - An installation that you update keeps 60 days. For its large queries, the same memory as before is necessary.
-- DINIS sends one more small query to InfluxDB: a maximum of one each minute, and only for a long history window.
+- DINIS sends small queries to InfluxDB to read the retention period. For long history windows, it sends a maximum of one each minute.
+- For a database that DINIS does not change, it sends one more of these queries at the first write after each start, for the log line. The writes do not wait for this query.
 
 ## Rollback
 

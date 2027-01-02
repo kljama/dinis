@@ -69,6 +69,11 @@ func databaseRequests(t *testing.T, exists bool, databases string, env, args []s
 	case <-time.After(20 * time.Second):
 		t.Fatalf("no write to InfluxDB after 20 seconds: %s", d.output())
 	}
+	// The line of a database that DINIS does not change can come after the write
+	for deadline := time.Now().Add(5 * time.Second); exists && (len(env) == 0 || env[0] == "INFLUXDB3_RETENTION_DAYS=") && len(args) == 0 &&
+		!strings.Contains(d.output(), `Database "dinis" is there`) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
 	d.stop()
 	mu.Lock()
 	defer mu.Unlock()
@@ -82,7 +87,8 @@ func TestStartSetsTheRetentionPeriod(t *testing.T) {
 	const keeps = `Database "dinis" is there. DINIS does not change its retention period`
 	const unlimited = `Database "dinis" is there and has no retention period: InfluxDB keeps all data. ` +
 		`DINIS does not change it. To set a period, set INFLUXDB3_RETENTION_DAYS or -influxdb-retention-days, ` +
-		`and start DINIS again. InfluxDB then deletes the data that is not in the period`
+		`and start DINIS again (with Docker Compose: docker compose up -d, because docker compose restart does not read .env again). ` +
+		`InfluxDB then deletes the data that is not in the period`
 	for _, tc := range []struct {
 		name   string
 		exists bool
@@ -131,7 +137,8 @@ func TestStartSetsTheRetentionPeriod(t *testing.T) {
 func TestStartSaysThatADatabaseHasNoRetentionPeriod(t *testing.T) {
 	const unlimited = `Database "dinis" is there and has no retention period: InfluxDB keeps all data. ` +
 		`DINIS does not change it. To set a period, set INFLUXDB3_RETENTION_DAYS or -influxdb-retention-days, ` +
-		`and start DINIS again. InfluxDB then deletes the data that is not in the period`
+		`and start DINIS again (with Docker Compose: docker compose up -d, because docker compose restart does not read .env again). ` +
+		`InfluxDB then deletes the data that is not in the period`
 	got, log := databaseRequests(t, true, noPeriod, nil, nil)
 	if !slices.Equal(got, []string{"POST 7d"}) {
 		t.Errorf("expected only the request to make the database, got %q", got)

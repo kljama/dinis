@@ -62,8 +62,12 @@ type Writer struct {
 	batchSize     int
 	flushSignal   chan struct{}
 	stopChan      chan struct{}
-	stopOnce      sync.Once
-	wg            sync.WaitGroup
+	// The requests for the log line of a kept database. lookupCancel ends them.
+	lookupCtx    context.Context
+	lookupCancel context.CancelFunc
+	lookups      sync.WaitGroup
+	stopOnce     sync.Once
+	wg           sync.WaitGroup
 }
 
 // Stats is a snapshot of the writer for health checks and metrics.
@@ -152,6 +156,7 @@ func NewWriter(cfg Config) *Writer {
 		stopChan:      make(chan struct{}),
 		started:       time.Now(),
 	}
+	w.lookupCtx, w.lookupCancel = context.WithCancel(context.Background())
 	if w.retention == "" {
 		w.dbReady.Store(true)
 	}
@@ -213,6 +218,9 @@ func (w *Writer) Stop() {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushWait)
 		defer cancel()
 		w.flushWithContext(ctx, 1)
+		// After the last write
+		w.lookupCancel()
+		w.lookups.Wait()
 	})
 }
 
@@ -324,7 +332,9 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 		log.Printf("[INFLUXDB] Created database %q with retention period %s", w.bucket, w.retention)
 		return nil
 	case status == http.StatusConflict && w.keepExisting:
-		w.logKeptDatabase(ctx)
+		// The request for the log line runs apart from the writes: they do not wait for it
+		w.lookups.Add(1)
+		go w.logKeptDatabase()
 		return nil
 	case status == http.StatusConflict:
 		// The database exists: apply the retention period to it
@@ -345,20 +355,22 @@ func (w *Writer) ensureDatabase(ctx context.Context) error {
 }
 
 // logKeptDatabase writes the log line of a database that DINIS does not change. A database
-// without a retention period grows without a limit, so the line then says this.
-func (w *Writer) logKeptDatabase(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, retentionLookupWait)
+// without a retention period grows without a limit, so the line then says this. Stop ends the
+// request for the period, and the line is then the one without it.
+func (w *Writer) logKeptDatabase() {
+	defer w.lookups.Done()
+	ctx, cancel := context.WithTimeout(w.lookupCtx, retentionLookupWait)
 	defer cancel()
 	q := &Querier{url: w.url, db: w.bucket, token: w.token, client: w.client}
 	// If DINIS cannot read the period, the second line is also correct
 	if period, found, err := q.RetentionPeriod(ctx); err == nil && found && period == 0 {
-		log.Printf("[INFLUXDB] Database %q is there and has no retention period: InfluxDB keeps all data. DINIS does not change it. To set a period, set INFLUXDB3_RETENTION_DAYS or -influxdb-retention-days, and start DINIS again. InfluxDB then deletes the data that is not in the period", w.bucket)
+		log.Printf("[INFLUXDB] Database %q is there and has no retention period: InfluxDB keeps all data. DINIS does not change it. To set a period, set INFLUXDB3_RETENTION_DAYS or -influxdb-retention-days, and start DINIS again (with Docker Compose: docker compose up -d, because docker compose restart does not read .env again). InfluxDB then deletes the data that is not in the period", w.bucket)
 		return
 	}
 	log.Printf("[INFLUXDB] Database %q is there. DINIS does not change its retention period, because INFLUXDB3_RETENTION_DAYS and -influxdb-retention-days are not set", w.bucket)
 }
 
-// retentionLookupWait: the first write waits for the retention period a maximum of this time.
+// retentionLookupWait: the longest time of the request for the retention period.
 const retentionLookupWait = 5 * time.Second
 
 func (w *Writer) configureDatabase(ctx context.Context, method string, body []byte) (int, string, error) {

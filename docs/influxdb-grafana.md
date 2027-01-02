@@ -41,15 +41,17 @@ The packet loss of a host in a time bucket is `1 - avg(success)`.
 
 ## Retention and query range
 
-Before DINIS writes the first point, it does the setup of the database. The retention period is `INFLUXDB3_RETENTION_DAYS` days (or `-influxdb-retention-days`).
+Before DINIS writes the first point, it does the setup of the database. The retention period is `INFLUXDB3_RETENTION_DAYS` days (or `-influxdb-retention-days`). With a value of `0` or less, there is no setup.
 
 - If there is no database, DINIS makes it with this retention period. Without a value, the period is 7 days.
-- If there is a database and you set a value, DINIS changes its retention period to this value. InfluxDB then deletes the data that is not in the retention period.
-- If there is a database and you set no value, DINIS does not change its retention period. An empty variable is not a value. The log has a line about this. If the database has no retention period, the line tells you that InfluxDB keeps all data, and how to set a period.
-- If InfluxDB is not available, DINIS keeps the points in its buffer and tries again at the next batch. DINIS sends no point before it does the setup of the database.
+- If there is a database and you set a value of more than `0`, DINIS changes its retention period to this value. InfluxDB then deletes the data that is not in the retention period.
+- If there is a database and you set no value, DINIS does not change its retention period. An empty variable is not a value. The log has a line about this. If the database has no retention period and DINIS can read this, the line tells you that InfluxDB keeps all data. It also tells you how to set a period.
+- If InfluxDB is not available, DINIS keeps the points in its buffer and tries again at the next batch. If there is a setup, DINIS sends no point before the setup is complete.
 - If InfluxDB rejects the retention period, DINIS writes a warning to the log. Then DINIS writes the points, and the database keeps its retention period. For example, some previous InfluxDB versions cannot change the retention period of a database.
-- If `INFLUXDB3_RETENTION_DAYS` is `0`, DINIS does not change the database. If InfluxDB makes the database at the first write, InfluxDB does not delete the data.
-- DINIS does the setup of the database one time after each start. If you delete the database while DINIS operates, InfluxDB makes it again at the next write, without a retention period. With a value, DINIS sets the period at its next start. Without a value, the database continues to have no period.
+- If the value is `0` or less, DINIS does not change the database. If InfluxDB makes the database at the first write, InfluxDB does not delete the data.
+- After the setup is complete, DINIS does not do it again before its next start. If you delete the database while DINIS operates, InfluxDB makes it again at the next write, without a retention period. With a value of more than `0`, DINIS sets the period at its next start. Without such a value, the database continues to have no period.
+
+In the Compose stack, change the value in `.env`. Then enter `docker compose up -d`. The command `docker compose restart` does not read `.env` again.
 
 ### Settings of InfluxDB
 
@@ -75,8 +77,8 @@ A query of many days reads many files, and it uses much memory in the InfluxDB c
 | 24 hours | 0.25 to 0.45 GB | 20 | not measured |
 | 3 days | 0.5 to 0.7 GB | 10 (20 stopped InfluxDB) | not measured |
 | 7 days | 1.0 to 1.3 GB | 4 (5 usually stopped InfluxDB) | 10 (20 stopped InfluxDB) |
-| 30 days | more than 4 GB | none (most queries stopped InfluxDB, also one query alone) | 2 (5 stopped InfluxDB) |
-| 60 days | more than 4 GB | none (most queries stopped InfluxDB, also one query alone) | none: the time of one query is more than the 30 seconds that DINIS waits |
+| 30 days | more than 4 GB | none (most queries stopped InfluxDB, also with only one query) | 2 (5 stopped InfluxDB) |
+| 60 days | more than 4 GB | none (most queries stopped InfluxDB, also with only one query) | none: the time of one query is more than the 30 seconds that DINIS waits |
 
 DINIS did not operate during the measurements: a test program wrote the data and sent the queries. While this program wrote 167 points each second, InfluxDB with 4 GB did 2 queries of 7 days at the same time, but 5 queries stopped it. The values for 50,000 hosts and for an interval of 10 seconds are not known.
 
