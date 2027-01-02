@@ -25,10 +25,12 @@ import (
 
 var (
 	// The target of "[text](target)" and "![text](target "title")". The target is the part
-	// after "](", so a text with brackets in it is no problem.
-	inlineLink = regexp.MustCompile(`\]\(\s*<?([^()<>\s]*(?:\([^()<>\s]*\)[^()<>\s]*)*)>?(?:\s+"[^"]*")?\s*\)`)
-	// A reference definition: "[name]: target"
-	referenceLink = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s+<?([^<>\s]+)>?`)
+	// after "](", so a text with brackets in it is no problem. A target in <...> can have
+	// spaces (the first group), each other target cannot (the second group). A title is in
+	// double quotes, single quotes or brackets.
+	inlineLink = regexp.MustCompile(`\]\(\s*(?:<([^<>]*)>|([^()<>\s]*(?:\([^()<>\s]*\)[^()<>\s]*)*))(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`)
+	// A reference definition: "[name]: target", with the same two groups
+	referenceLink = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s+(?:<([^<>]*)>|([^<>\s]+))`)
 	scheme        = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 	heading       = regexp.MustCompile(`^ {0,3}#{1,6}(?:\s+(.*?))?(?:\s+#+)?\s*$`)
 	headingLink   = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
@@ -68,10 +70,10 @@ func parse(text string) markdown {
 		}
 		plain := withoutCodeSpans(line)
 		for _, m := range inlineLink.FindAllStringSubmatch(plain, -1) {
-			md.links = append(md.links, link{line: i + 1, target: m[1]})
+			md.links = append(md.links, link{line: i + 1, target: m[1] + m[2]})
 		}
 		if m := referenceLink.FindStringSubmatch(plain); m != nil {
-			md.links = append(md.links, link{line: i + 1, target: m[1]})
+			md.links = append(md.links, link{line: i + 1, target: m[1] + m[2]})
 		}
 	}
 	return md
@@ -81,7 +83,8 @@ func parse(text string) markdown {
 func openingFence(line string) string {
 	for _, c := range []string{"`", "~"} {
 		n := len(line) - len(strings.TrimLeft(line, c))
-		if n >= 3 {
+		// A backtick after three backticks: a code span in a line, not a code block
+		if n >= 3 && (c != "`" || !strings.Contains(line[n:], c)) {
 			return line[:n]
 		}
 	}

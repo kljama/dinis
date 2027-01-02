@@ -46,6 +46,7 @@ func repository(t *testing.T, files map[string]string) string {
 // other is the target file of the tests of TestCheck.
 const other = "# Other file\n\n## Two words\n\n## `code` and _admin, InfluxDB 3: a (test)?\n\n" +
 	"## Twice\n\n## Twice\n\n## A [linked](https://example.com) title ##\n\n" +
+	"### Third level\n\n###### Sixth level\n\n## Über Größe\n\n## Cafe\u0301 au lait\n\n" +
 	"```bash\n# not a heading\n```\n\n~~~~\n~~~\n# also not a heading\n~~~~\n\n## After the blocks\n"
 
 func TestCheck(t *testing.T) {
@@ -95,6 +96,24 @@ func TestCheck(t *testing.T) {
 		{"code block in a list", "-   item\n\n    ```text\n    [a](docs/missing.md)\n    ```", 0, ""},
 		{"link after a code block", "```\ncode\n```\n[a](docs/missing.md)", 1, "there is no file"},
 		{"hidden directory .github", "[a](.github/notes.md)", 1, ""},
+		{"title in single quotes", "[a](docs/missing.md 'Title')", 1, "there is no file docs/missing.md"},
+		{"title in brackets", "[a](docs/missing.md (Title))", 1, "there is no file docs/missing.md"},
+		{"space in angle brackets", "[a](<docs/missing file.md>)", 1, "there is no file docs/missing file.md"},
+		{"file with a space in angle brackets", "[a](<docs/with space.md>)", 1, ""},
+		{"empty angle brackets", "[a](<>)", 1, "it is empty"},
+		{"reference with a space", "[name]: <docs/missing file.md>", 1, "there is no file docs/missing file.md"},
+		{"link after three backticks in a line", "```a``` [a](docs/missing.md)", 1, "there is no file"},
+		{"line after three backticks in a line", "```a``` is code.\n[a](docs/missing.md)", 1, "there is no file"},
+		{"tilde block with a backtick after the fence", "~~~ `x`\n[a](docs/missing.md)\n~~~", 0, ""},
+		{"heading of level 3", "[a](docs/other.md#third-level)", 1, ""},
+		{"heading of level 6", "[a](docs/other.md#sixth-level)", 1, ""},
+		{"letters that are not ASCII", "[a](docs/other.md#über-größe)", 1, ""},
+		{"combining mark", "[a](docs/other.md#cafe\u0301-au-lait)", 1, ""},
+		{"percent code in an anchor", "[a](docs/other.md#%C3%BCber-gr%C3%B6%C3%9Fe)", 1, ""},
+		{"query", "[a](docs/other.md?plain=1)", 1, ""},
+		{"query and anchor", "[a](docs/other.md?plain=1#two-words)", 1, ""},
+		{"address with no scheme", "[a](//example.com/missing.md)", 0, ""},
+		{"only two dots", "[a](..)", 1, "it leaves the repository"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -130,7 +149,7 @@ func TestCheckProblemText(t *testing.T) {
 	root := repository(t, map[string]string{
 		"README.md":      "# README\n",
 		"docs/a.md":      "# A\n\n[up](../README.md#readme)\n[side](b.md)\n[bad](../README.md#none)\n",
-		"docs/b.md":      "# B\n",
+		"docs/b.md":      "# B\n\n[from the root](/README.md#readme)\n",
 		".github/x.md":   "[bad](missing.md)\n",
 		"docs/sub/c.MD":  "[bad](../missing.md)\n",
 		"docs/notes.txt": "[bad](missing.md)\n",
@@ -147,7 +166,7 @@ func TestCheckProblemText(t *testing.T) {
 	if strings.Join(problems, "\n") != strings.Join(want, "\n") {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(problems, "\n"), strings.Join(want, "\n"))
 	}
-	if links != 5 {
-		t.Errorf("%d relative links, want 5", links)
+	if links != 6 {
+		t.Errorf("%d relative links, want 6", links)
 	}
 }
