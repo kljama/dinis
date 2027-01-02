@@ -87,7 +87,7 @@ The URL of InfluxDB depends on the location of Grafana. The table is for the por
 2. Change `.env`, and run `docker compose up -d --force-recreate`.
 3. `docker network connect dinis_default <grafana-container>`
 
-If the error already occurred, do step 1, run `docker compose up -d --force-recreate` again, and then do step 3.
+If the error already occurred, do step 1, run `docker compose down` and then `docker compose up -d`, and then do step 3. Do not add `-v` to `down`: it deletes your data.
 
 DINIS trusts the containers in the network of the stack as proxies (`DINIS_TRUSTED_PROXIES`), and they can connect to InfluxDB Explorer, which has no login. Connect only containers that you trust.
 
