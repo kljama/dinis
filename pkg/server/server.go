@@ -477,7 +477,9 @@ func (c *Coordinator) rebuildTargetListUnsafe() {
 		if since, ok := c.downRestore[ip]; ok && !matched && !inEngine {
 			status = pinger.StatusDown
 			consecutiveFails = failThreshold
-			lastStateChange, downSince = &since, &since
+			// A copy: with the address of since, Go would allocate it for each host
+			start := since
+			lastStateChange, downSince = &start, &start
 		}
 
 		discAt := disc.DiscoveredAt
