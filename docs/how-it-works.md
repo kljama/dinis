@@ -205,9 +205,9 @@ If DINIS cannot write the file, it writes the error to its log. The samples stay
 
 #### Clock changes
 
-The time of a sample comes from the clock of the server. This clock can be incorrect, for example on a server without a battery clock before NTP sets the time. An incorrect clock does not delete the fleet history:
+The time of a sample comes from the clock of the server. This clock can be incorrect, for example on a server without a battery clock before NTP sets the time. One change of the clock does not delete the fleet history. But if the clock changes again and again, new samples can quickly replace the samples that DINIS added first. These are the rules:
 
-- A clock change does not cause DINIS to remove a sample. When the file has 2016 samples, each new sample replaces the sample that DINIS added first. This is not always the sample with a time before all other sample times. Thus, a sample with an incorrect time uses only one of the 2016 positions.
+- When the file has 2016 samples, each new sample replaces the sample that DINIS added first. This is not always the sample with a time before all other sample times. Thus, a sample with an incorrect time uses only one of the 2016 positions.
 - The API does not return a sample with a time that is after the time of the clock. Such a sample stays in the file.
 - The file can have samples with a time more than 7 days before the time of the clock. The API does not return them.
 - DINIS adds no sample if one of the last two samples that it added is in the same 5-minute period of the clock.
