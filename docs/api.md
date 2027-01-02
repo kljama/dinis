@@ -105,6 +105,7 @@ curl -N http://localhost:8080/api/stream
 | `GET` | `/health`, `/api/health` | Health check. It does not use authentication. It returns `200` for the status `ok` or `degraded`, and `503` for `fail`. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/metrics` | Metrics in the Prometheus text format. If you set a token, the request must contain it. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
+| `GET` | `/api/fleet/history` | Returns the fleet history: the number of hosts with each status at different times (`?window=24h` or `7d`). Refer to [Fleet history](#fleet-history). |
 | `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, send it in a header, or add a ticket with `?ticket=`. Refer to [Event stream](#event-stream-sse). |
 | `POST` | `/api/stream/ticket` | Gives a ticket for one stream connection. You can use the ticket for 30 seconds. The request must contain the API token header. |
 | `GET` | `/api/cidrs` | Returns the configured CIDRs. |
@@ -192,6 +193,35 @@ curl "http://localhost:8080/api/subnets?down=true&sort=worst"
 | `subnet` | A CIDR. DINIS returns only the hosts with this `cidr`. Use the text of `range` from `/api/subnets`. |
 | `sort` | `ip-asc`, `ip-desc`, `status`, `latency-asc`, `latency-desc`, `loss`, `downsince-desc`, `downsince-asc`. The default is `ip-asc`. `downsince-desc` puts the newest outage first. Hosts without `downSince` come last. |
 | `lightweight` | If `true`, DINIS prepares the response faster. DINIS adds the list of the last latency values only to the hosts on the page. |
+
+### Fleet history
+
+DINIS saves one fleet sample each 5 minutes. A sample has the number of hosts for each status at one time. The response has the samples of a maximum of the last 7 days. The InfluxDB export is not necessary.
+
+The `window` parameter is `24h` or `7d`. Without the parameter, DINIS uses `24h`. For each other value, DINIS returns `400`. This is also applicable to an empty value and to two values. This parameter is not a Go duration: DINIS does not accept `168h`.
+
+```bash
+curl "http://localhost:8080/api/fleet/history?window=24h"
+```
+
+```json
+{"window":"24h","intervalSec":300,"samples":[{"time":"2027-01-02T14:10:55Z","up":2,"down":1,"pending":0}]}
+```
+
+| Field | Content |
+|---|---|
+| `window` | The window of the request. |
+| `intervalSec` | The usual time between two samples, in seconds (`300`). The time between two samples of a response can be shorter or longer. |
+| `samples` | The samples, in the sequence of their time. |
+| `time` | The time of the sample, in UTC. |
+| `up`, `down`, `pending` | The number of hosts with the status `UP`, `DOWN`, or `PENDING`. |
+
+- The numbers do not include excluded hosts.
+- DINIS saves no sample while more than 1 % of the hosts have the status `PENDING`, for example after a start. Excluded hosts do not count for this limit.
+- DINIS saves no sample if there is no host to probe.
+- There are no samples for the times when DINIS did not operate.
+- After a change of the server clock, refer to [Clock changes](how-it-works.md#clock-changes).
+- For the file of the fleet history, refer to [Data storage](how-it-works.md#data-storage).
 
 ### Request bodies
 

@@ -31,7 +31,7 @@ Most of them operate with 1,000 and with 10,000 entries.
   EXCLUDED. The DOWN hosts have the start time of their outage.
 - The UP and DOWN hosts have a full latency history. The EXCLUDED hosts have no latency
   history.
-- The benchmarks in `pkg/server/bench_subnets_test.go` are an exception: their hosts have no
+- The benchmarks in `pkg/server/bench_subnets_test.go` are different: their hosts have no
   latency history. They operate with 10,000 and with 100,000 hosts. They measure the count,
   the search, and the sort of many hosts. Their results do not include the time and the
   memory of the latency history.
