@@ -281,7 +281,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - `jitterMs` is the mean difference between two probes with a reply in sequence. The first probe with a reply in the window has no previous probe.
 - DINIS keeps each response for 60 seconds. During this time, a request with the same host and window gets the same response.
 - A window of many days reads many files in InfluxDB. The first response can take some seconds.
-- These queries have a limit. If there are too many of them at the same time, DINIS returns `503`. Refer to [History queries of InfluxDB](#history-queries-of-influxdb).
+- The queries in InfluxDB have a limit. If there are too many of them at the same time, DINIS returns `503`. Refer to [History queries of InfluxDB](#history-queries-of-influxdb).
 
 #### Errors from InfluxDB
 
