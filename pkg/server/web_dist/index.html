@@ -17,7 +17,7 @@
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="s-up" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></symbol>
-    <symbol id="s-down" viewBox="0 0 12 12"><rect x="0.5" y="0.5" width="11" height="11" rx="2" fill="currentColor"/><path class="cross" d="m3.5 3.5 5 5m0-5-5 5" stroke-width="1.6" fill="none"/></symbol>
+    <symbol id="s-down" viewBox="0 0 12 12"><rect x="0.5" y="0.5" width="11" height="11" rx="2" fill="currentColor"/><path d="m3.5 3.5 5 5m0-5-5 5" stroke="var(--cross)" stroke-width="1.6" fill="none"/></symbol>
     <symbol id="s-excl" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m3 9 6-6" stroke="currentColor" stroke-width="1.5"/></symbol>
     <symbol id="s-pend" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.3"/></symbol>
     <symbol id="s-warn" viewBox="0 0 12 12"><path d="M6 1 11.5 11H.5z" fill="currentColor"/></symbol>
@@ -30,7 +30,7 @@
         <a href="#overview">Overview</a>
         <a href="#hosts">Hosts</a>
         <a href="#subnets">Subnets</a>
-        <a href="#settings">Settings</a>
+        <a href="#settings">Settings<span id="navUnsaved" hidden> (not saved)</span></a>
       </nav>
     </div>
   </header>
@@ -304,8 +304,9 @@
           <div id="settingsSubnetsList" class="settings-subnets-list"></div>
 
           <div class="savebar">
+            <span class="unsaved" id="settingsUnsaved" role="status" hidden>You did not save the changes.</span>
             <button type="button" class="btn quiet" id="btnCancelSettings">Discard changes</button>
-            <button type="submit" class="btn primary">Save</button>
+            <button type="submit" class="btn primary" id="btnSaveSettings" aria-disabled="true">Save</button>
           </div>
         </fieldset>
       </form>

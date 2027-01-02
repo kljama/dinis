@@ -79,6 +79,20 @@ func TestDashboardStatusShapesAndIcons(t *testing.T) {
 	}
 }
 
+// The page draws a symbol in a tree of its own (<use>). A selector of style.css with a parent
+// outside of the symbol does not reach its elements. Thus the cross of the "down" shape has its
+// color in an attribute, and the color is a token that the element gets from its parent.
+func TestDashboardDownShapeHasACross(t *testing.T) {
+	files := dashboardFiles(t)
+	m := regexp.MustCompile(`(?s)<symbol id="s-down"[^>]*>.*?<path\b([^>]*)>`).FindStringSubmatch(files["index.html"])
+	if m == nil || !regexp.MustCompile(`\sstroke="var\(--[\w-]+\)"`).MatchString(m[1]) {
+		t.Errorf("expected a path in s-down with the attribute stroke and a token, got %q", m)
+	}
+	if selector := regexp.MustCompile(`(?m)^[^{}/]*\s\.cross\b`).FindString(files["style.css"]); selector != "" {
+		t.Errorf("style.css has a selector that does not reach into <use>: %q", selector)
+	}
+}
+
 // The color tokens of the design: the light value and the dark value.
 var colorTokens = map[string][2]string{
 	"--bg":          {"#ffffff", "#14161a"},

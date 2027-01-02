@@ -196,10 +196,7 @@ svg.i {
   height: 12px;
   flex: none;
   color: var(--ok);
-}
-
-.mk .cross {
-  stroke: var(--bg);
+  --cross: var(--bg); /* the cross in the "down" shape, see the symbol s-down */
 }
 
 .mk.up {
@@ -254,7 +251,7 @@ svg.i {
   background: var(--hover);
 }
 
-.btn:disabled {
+.btn:disabled, .btn[aria-disabled="true"] {
   opacity: .5;
   cursor: default;
 }
@@ -974,11 +971,20 @@ main:focus {
   bottom: 0;
   display: flex;
   gap: 10px;
+  flex-wrap: wrap;
   justify-content: flex-end;
   padding: 12px 0;
   margin-top: 16px;
   background: var(--bg);
   border-top: 1px solid var(--line);
+}
+
+/* It is in the bar that stays in view, and it can go on its own line */
+.savebar .unsaved {
+  flex: 1 1 12em;
+  align-self: center;
+  color: var(--warn);
+  font-weight: 600;
 }
 
 /* ---------- dialogs ---------- */
@@ -1205,10 +1211,7 @@ main:focus {
 /* A toast has the colors of the page inverted, so its shapes take its text color */
 .toast .mk {
   color: var(--bg);
-}
-
-.toast .mk .cross {
-  stroke: var(--text);
+  --cross: var(--text);
 }
 
 @keyframes toast-in {

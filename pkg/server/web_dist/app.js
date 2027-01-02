@@ -246,6 +246,9 @@
     btnCancelSettings: document.getElementById('btnCancelSettings'),
     formSettings: document.getElementById('formSettings'),
     settingsFields: document.getElementById('settingsFields'),
+    settingsUnsaved: document.getElementById('settingsUnsaved'),
+    navUnsaved: document.getElementById('navUnsaved'),
+    btnSaveSettings: document.getElementById('btnSaveSettings'),
     inputDiscoveryInterval: document.getElementById('inputDiscoveryInterval'),
     inputInterval: document.getElementById('inputInterval'),
     inputTimeout: document.getElementById('inputTimeout'),
@@ -285,14 +288,22 @@
   // The open dialogs, the top one last. Each has the element that gets the focus again.
   const openDialogs = [];
   const dialogElements = [el.cidrModal, el.editCidrModal, el.exclusionsModal, el.hostDetailModal, el.modalAuth];
+  // Dialogs with text that the user typed and did not save
+  const typedDialogs = new Set();
+  dialogElements.forEach(modal => {
+    ['input', 'change'].forEach(type => modal.addEventListener(type, () => typedDialogs.add(modal)));
+  });
 
-  // A host card and a table row get a new element at each refresh. The key finds the new one.
+  // A host card, a table row and a list entry get a new element at each refresh. The key finds
+  // the new one.
+  const FOCUS_KEYS = ['ip', 'cidr', 'rule'];
+
   function focusKey(element) {
-    const item = element && element.closest && element.closest('[data-ip], [data-cidr]');
+    const item = element && element.closest && element.closest(FOCUS_KEYS.map(k => `[data-${k}]`).join());
     if (!item) return null;
     const container = item.parentElement && item.parentElement.closest('[id]');
     if (!container) return null;
-    const attribute = item.dataset.ip !== undefined ? 'ip' : 'cidr';
+    const attribute = FOCUS_KEYS.find(k => item.dataset[k] !== undefined);
     return { container: container.id, attribute, value: item.dataset[attribute], tag: element.tagName, classes: element.className };
   }
 
@@ -316,7 +327,13 @@
     render();
     if (key && !focused.isConnected) {
       const again = findByFocusKey(key);
-      if (again) again.focus({ preventScroll: true });
+      if (again) {
+        again.focus({ preventScroll: true });
+        return;
+      }
+      // The entry is gone. Do not focus a different entry: its button can delete it.
+      const dialog = dialogElements.find(m => m.contains(container));
+      (dialog ? dialog.querySelector('button') : el.main).focus({ preventScroll: true });
     }
   }
 
@@ -332,6 +349,7 @@
     if (!openDialogs.some(d => d.modal === modal)) {
       const opener = document.activeElement;
       openDialogs.push({ modal, opener, key: focusKey(opener) });
+      typedDialogs.delete(modal);
     }
     modal.style.display = 'flex';
     hoveredMatrixEl = null; // the tooltip must not stay over the dialog
@@ -345,6 +363,7 @@
   function closeModal(modal) {
     const index = openDialogs.findIndex(d => d.modal === modal);
     modal.style.display = 'none';
+    typedDialogs.delete(modal);
     if (index < 0) return;
     const [closed] = openDialogs.splice(index, 1);
     // A dialog over the closed one was opened from it: it takes over its opener
@@ -487,7 +506,7 @@
       overview: ['outliers'],
       hosts: ['hosts'],
       subnets: ['matrix'],
-      settings: ['settings'] // so a form without changes does not send old values
+      settings: ['settings'] // so the form shows the changes of other users
     }[state.page];
   }
 
@@ -515,7 +534,13 @@
     const name = pageFromHash();
     if (name === state.page) return;
     // Dialogs are for the page that the user leaves. The token dialog is for all pages.
-    openDialogs.map(d => d.modal).filter(m => m !== el.modalAuth).reverse().forEach(m => dialogClosers.get(m)());
+    const dialogs = openDialogs.map(d => d.modal).filter(m => m !== el.modalAuth);
+    if (dialogs.some(m => typedDialogs.has(m)) &&
+        !confirm('You did not save the text in the dialog. Discard it and go to a different page?')) {
+      history.pushState(null, '', `#${state.page}`); // stay on the page, without "hashchange"
+      return;
+    }
+    dialogs.reverse().forEach(m => dialogClosers.get(m)());
     hoveredMatrixEl = null;
     hideMatrixTooltip();
     showPage(name);
@@ -718,13 +743,21 @@
 
     // Settings page
     el.btnCancelSettings.addEventListener('click', async () => {
+      if (savingSettings) return; // the request is gone, and its answer fills the form
+      discardSettingsChanges();
       await loadSettingsForm();
       // The button was disabled during the load, so it lost the focus
       if (state.page === 'settings' && document.activeElement === document.body) el.btnCancelSettings.focus();
     });
     el.formSettings.addEventListener('submit', handleSaveSettings);
-    el.formSettings.addEventListener('input', () => { state.settingsDirty = true; });
-    el.formSettings.addEventListener('change', () => { state.settingsDirty = true; });
+    el.formSettings.addEventListener('input', showUnsavedSettings);
+    el.formSettings.addEventListener('change', showUnsavedSettings);
+    // Before a reload or a close of the page, the browser asks
+    window.addEventListener('beforeunload', (e) => {
+      if (changedSettings().length === 0) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
 
     // Configuration file and host CSV
     if (el.btnExportConfig) el.btnExportConfig.addEventListener('click', () => downloadFromAPI('/api/config', 'dinis-config.json'));
@@ -1007,8 +1040,8 @@
     matrix: newDataKind('subnet heatmap', () => renderSubnetMatrix()),
     outliers: newDataKind('outliers', () => renderOutliers()),
     hosts: newDataKind('hosts', () => renderHosts()),
-    // Without the newest settings, a form without changes must not send them
-    settings: newDataKind('settings', () => { if (!state.settingsDirty) el.settingsFields.disabled = true; }),
+    // The form keeps its values if this fails: Save sends only the changed fields
+    settings: newDataKind('settings', () => {}),
     discovery: newDataKind('discovery', () => {}),
     cidrs: newDataKind('subnets', () => { renderCIDRTable(); renderSettingsSubnetsList(); renderKPIs(); }),
     exclusions: newDataKind('exclusions', () => { renderExclusionTable(); renderKPIs(); })
@@ -1119,16 +1152,22 @@
 
   let shownSettings = ''; // the settings that the lists of subnets show
 
+  function applySettings(settings) {
+    state.settings = settings;
+    // The lists show the default interval. Do not make them again without a change.
+    const json = JSON.stringify(settings);
+    if (json === shownSettings) return;
+    shownSettings = json;
+    renderCIDRTable();
+    renderSettingsSubnetsList();
+  }
+
   function fetchSettings() {
     return loadData('settings', '/api/settings', data => {
-      state.settings = data;
-      if (!state.settingsDirty) fillSettingsForm();
-      // The settings page gets them each 3 seconds. A new list takes the focus from a button.
-      const json = JSON.stringify(data);
-      if (json === shownSettings) return;
-      shownSettings = json;
-      renderCIDRTable(); // it shows the default interval
-      renderSettingsSubnetsList();
+      applySettings(data);
+      // While a Save runs, its answer fills the form. These values can be newer than the
+      // values that the form compares with, and then a field that the user set back is lost.
+      if (!savingSettings) fillSettingsForm();
     });
   }
 
@@ -1261,6 +1300,10 @@
   // -------------------------------------------------------------
 
   function renderSubnetMatrix() {
+    keepFocus(el.matrixGridContainer, renderSubnetCards);
+  }
+
+  function renderSubnetCards() {
     const blocks = state.subnetsMatrix || [];
 
     matrixCellsByIP.clear();
@@ -2055,6 +2098,7 @@
   async function openHostDetailModal(ip) {
     if (state.selectedHostIP !== ip) {
       state.metaFormDirty = false;
+      typedDialogs.delete(el.hostDetailModal);
       state.historyPoints = [];
       showWindowStats({ p95: null, jitter: null }, state.chartWindow);
       // The form still has the alias and the notes of the host before
@@ -2320,6 +2364,7 @@
         fetchHosts(state.currentPage);
         if (state.selectedHostIP === ip) {
           state.metaFormDirty = false;
+          typedDialogs.delete(el.hostDetailModal);
           await openHostDetailModal(ip);
         }
       } else {
@@ -2516,6 +2561,10 @@
 
   function renderSettingsSubnetsList() {
     if (!el.settingsSubnetsList) return;
+    keepFocus(el.settingsSubnetsList, renderSettingsSubnetsRows);
+  }
+
+  function renderSettingsSubnetsRows() {
     el.settingsSubnetsList.innerHTML = '';
 
     if (!state.cidrs || state.cidrs.length === 0) {
@@ -2589,6 +2638,7 @@
         el.inputCIDRDesc.value = '';
         if (el.inputCIDRInterval) el.inputCIDRInterval.value = '';
         el.cidrFeedback.textContent = '';
+        typedDialogs.delete(el.cidrModal);
         await Promise.all([
           fetchCIDRs(),
           fetchSubnetsMatrix(),
@@ -2618,6 +2668,10 @@
   }
 
   function renderExclusionTable() {
+    keepFocus(el.exclusionTableBody, renderExclusionRows);
+  }
+
+  function renderExclusionRows() {
     el.exclusionTableBody.innerHTML = '';
     if (state.exclusions.length === 0) {
       el.exclusionTableBody.innerHTML = `
@@ -2679,6 +2733,7 @@
         showToast(`Exclusion rule added for ${rule}`, 'success');
         el.inputExclRule.value = '';
         el.inputExclReason.value = '';
+        typedDialogs.delete(el.exclusionsModal);
         await Promise.all([
           fetchExclusions(),
           fetchSubnetsMatrix(),
@@ -2698,19 +2753,56 @@
   // SETTINGS PAGE
   // -------------------------------------------------------------
 
-  // The form sends all settings, so it must start with the settings that DINIS uses now. It is
-  // disabled until they are here (see fetchSettings).
+  // The fields of the form: the name in /api/settings, and the value of the settings
+  const settingsInputs = [
+    { input: el.inputDiscoveryInterval, name: 'discoveryIntervalMin', value: s => s.discoveryIntervalMin ?? 240 },
+    { input: el.inputInterval, name: 'intervalSec', value: s => s.intervalSec || 60 },
+    { input: el.inputTimeout, name: 'timeoutMs', value: s => s.timeoutMs || 1000 },
+    { input: el.inputFailThreshold, name: 'failThreshold', value: s => s.failThreshold || 2 },
+    { input: el.inputConfirmProbe, name: 'confirmProbeSec', value: s => s.confirmProbeSec ?? 10 },
+    { input: el.inputRecoveryThreshold, name: 'recoveryThreshold', value: s => s.recoveryThreshold || 2 },
+    { input: el.inputConcurrency, name: 'concurrency', value: s => s.concurrency || 1000 },
+    { input: el.inputDownProbeInterval, name: 'downProbeIntervalSec', value: s => s.downProbeIntervalSec ?? 0 }
+  ];
+  // The value of each field as DINIS has it, by name. Empty until the form has data.
+  const serverValues = new Map();
+  let savingSettings = false;
+  let replacingSettings = false; // an import replaces the configuration
+
+  const sameValue = (a, b) => a === b || (a !== '' && b !== '' && Number(a) === Number(b));
+
+  // The fields that the user changed and did not save
+  function changedSettings() {
+    return settingsInputs.filter(({ input, name }) => serverValues.has(name) && !sameValue(input.value, serverValues.get(name)));
+  }
+
+  function showUnsavedSettings() {
+    const changed = changedSettings().length > 0;
+    el.settingsUnsaved.hidden = !changed;
+    el.navUnsaved.hidden = !changed;
+    // Not "disabled": a disabled button loses the focus
+    el.btnSaveSettings.setAttribute('aria-disabled', String(!changed || savingSettings));
+  }
+
+  function discardSettingsChanges() {
+    changedSettings().forEach(({ input, name }) => { input.value = serverValues.get(name); });
+    showUnsavedSettings();
+  }
+
+  // Gets the settings for the form. A form without changes is disabled until the answer is
+  // here, so the user does not start with old values (see fillSettingsForm).
   async function loadSettingsForm() {
-    state.settingsDirty = false;
-    el.settingsFields.disabled = true;
+    if (changedSettings().length === 0) el.settingsFields.disabled = true;
     if (!await fetchSettings()) {
       showToast(`Failed to load the settings: ${dataKinds.settings.error}`, 'error');
     }
   }
 
-  function fillSettingsForm() {
+  // Puts the settings of DINIS into the form. A field with a value that is different from its
+  // value in "before" keeps it: the user changed that field.
+  function fillSettingsForm(before = serverValues) {
     const s = state.settings;
-    const discMin = s.discoveryIntervalMin !== undefined ? s.discoveryIntervalMin : 240;
+    const discMin = s.discoveryIntervalMin ?? 240;
     const discVal = String(discMin);
     if (!Array.from(el.inputDiscoveryInterval.options).some(opt => opt.value === discVal)) {
       const customOpt = document.createElement('option');
@@ -2718,23 +2810,17 @@
       customOpt.textContent = `Each ${discMin} minutes (own value)`;
       el.inputDiscoveryInterval.appendChild(customOpt);
     }
-    const values = [
-      [el.inputDiscoveryInterval, discVal],
-      [el.inputInterval, s.intervalSec || 60],
-      [el.inputTimeout, s.timeoutMs || 1000],
-      [el.inputFailThreshold, s.failThreshold || 2],
-      [el.inputConfirmProbe, s.confirmProbeSec ?? 10],
-      [el.inputRecoveryThreshold, s.recoveryThreshold || 2],
-      [el.inputConcurrency, s.concurrency || 1000],
-      [el.inputDownProbeInterval, s.downProbeIntervalSec ?? 0]
-    ];
-    values.forEach(([input, value]) => {
-      if (input.value !== String(value)) input.value = value;
+    settingsInputs.forEach(({ input, name, value }) => {
+      const next = String(value(s));
+      const changed = before.has(name) && !sameValue(input.value, before.get(name));
+      if (!changed && input.value !== next) input.value = next;
+      serverValues.set(name, next);
     });
-    el.settingsFields.disabled = false;
+    if (!replacingSettings) el.settingsFields.disabled = false;
+    showUnsavedSettings();
   }
 
-  // The save changes the settings, so the answer of an older request must not show them again
+  // The settings are new, so the answer of an older request must not show the old ones again
   function ignoreOpenSettingsRequest() {
     dataKinds.settings.request++;
     dataKinds.settings.latest = Promise.resolve(true);
@@ -2742,35 +2828,35 @@
 
   async function handleSaveSettings(e) {
     e.preventDefault();
-    const discInterval = parseInt(el.inputDiscoveryInterval.value, 10);
-    const payload = {
-      discoveryIntervalMin: isNaN(discInterval) ? (state.settings.discoveryIntervalMin ?? 240) : discInterval,
-      intervalSec: parseFloat(el.inputInterval.value),
-      timeoutMs: parseInt(el.inputTimeout.value, 10),
-      failThreshold: parseInt(el.inputFailThreshold.value, 10),
-      confirmProbeSec: parseInt(el.inputConfirmProbe.value, 10),
-      recoveryThreshold: parseInt(el.inputRecoveryThreshold.value, 10),
-      concurrency: parseInt(el.inputConcurrency.value, 10),
-      downProbeIntervalSec: parseInt(el.inputDownProbeInterval.value, 10)
-    };
-    payload.autoDiscovery = payload.discoveryIntervalMin > 0;
+    const changed = changedSettings();
+    if (savingSettings || replacingSettings || changed.length === 0) return;
 
+    // Only the changed fields: an old value of a different field must not go to DINIS
+    const payload = {};
+    changed.forEach(({ input, name }) => {
+      payload[name] = name === 'intervalSec' ? parseFloat(input.value) : parseInt(input.value, 10);
+    });
+    if ('discoveryIntervalMin' in payload) payload.autoDiscovery = payload.discoveryIntervalMin > 0;
+    // A field that changes while the request runs keeps its value
+    const sent = new Map(settingsInputs.map(({ input, name }) => [name, input.value]));
+
+    savingSettings = true;
+    showUnsavedSettings();
     try {
       const res = await apiFetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        // Without a time limit, a request that hangs stops each subsequent Save
+        signal: AbortSignal.timeout(60000)
       });
 
       if (res.ok) {
         const saved = await res.json();
         ignoreOpenSettingsRequest();
-        state.settings = saved;
-        state.settingsDirty = false;
-        fillSettingsForm(); // DINIS can change a value to its range
+        applySettings(saved);
+        fillSettingsForm(sent); // DINIS can change a value to its range
         showToast('Settings saved', 'success');
-        renderCIDRTable();
-        renderSettingsSubnetsList();
         renderSubnetMatrix();
         fetchSummary();
       } else {
@@ -2778,6 +2864,9 @@
       }
     } catch (err) {
       showToast(`Failed to save settings: ${err.message}`, 'error');
+    } finally {
+      savingSettings = false;
+      showUnsavedSettings();
     }
   }
 
@@ -2914,15 +3003,29 @@
         listLines('Exclusion rules changed', ch.exclusions.changed) +
         listLines('Settings changed', ch.settings) +
         listLines('Notes', ch.notes || []);
-      if (!confirm(`Replace the configuration? ${plural(ch.total, 'change', 'changes')}:\n${summary}`)) return;
+      const unsaved = changedSettings().length > 0
+        ? '\nYou did not save the changes on the Settings page. The import discards them.\n'
+        : '';
+      if (!confirm(`Replace the configuration? ${plural(ch.total, 'change', 'changes')}:\n${summary}${unsaved}`)) return;
 
-      const applied = await send('/api/config', 'PUT');
+      // Until the new values are here, the form has old values. Thus it is disabled, also if a
+      // refresh of the settings answers before the import is complete.
+      replacingSettings = true;
+      el.settingsFields.disabled = true;
+      let applied;
+      try {
+        applied = await send('/api/config', 'PUT');
+      } finally {
+        replacingSettings = false;
+        ignoreOpenSettingsRequest();
+        if (!applied || !applied.ok) fetchSettings(); // it enables the form again
+      }
       if (!applied.ok) {
         showToast(`Import failed: ${await errorText(applied)}`, 'error');
         return;
       }
       showToast(`Configuration replaced (${plural(ch.total, 'change', 'changes')})`, 'success');
-      state.settingsDirty = false; // the form shows the settings of the file
+      discardSettingsChanges();
       await Promise.all([fetchSettings(), fetchCIDRs(), fetchExclusions()]);
       fetchSubnetsMatrix();
       fetchHosts(state.currentPage);

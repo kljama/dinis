@@ -74,6 +74,9 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - **Run discovery**, **Exclusions**, and **Add subnet** are on the Subnets page. The settings are on the Settings page. To set the API token, click **Set token** on that page.
 - The name of the button **Un-enroll Host** is now **Stop monitoring**. The name of the button **Probe Now (Manual Ping)** is now **Probe now**.
 - The dashboard uses the word "probe" for each ICMP echo request, and not "ping".
+- On the Settings page, **Save** sends only the fields that you changed. Thus it does not overwrite changes of other users in the other fields.
+- The Settings page keeps the changes that you did not save when you go to a different page. Then the text **(not saved)** shows next to **Settings**. Before you reload or close the page, the browser asks you.
+- If you go back in the browser while a dialog contains text that you did not save, the dashboard asks you first.
 
 ### Removed
 
