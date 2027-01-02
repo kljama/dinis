@@ -57,7 +57,6 @@
   // Application State
   const state = {
     page: 'overview', // one of PAGES
-    settingsDirty: false, // the user changed a field of the settings form
     hosts: new Map(),      // IP -> Host object (current page / cache)
     subnetsMatrix: [],     // SubnetMatrixBlock[]
     outliers: [],          // OutlierHost[]
@@ -752,9 +751,10 @@
     el.formSettings.addEventListener('submit', handleSaveSettings);
     el.formSettings.addEventListener('input', showUnsavedSettings);
     el.formSettings.addEventListener('change', showUnsavedSettings);
-    // Before a reload or a close of the page, the browser asks
+    // Before a reload or a close of the page, and before the browser leaves the dashboard
+    // (for example with Back on the first entry of the history), the browser asks
     window.addEventListener('beforeunload', (e) => {
-      if (changedSettings().length === 0) return;
+      if (changedSettings().length === 0 && typedDialogs.size === 0) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -1238,8 +1238,8 @@
       for (const h of data.hosts || []) {
         state.hosts.set(h.ip, h);
       }
+      updatePaginationUI(); // first: renderHosts looks at what is hidden
       renderHosts();
-      updatePaginationUI();
     });
   }
 
@@ -1681,8 +1681,19 @@
   // -------------------------------------------------------------
 
   function renderHosts() {
+    const focused = document.activeElement;
     const container = state.viewMode === 'grid' ? el.hostsGrid : el.hostsTableBody;
     keepFocus(container, renderHostList);
+    // An empty list hides the hosts and the page buttons, and does not remove them. The
+    // browser then moves the focus from the hidden element to <body>.
+    if (inHiddenPart(focused)) el.main.focus({ preventScroll: true });
+  }
+
+  function inHiddenPart(element) {
+    for (let e = element; e && e.style; e = e.parentElement) {
+      if (e.style.display === 'none') return true;
+    }
+    return false;
   }
 
   function renderHostList() {
@@ -2971,9 +2982,18 @@
     }
   }
 
+  // An import replaces the settings. A Save that runs at the same time can write its values
+  // after the import, or fill the form with values from before the import. Thus only one of
+  // the two runs at a time (handleSaveSettings has the check for the other order).
+  function importMustWait() {
+    if (!savingSettings) return false;
+    showToast('The Save is not complete. Wait, then import the file again.', 'error');
+    return true;
+  }
+
   async function handleImportConfig() {
     const text = await takeSelectedFile(el.inputImportConfig);
-    if (text === null) return;
+    if (text === null || importMustWait()) return;
     try {
       const send = (url, method) => apiFetch(url, {
         method,
@@ -3007,6 +3027,7 @@
         ? '\nYou did not save the changes on the Settings page. The import discards them.\n'
         : '';
       if (!confirm(`Replace the configuration? ${plural(ch.total, 'change', 'changes')}:\n${summary}${unsaved}`)) return;
+      if (importMustWait()) return; // a Save started while DINIS read the file
 
       // Until the new values are here, the form has old values. Thus it is disabled, also if a
       // refresh of the settings answers before the import is complete.
