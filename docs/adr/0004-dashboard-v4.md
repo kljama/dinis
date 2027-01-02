@@ -45,7 +45,7 @@ jsdom is a package of a different project. These rules keep it apart from DINIS:
 - To run the tests, a person who changes the dashboard must have Node.js. To build DINIS, Node.js is not necessary.
 - jsdom is not a browser. It does not make a layout. It cannot show a fault of the style sheet, of the width of the screen, or of one browser. A person must examine these in a browser.
 - jsdom does not run JavaScript modules. The tests run them with the module `vm` of Node.js, which is experimental. A new version of Node.js can make a change of the tests necessary.
-- The job **Dashboard Tests** is not one of the mandatory checks of the branch `main`.
+- The job **Dashboard Tests** is one of the mandatory checks of the branch `main`.
 
 ## Alternatives
 

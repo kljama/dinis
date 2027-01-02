@@ -87,7 +87,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 - The documentation is in `README.md` (first start) and in the manuals in `docs/`.
 - The documentation is in ASD-STE100 Simplified Technical English, but the released sections of this file did not change. The README gives the minimum Go version as "or a newer version".
 - The `search` parameter of `/api/hosts` also finds the name of the subnet. Thus, a search can give more hosts than before.
-- The dashboard has a new layout with three places: **Status**, **Explore**, and **Settings**. They are in a rail on the left. On a phone, they are in a bar at the bottom. **Explore** has the views **Hosts** and **Subnets**.
+- The dashboard has a new layout with three pages: **Status**, **Explore**, and **Settings**. Their links are in a bar on the left. On a phone, the bar is at the bottom. **Explore** has the views **Hosts** and **Subnets**.
 - Each view has its own address, for example `#/explore/subnets`. The address of a subnet, for example `#/explore/subnet/192.168.1.0%2F24`, shows only its hosts.
 - The dashboard has one search for subnets and hosts. To open it, click **Search**, or press `/` or `Ctrl+K`.
 - The dashboard has a light theme and a dark theme. By default, it uses the theme of your system. In **Settings**, you can select a different theme.

@@ -70,6 +70,16 @@ ui('search: after a pause it asks for subnets and hosts, with the text as a valu
   return [early === 0 && got === `/api/subnets?${q}&limit=5 /api/hosts?${q}&page=1&limit=8&sort=status&lightweight=true`, `${early} ${got}`];
 });
 
+ui('search: spaces around the text and capital letters are permitted', async () => {
+  const t = await open(); await t.start(); t.click('btnSearch'); t.sent.length = 0;
+  // A pasted text can have a tab or a space that does not break a line
+  t.type('searchInput', ' \t\u00a0Core-SW.Example \u00a0 '); await t.advance(300);
+  const got = searches(t).join(' ');
+  // DINIS compares upper-case and lower-case letters as equal (a Go test shows this)
+  const want = '/api/subnets?search=Core-SW.Example&limit=5 /api/hosts?search=Core-SW.Example&page=1&limit=8&sort=status&lightweight=true';
+  return [got === want && options(t).length === 9, `${got} ${options(t).length}`];
+});
+
 ui('search: the results show subnets, then hosts, with the number of each', async () => {
   const t = await results();
   const headings = Array.from(t.doc.querySelectorAll('#searchList h3'), h => h.textContent);

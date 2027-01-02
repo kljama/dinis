@@ -16,7 +16,7 @@ ui('Cancel in each confirmation sends no request that changes data', async () =>
       await t.go('hosts'); await t.go('subnets'); t.click('btnOpenExclusions'); t.set('inputExclRule', '192.0.2.8');
       t.w.history.back(); await t.advance(200);
       const kept = `${visible(t)} ${t.w.location.hash} ${isOpen(t, 'exclusionsModal')} ${t.id('inputExclRule').value}`;
-      return kept === 'subnets #subnets true 192.0.2.8' ? '' : `not kept: ${kept}`;
+      return kept === 'subnets #/explore/subnets true 192.0.2.8' ? '' : `not kept: ${kept}`;
     },
   };
   const got = [];

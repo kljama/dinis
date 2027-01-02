@@ -136,6 +136,8 @@ func TestSubnetSortSearchAndFilter(t *testing.T) {
 		"?sort=range":                {web, unnamed, db, lab, printer},
 		"?search=DATA":               {db},
 		"?search=%20web%20":          {web},
+		"?search=%C2%A0wEB%09":       {web},
+		"?search=%2010.9.0.0%20":     {unnamed},
 		"?search=10.9.":              {unnamed},
 		"?search=%2F24&sort=range":   {web, db, lab},
 		"?search=nothing":            nil,
@@ -470,6 +472,12 @@ func TestHostsSearchBySubnetName(t *testing.T) {
 		"?search=alpha":           "10.2.0.1",
 		"?search=printer":         "",
 		"?search=nothing":         "",
+
+		// Spaces around the text, also from a paste, and upper-case or lower-case letters
+		"?search=%20%20wEb%09":         "10.2.0.1 10.2.0.2 10.2.0.3",
+		"?search=%C2%A0AlPhA%C2%A0":    "10.2.0.1",
+		"?search=%2010.2.0.1%20":       "10.2.0.1",
+		"?search=%2010.10.0.0%2F24%0A": "10.10.0.1 10.10.0.2 10.10.0.3 10.10.0.4",
 	} {
 		if got := hostsOf(t, srv, query); got != want {
 			t.Errorf("%s: %s, expected %s", query, got, want)
