@@ -176,6 +176,25 @@ A client can send too many requests. These limits then keep the probes at their 
 
 More requests of the first row wait for a maximum of 10 seconds. After that, or if 64 requests of the client wait, DINIS returns `429`. If the limit for all clients is the cause, DINIS returns `503`. The dashboard shows a message that the page does not show new data, and it sends a request for the data again each 3 seconds.
 
+#### History queries of InfluxDB
+
+A [history window](#history-windows) of more than 2 hours with the InfluxDB export uses a query in InfluxDB. A query of many days uses much memory there.
+
+- DINIS runs a maximum of 2 of these queries at the same time, for all clients.
+- A subsequent query waits for a maximum of 10 seconds. After that, DINIS returns `503` with the header `Retry-After`. The chart of the dashboard shows the cause, and the dashboard tries again.
+- A maximum of 32 queries run or wait. For one more, DINIS returns `503` immediately.
+- Requests for the same host and window share one query.
+- When the last client of a query closes its connection, DINIS stops the query. InfluxDB 3 Core then also stops its work for this query.
+
+This limit does not protect InfluxDB from these causes:
+
+- Queries of other programs, for example Grafana or InfluxDB 3 Explorer
+- One query that uses more memory than InfluxDB has
+- 2 queries at the same time that use more memory than InfluxDB has
+- A second DINIS that uses the same InfluxDB.
+
+Refer to [Memory of history queries](influxdb-grafana.md#memory-of-history-queries).
+
 #### Other limits of a connection
 
 - For more event streams, DINIS returns `429` (one client) or `503` (all clients) immediately.

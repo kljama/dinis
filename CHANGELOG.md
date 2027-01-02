@@ -67,6 +67,7 @@ Version 1.6.0 reads the data file and the alert file. The alert file has the dat
 
 ### Changed
 
+- DINIS runs a maximum of 2 history queries in InfluxDB at the same time. Before, some queries of many days at the same time could make the kernel stop InfluxDB. A query that waits more than 10 seconds gets `503`. This limit does not apply to Grafana or to other programs, and it does not make one query smaller. Refer to [History queries of InfluxDB](docs/api.md#history-queries-of-influxdb).
 - The documentation is in `README.md` (first start) and in the manuals in `docs/`.
 - The documentation is in ASD-STE100 Simplified Technical English, but the released sections of this file did not change. The README gives the minimum Go version as "or a newer version".
 
