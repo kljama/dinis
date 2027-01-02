@@ -152,13 +152,28 @@ ui('settings: Discard changes waits for the Save that runs', async () => {
   return [t.id('inputTimeout').value === '1700' && t.id('settingsUnsaved').hidden, `${t.id('inputTimeout').value} ${t.id('settingsUnsaved').hidden}`];
 });
 
-ui('settings: a Save without an answer stops after a time limit', async () => {
+ui('settings: a Save without an answer stops after a time limit, and the next Save works', async () => {
   const t = await open(); await t.start(); await t.go('settings');
-  let signal = null;
-  const real = t.w.fetch;
-  t.w.fetch = (url, o = {}) => { if (o.method === 'PUT' && url === '/api/settings') signal = o.signal || null; return real(url, o); };
-  t.set('inputTimeout', '1700'); t.submit('formSettings'); await t.advance(100);
-  return [!!signal, `signal ${!!signal}`];
+  t.rule = (url, o) => o.method === 'PUT' ? { wait: 1e9 } : null; // DINIS does not answer
+  const save = () => { t.submit('formSettings'); return t.advance(100); };
+  const busy = () => t.id('btnSaveSettings').getAttribute('aria-disabled');
+  t.set('inputTimeout', '1700'); await save();
+  await t.advance(59000); await save();
+  const before = `${puts(t).length} ${busy()} "${toasts(t)}"`;
+  await t.advance(1000);
+  const message = toasts(t), after = busy();
+  t.rule = null; await save();
+  return [before === '1 true ""' && /Failed to save settings/.test(message) && after === 'false' && puts(t).length === 2 && t.id('settingsUnsaved').hidden,
+    `${before} / ${message} ${after} ${puts(t).length}`];
+});
+
+ui('settings: a Save while an import replaces the configuration sends nothing', async () => {
+  const t = await open(); await t.start(); await t.go('settings');
+  t.rule = (url, o) => url === '/api/config' && o.method === 'PUT' ? { wait: 5000 } : null;
+  t.set('inputTimeout', '1700'); t.file('inputImportConfig', '{"a":1}'); await t.advance(200);
+  const replacing = t.sent.some(r => r.url === '/api/config' && r.method === 'PUT');
+  t.submit('formSettings'); await t.advance(100); // for example the key Enter
+  return [replacing && puts(t).length === 0, `replacing ${replacing}, PUT ${JSON.stringify(puts(t))}`];
 });
 
 ui('settings: a new visit while a Save runs keeps a field that was set back', async () => {
