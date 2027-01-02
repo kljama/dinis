@@ -10,7 +10,7 @@ DINIS can export each probe result to InfluxDB 3. Tools such as Grafana can make
 
 ## Decision
 
-DINIS does not do alerting. Alerting is done outside DINIS, for example with Grafana queries on InfluxDB 3. The README has the queries in [Alerts with Grafana](../../README.md#alerts-with-grafana).
+DINIS does not do alerting. Alerting is done outside DINIS, for example with Grafana queries on InfluxDB 3. The manual has the queries in [Alerts with Grafana](../influxdb-grafana.md#alerts-with-grafana).
 
 DINIS keeps one fact that the alerts had: since when a host is `DOWN`.
 
