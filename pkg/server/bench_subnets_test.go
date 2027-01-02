@@ -52,3 +52,11 @@ func BenchmarkHostsOfSubnetJSON(b *testing.B) {
 	benchLargeRequest(b, "/api/hosts?subnet=10.0.1.0/24&search=net+1&sort=downsince-desc&limit=50&lightweight=true",
 		func(s *Server) http.HandlerFunc { return s.handleHosts })
 }
+
+// A search by the name of a subnet over all hosts, sorted by downSince. Only the names
+// have the text "net": each host needs the search in all its fields, and the sort has all
+// hosts.
+func BenchmarkHostsNameSearchJSON(b *testing.B) {
+	benchLargeRequest(b, "/api/hosts?search=net&sort=downsince-desc&limit=50&lightweight=true",
+		func(s *Server) http.HandlerFunc { return s.handleHosts })
+}

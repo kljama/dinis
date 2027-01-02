@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,6 +213,60 @@ func TestSubnetListWithoutSubnets(t *testing.T) {
 	rec := serve(srv, http.MethodGet, "/api/subnets", "")
 	if want := `{"limit":25,"page":1,"subnets":[],"total":0,"totalPages":0}` + "\n"; rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// Requests that wait for a count share the next one, also while hosts change all the time:
+// here a host changes during each count, and a host changes before each request.
+func TestConcurrentSubnetRequestsShareACount(t *testing.T) {
+	_, coord := subnetServer(t)
+	var counts atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	arrived := make(chan struct{}, 8)
+	coord.subnetCache.beforeLock = func() { arrived <- struct{}{} }
+	coord.subnetCache.beforeCount = func() {
+		first := counts.Add(1) == 1
+		coord.invalidateSnapshots()
+		if first {
+			close(started)
+			<-release
+		}
+	}
+	var wg sync.WaitGroup
+	// request starts a request and returns when it is before the lock of the cache
+	request := func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rows := coord.subnetRows(); len(rows) != 5 {
+				t.Errorf("%d rows", len(rows))
+			}
+		}()
+		<-arrived
+	}
+
+	request()
+	<-started
+	for range 7 {
+		coord.invalidateSnapshots()
+		request()
+	}
+	close(release)
+	wg.Wait()
+
+	// The count that ran when the 7 requests came is too old for them. One more is for all.
+	if n := counts.Load(); n != 2 {
+		t.Errorf("%d counts for 8 requests, expected 2", n)
+	}
+}
+
+// With the same address, the larger block comes first.
+func TestSubnetSortByRangeWithTheSameAddress(t *testing.T) {
+	srv, _, _ := startOnContent(t, `{"schemaVersion": 2, "settings": {"autoDiscovery": false}, "cidrs": [
+		{"cidr": "10.20.0.0/24"}, {"cidr": "10.20.0.0/32"}, {"cidr": "10.20.0.0/16"}, {"cidr": "10.3.0.0/24"}]}`)
+	want := "10.3.0.0/24 10.20.0.0/16 10.20.0.0/24 10.20.0.0/32"
+	if got := subnetRanges(getSubnets(t, srv, "?sort=range")); got != want {
+		t.Errorf("%s, expected %s", got, want)
 	}
 }
 

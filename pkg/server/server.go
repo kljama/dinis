@@ -1945,7 +1945,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/hosts/", s.handleHostDetailOrAction)
 
 	// Subnet list, Subnet Matrix & Heatmap
-	s.mux.HandleFunc("/api/subnets", s.handleSubnets)
+	s.mux.HandleFunc("/api/subnets", s.largeRequest(s.handleSubnets))
 	s.mux.HandleFunc("/api/subnets/matrix", s.handleSubnetsMatrix)
 
 	// Outlier & degraded host queue
@@ -2161,8 +2161,8 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // queryNumber returns the number in the query parameter name (page, limit): a whole number,
 // 1 or more. A parameter that is not in the request or that has no value gives fallback. For
 // each other value, queryNumber sends the answer 400 and returns false.
-func queryNumber(w http.ResponseWriter, r *http.Request, name string, fallback int) (int, bool) {
-	value := r.URL.Query().Get(name)
+func queryNumber(w http.ResponseWriter, query url.Values, name string, fallback int) (int, bool) {
+	value := query.Get(name)
 	if value == "" {
 		return fallback, true
 	}
@@ -2176,8 +2176,8 @@ func queryNumber(w http.ResponseWriter, r *http.Request, name string, fallback i
 
 // queryLimit returns the query parameter limit (queryNumber). A number over the maximum
 // gives the maximum.
-func queryLimit(w http.ResponseWriter, r *http.Request, fallback int) (int, bool) {
-	limit, ok := queryNumber(w, r, "limit", fallback)
+func queryLimit(w http.ResponseWriter, query url.Values, fallback int) (int, bool) {
+	limit, ok := queryNumber(w, query, "limit", fallback)
 	return min(limit, maxPaginationLimit), ok
 }
 
@@ -2520,16 +2520,17 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, ok := queryNumber(w, r, "page", 1)
-	if !ok {
-		return
-	}
-	limit, ok := queryLimit(w, r, 50)
-	if !ok {
-		return
-	}
-	// One parse of the query string for the parameters of the list
+	// One parse of the query string for all parameters: a parse for each parameter costs
+	// memory
 	query := r.URL.Query()
+	page, ok := queryNumber(w, query, "page", 1)
+	if !ok {
+		return
+	}
+	limit, ok := queryLimit(w, query, 50)
+	if !ok {
+		return
+	}
 	pageStr := query.Get("page")
 	limitStr := query.Get("limit")
 	search := strings.ToLower(strings.TrimSpace(query.Get("search")))
@@ -2817,7 +2818,7 @@ func (s *Server) handleOutliers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tsStore := s.coord.pinger.GetTimeseriesStore()
-	limit, ok := queryLimit(w, r, 50)
+	limit, ok := queryLimit(w, r.URL.Query(), 50)
 	if !ok {
 		return
 	}

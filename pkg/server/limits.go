@@ -10,8 +10,8 @@ import (
 )
 
 // Limits for requests that need much memory and processor time: the list of all hosts, the
-// CSV files and the configuration file. Without them, one client can use all memory, and it
-// can delay the probes.
+// list of subnets, the CSV files and the configuration file. Without them, one client can
+// use all memory, and it can delay the probes.
 const (
 	maxLargeRequests          = 8  // at the same time, for all clients
 	maxLargeRequestsPerClient = 2  // at the same time, for one client

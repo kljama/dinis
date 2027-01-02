@@ -37,6 +37,9 @@ type subnetCache struct {
 	rows    []subnetRow
 	gen     uint64 // snapGen at the start of the count
 	expires time.Time
+
+	beforeLock  func() // for a test: runs before a request waits for the lock
+	beforeCount func() // for a test: runs at the start of each count
 }
 
 // subnetNames returns the description of each CIDR that has one. With two entries of the
@@ -64,16 +67,27 @@ func (c *Coordinator) subnetsWithName(search string) map[string]bool {
 }
 
 // subnetRows returns one row for each configured CIDR, with the number of its hosts. A host
-// is in the CIDR of its field cidr. The rows are from the cache if no host and no target
-// changed since the count, for a maximum of snapshotCacheTTL. Requests that come while
-// DINIS counts wait for this count. The caller must not change the rows.
+// is in the CIDR of its field cidr. A request gets the rows of the cache if their count
+// started after the last change of a host or a target before the request, and they are not
+// older than snapshotCacheTTL. The other requests count, one after the other. So the
+// requests that wait for a count share the next one, also while hosts change all the time.
+// The caller must not change the rows.
 func (c *Coordinator) subnetRows() []subnetRow {
 	cache := &c.subnetCache
+	// The generation of the request, not of the end of its wait
+	gen := c.snapGen.Load()
+	if cache.beforeLock != nil {
+		cache.beforeLock()
+	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	gen := c.snapGen.Load()
-	if cache.rows != nil && cache.gen == gen && time.Now().Before(cache.expires) {
+	if cache.rows != nil && cache.gen >= gen && time.Now().Before(cache.expires) {
 		return cache.rows
+	}
+	// A change during the count can be in the rows or not: the generation of its start
+	start := c.snapGen.Load()
+	if cache.beforeCount != nil {
+		cache.beforeCount()
 	}
 
 	cidrs := c.store.GetCIDRs()
@@ -96,7 +110,7 @@ func (c *Coordinator) subnetRows() []subnetRow {
 		row.address, row.prefix, _ = ipv4Network(cfg.CIDR)
 		rows = append(rows, row)
 	}
-	cache.rows, cache.gen, cache.expires = rows, gen, time.Now().Add(snapshotCacheTTL)
+	cache.rows, cache.gen, cache.expires = rows, start, time.Now().Add(snapshotCacheTTL)
 	return rows
 }
 
@@ -127,15 +141,15 @@ func (s *Server) handleSubnets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	page, ok := queryNumber(w, r, "page", 1)
-	if !ok {
-		return
-	}
-	limit, ok := queryLimit(w, r, defaultSubnetLimit)
-	if !ok {
-		return
-	}
 	query := r.URL.Query()
+	page, ok := queryNumber(w, query, "page", 1)
+	if !ok {
+		return
+	}
+	limit, ok := queryLimit(w, query, defaultSubnetLimit)
+	if !ok {
+		return
+	}
 	search := strings.ToLower(strings.TrimSpace(query.Get("search")))
 	down := query.Get("down")
 	if down != "" && down != "true" && down != "false" {
