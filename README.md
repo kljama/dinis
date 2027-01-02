@@ -101,7 +101,23 @@ DINIS keeps its data in these locations:
   If DINIS cannot write the data file (for example, the disk is full), a request that changes the CIDRs, the exclusion rules, the monitored hosts, the host aliases and notes, or the settings gets `500`, and DINIS does not make the change. The answer does not have the path of the file. It has the error of the operating system, if the save failed with one (for example, `no space left on device`). DINIS writes the request and the full error to its log. If more such requests come, DINIS does not write a line for each one: it writes one line each minute, with the number of these requests and with the last one. It does the same if it cannot write the state file. DINIS continues to monitor. The hosts that DINIS finds and the times of the last replies stay in memory, and the next save that works writes them.
 - **State file.** This file is in the same directory as the data file. Its name is the name of the data file with `.state.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.state.json`. The file contains the IP address and `downSince` of each `DOWN` host. DINIS saves this file each 5 seconds while the `DOWN` hosts change, and when it stops. A host that is `UP` again, that is excluded, or that DINIS does not monitor now leaves the file.
 
-  After an update from DINIS 1.x, there is no state file. DINIS then takes the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It never changes or deletes that file, so you can go back to 1.x. If DINIS cannot read the file, or if it is larger than 64 MiB, DINIS writes a warning to the log and starts without these times. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
+  After an update from DINIS 1.x, there is no state file. DINIS then takes the start times of the active alerts from the alert file of DINIS 1.x (`data/dinis.alerts.json`) one time. It never changes or deletes that file, so you can go back to 1.x. If DINIS cannot read the file, or if it is larger than 64 MiB (67,108,864 bytes), DINIS writes a warning to the log and starts without these times. It still writes the state file at this start. Thus a later start does not read the alert file again. To try again:
+
+  1. Correct the cause that the warning names, for example the permission of the file. For a file that is too large, see below.
+  2. Stop DINIS.
+  3. Delete the state file.
+  4. Start DINIS.
+
+  This deletes the start times that DINIS recorded since the update. A `DOWN` host that is not in the alert file starts as `PENDING`, and gets a new, later start time. A host with an active alert in the file starts as `DOWN`, with the time of that alert, also if it replies now.
+
+  The alert file has the notes of the acknowledgements, so it can be large. With notes of 2000 letters, about 29,000 active alerts reach the limit. With notes of 2000 `<` characters, about 5,400 do. DINIS needs only `ip` and `startedAt` of each active alert. For a file that is too large, stop DINIS, keep a copy of the file, make a small file with [jq](https://jqlang.org/), and then delete the state file and start DINIS:
+
+  ```bash
+  cp data/dinis.alerts.json data/dinis.alerts.json.orig
+  jq -c '{active: [.active[] | {ip, startedAt}]}' data/dinis.alerts.json.orig > data/dinis.alerts.json
+  ```
+
+  Before you go back to 1.x, put the copy back: the small file has no acknowledgements and no history. Refer to [the decision record](docs/adr/0002-remove-alerting.md).
 - **Memory.** DINIS keeps a latency history in memory. After a restart, this history is empty. For each host, the history contains:
   - The last 128 raw samples.
   - 1-minute rollups for 2 hours.
@@ -877,7 +893,7 @@ Use option A if possible.
 
 ### Alerts with Grafana
 
-DINIS does not send alerts. With the InfluxDB export on, make alert rules in Grafana with the SQL data source (option A above). The two queries below were run on InfluxDB 3 Core.
+DINIS does not send alerts. With the InfluxDB export on, make alert rules in Grafana with the SQL data source (option A above). The queries below were run on InfluxDB 3 Core 3.12.4.
 
 **Host down.** This query gives one row for each host whose last 3 probes all failed:
 
@@ -901,11 +917,28 @@ Let the rule fire for each row (`failed_probes` is above 0). No row means that n
 - One reply removes the host from the result. The status in DINIS needs `recoveryThreshold` replies (default 2), so the two can differ for a short time.
 - The 5 minutes must be longer than two of your longest probe intervals, and the 15 minutes must have room for more than 3 probes. Change them for long intervals and for `downProbeIntervalSec`.
 - The export has the scheduled probes only. It does not have manual probes, or probes that failed because of the DINIS system.
-- To show the name of the host, add `max(alias) AS alias` to the first line. InfluxDB refuses this query as long as no host ever had an alias or a CIDR with a description.
+
+**Host down, with the name of the host.** This is the same query with the column `alias`:
+
+```sql
+SELECT ip, max(subnet) AS subnet, max(alias) AS alias, count(*) AS failed_probes
+FROM (
+  SELECT ip, subnet, alias, time, success,
+         row_number() OVER (PARTITION BY ip ORDER BY time DESC) AS n
+  FROM icmp_probe
+  WHERE time >= now() - INTERVAL '15 minutes'
+) AS recent
+WHERE n <= 3
+GROUP BY ip
+HAVING count(*) = 3 AND max(success) = 0 AND max(time) >= now() - INTERVAL '5 minutes'
+ORDER BY ip
+```
+
+DINIS writes the alias of a host into its points. For a host with no alias, it writes the description of the CIDR. If a host has neither, its column is empty. If the database never got a point with an alias, InfluxDB refuses this query with `No field named alias`. Use the first query then.
 
 **Removed and excluded hosts.** DINIS sends no more probes to them, so no new points come. The host leaves the result 5 minutes after its last probe. In Grafana, this looks the same as a recovery.
 
-**DINIS is down.** Then there is no data, and the first query gives no row. It looks as if all hosts are up. The same happens if DINIS cannot write to InfluxDB. Thus add a second rule that fires when this query gives `0`:
+**DINIS is down.** Then no new points come. The queries for down hosts still list the hosts that were down until 5 minutes after their last probe. After that they give no row, and it looks as if all hosts are up. The same happens if DINIS cannot write to InfluxDB. Thus add a second rule that fires when this query gives `0`:
 
 ```sql
 SELECT count(*) AS probes
@@ -913,7 +946,7 @@ FROM icmp_probe
 WHERE time >= now() - INTERVAL '5 minutes'
 ```
 
-Also let this rule fire on an error of the query, for example when InfluxDB is down.
+This query gives `0` only when the newest point is older than 5 minutes. Thus the second rule cannot fire earlier than 5 minutes after the last probe. Also let this rule fire on an error of the query, for example when InfluxDB is down.
 
 ## Security
 

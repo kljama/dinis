@@ -402,8 +402,12 @@ func (s *Store) SaveDownState(down map[string]time.Time) error {
 	return writeFileAtomic(s.DownStatePath(), raw)
 }
 
-// maxOldAlertFileBytes is the largest alert file of DINIS 1.x that DINIS reads. The file
-// of 100,000 DOWN hosts is much smaller.
+// maxOldAlertFileBytes is the largest alert file of DINIS 1.x that DINIS reads. The file has
+// the note of each acknowledgement, and "Acknowledge All" gives each alert the same note. So
+// long notes can make the file of a large installation larger than this. Measured with DINIS
+// 1.6.0: with a note of 2000 letters, an active alert takes 2315 bytes, so about 29,000
+// alerts reach the limit. With 2000 "<" characters, which JSON escapes, it takes 12315
+// bytes, so about 5,400 alerts do.
 const maxOldAlertFileBytes = 64 << 20
 
 // LoadDownStateOfVersion1 returns the start of each outage from the alert file of DINIS
