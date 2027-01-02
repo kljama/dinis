@@ -33,7 +33,7 @@ These requests do not use authentication:
 - The health checks (`/health` and `/api/health`).
 - The static files of the dashboard.
 
-To use the token in the dashboard, click the key button in the header. Then enter the token. The browser keeps the token, also after you close it. To remove the token from the browser, click the key button and then **Clear Token**.
+To use the token in the dashboard, open the **Settings** page and click **Set token**. Then enter the token. The browser keeps the token, also after you close it. To remove the token from the browser, click **Set token** and then **Clear token**.
 
 Browsers cannot set headers for an `EventSource`. Because of this, the SSE stream uses a ticket. To open the stream, do these steps:
 

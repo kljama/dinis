@@ -121,7 +121,7 @@ curl -X POST -H "Content-Type: application/json" --data-binary @dinis-config.jso
 curl -X PUT -H "Content-Type: application/json" --data-binary @dinis-config.json http://localhost:8080/api/config
 ```
 
-In the dashboard, open the settings and use **Export** or **Import** in the section **Configuration File**. The dashboard shows the changes first. Then you confirm the import.
+In the dashboard, open the **Settings** page and use **Export** or **Import** in the section **Configuration file**. The dashboard shows the changes first. Then you confirm the import.
 
 ## Host aliases and notes as CSV
 
@@ -129,7 +129,7 @@ In the dashboard, open the settings and use **Export** or **Import** in the sect
 
 - The file starts with a UTF-8 byte order mark. Excel then shows special characters (for example umlauts) correctly.
 - Add `?delimiter=semicolon` to get semicolons in place of commas. Excel with a comma as the decimal separator (for example, German) expects semicolons.
-- In the dashboard, click **Export CSV** in the explorer view. The dashboard selects the delimiter from the language settings of the browser.
+- In the dashboard, click **Export CSV** on the **Hosts** page. The dashboard selects the delimiter from the language settings of the browser.
 
 `POST /api/hosts/import` sets the alias and the notes of monitored hosts from a CSV file. Send the file as the request body.
 
@@ -141,7 +141,7 @@ In the dashboard, open the settings and use **Export** or **Import** in the sect
 - The file must be a UTF-8 file. DINIS cannot read a row if its alias or its notes are not UTF-8, or if they are too long. Refer to [Text fields](api.md#text-fields). If the response shows `is not UTF-8` for rows with special characters (for example umlauts), save the file as UTF-8 and import it again.
 - With `?dryRun=true`, DINIS only shows the result. It changes nothing.
 - The maximum file size is 16 MB.
-- In the dashboard, click **Import CSV** in the explorer view. The dashboard shows the result of a dry run first. Then you confirm the import.
+- In the dashboard, click **Import CSV** on the **Hosts** page. The dashboard shows the result of a dry run first. Then you confirm the import.
 
 For the Compose stack, change these commands as [Address for the examples](api.md#address-for-the-examples) tells.
 

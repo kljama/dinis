@@ -211,7 +211,7 @@ def run_tests():
     status, html = get("/")
     assert status == 200 and "<title>DINIS" in html, "HTML not serving properly"
     status, css = get("/style.css")
-    assert status == 200 and "--color-up" in css, "CSS not serving properly"
+    assert status == 200 and "--accent" in css, "CSS not serving properly"
     status, js = get("/app.js")
     assert status == 200 and "EventSource" in js, "JS not serving properly"
     print("  ✓ Static web dashboard assets served successfully.")

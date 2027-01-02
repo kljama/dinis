@@ -36,6 +36,10 @@ This will be version 2.0.0. It removes alerting from DINIS: from the API and fro
 ### Changed
 
 - The documentation is now in `README.md` (first start) and in the manuals in `docs/`.
+- The dashboard has a new frame with four pages: Overview, Hosts, Subnets and Settings. Each page has its own address, for example `#hosts`.
+- The dashboard has a light theme and a dark theme. It uses the theme of your system. On the Settings page, you can select a different theme.
+- **Run discovery**, **Exclusions** and **Add subnet** are on the Subnets page. The settings are on the Settings page. To set the API token, click **Set token** there.
+- The button **Un-enroll Host** now has the name **Remove host**.
 
 ### Removed
 
