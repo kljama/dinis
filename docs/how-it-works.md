@@ -131,7 +131,7 @@ The procedure is different for each type of target.
 
 To remove the target, delete its CIDR entry.
 
-If a different CIDR entry also contains the address, DINIS keeps the host as a static target. The host stays a static target also after you delete that different entry. Then un-enroll the host (`DELETE /api/hosts/{ip}/enrollment`, or **Un-enroll** in the dashboard).
+If a different CIDR entry also contains the address, DINIS keeps the host as a static target. The host stays a static target also after you delete that different entry. Then un-enroll the host (`DELETE /api/hosts/{ip}/enrollment`, or **Stop monitoring** in the dashboard).
 
 To stop the probes but keep the settings, disable the CIDR entry. If an enabled larger CIDR also contains the address, DINIS continues to monitor the host as part of that range.
 

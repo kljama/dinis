@@ -39,10 +39,12 @@ These requests do not use authentication:
 
 To use the token in the dashboard, do these steps:
 
-1. Click the key button in the header.
-2. Enter the token.
+1. Open the **Settings** page.
+2. Click **Set token**.
+3. Enter the token.
+4. Click **Save and connect**.
 
-The browser keeps the token, also after you close it. To remove the token from the browser, click the key button. Then click **Clear Token**.
+The browser keeps the token, also after you close it. To remove the token from the browser, click **Set token**. Then click **Clear token**.
 
 Browsers cannot set headers for an `EventSource`. Because of this, the SSE stream uses a ticket. To open the stream, do these steps:
 

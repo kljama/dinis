@@ -7,9 +7,56 @@
 (function() {
   'use strict';
 
+  // The four pages of the header. The hash of the URL selects one (#hosts).
+  const PAGES = ['overview', 'hosts', 'subnets', 'settings'];
+
+  // The theme follows the system. Settings can select light or dark; this browser keeps the
+  // selection. The browser can refuse the storage, then the selection is for this page only.
+  const THEME_KEY = 'dinis_theme';
+  const THEMES = ['auto', 'light', 'dark'];
+
+  function savedTheme() {
+    try {
+      const theme = localStorage.getItem(THEME_KEY);
+      return THEMES.includes(theme) ? theme : 'auto';
+    } catch (_) {
+      return 'auto';
+    }
+  }
+
+  function applyTheme(theme) {
+    if (theme === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  }
+
+  applyTheme(savedTheme()); // before the first data, so the page does not change its colors later
+
+  // The value of a color token of style.css, for the charts
+  function cssColor(token) {
+    return getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+  }
+
+  // The shape of a status: 'up', 'down', 'excl' or 'pend'. Give only these values.
+  function statusMark(kind) {
+    return `<svg class="mk ${kind}" aria-hidden="true"><use href="#s-${kind}"></use></svg>`;
+  }
+
+  function statusKind(host) {
+    if (host.isExcluded || host.status === 'EXCLUDED') return 'excl';
+    if (host.status === 'DOWN') return 'down';
+    if (host.status === 'UP') return 'up';
+    return 'pend';
+  }
+
+  const STATUS_WORDS = { up: 'Up', down: 'Down', excl: 'Excluded', pend: 'Not probed' };
+
+  function statusState(kind) {
+    return `<span class="state ${kind}">${statusMark(kind)}${STATUS_WORDS[kind]}</span>`;
+  }
+
   // Application State
   const state = {
-    currentView: 'matrix', // 'matrix', 'outliers', 'explorer'
+    page: 'overview', // one of PAGES
     hosts: new Map(),      // IP -> Host object (current page / cache)
     subnetsMatrix: [],     // SubnetMatrixBlock[]
     outliers: [],          // OutlierHost[]
@@ -66,8 +113,8 @@
     liveStatusText: document.getElementById('liveStatusText'),
     loadErrorBanner: document.getElementById('loadErrorBanner'),
     loadErrorDesc: document.getElementById('loadErrorDesc'),
+    btnRetry: document.getElementById('btnRetry'),
     btnRunDiscovery: document.getElementById('btnRunDiscovery'),
-    discRadarIcon: document.getElementById('discRadarIcon'),
     btnDiscoveryText: document.getElementById('btnDiscoveryText'),
     kpiTotal: document.getElementById('kpiTotal'),
     kpiCidrCount: document.getElementById('kpiCidrCount'),
@@ -75,19 +122,15 @@
     kpiHealthRate: document.getElementById('kpiHealthRate'),
     kpiDown: document.getElementById('kpiDown'),
     kpiAvgLatency: document.getElementById('kpiAvgLatency'),
-    kpiPacingContainer: document.getElementById('kpiPacingContainer'),
     kpiPacingRate: document.getElementById('kpiPacingRate'),
     kpiExcluded: document.getElementById('kpiExcluded'),
     kpiExclRuleCount: document.getElementById('kpiExclRuleCount'),
-    cardKpiDown: document.getElementById('cardKpiDown'),
-    // Master Navigation Tabs
-    tabViewMatrix: document.getElementById('tabViewMatrix'),
-    tabViewOutliers: document.getElementById('tabViewOutliers'),
-    tabViewExplorer: document.getElementById('tabViewExplorer'),
+    // Pages
+    main: document.getElementById('main'),
+    header: document.querySelector('.top'),
+    navLinks: document.querySelectorAll('.nav a'),
     outliersCountBadge: document.getElementById('outliersCountBadge'),
-    viewMatrixSection: document.getElementById('viewMatrixSection'),
-    viewOutliersSection: document.getElementById('viewOutliersSection'),
-    viewExplorerSection: document.getElementById('viewExplorerSection'),
+    themeButtons: document.querySelectorAll('[data-theme-set]'),
 
     // View 1: Subnet Matrix
     matrixGridContainer: document.getElementById('matrixGridContainer'),
@@ -125,10 +168,9 @@
     btnPrevPage: document.getElementById('btnPrevPage'),
     btnNextPage: document.getElementById('btnNextPage'),
 
-    // Header buttons
+    // Buttons of the Subnets page
     btnOpenCIDR: document.getElementById('btnOpenCIDR'),
     btnOpenExclusions: document.getElementById('btnOpenExclusions'),
-    btnOpenSettings: document.getElementById('btnOpenSettings'),
 
     // CIDR Modal
     cidrModal: document.getElementById('cidrModal'),
@@ -199,11 +241,13 @@
     inputHostNotes: document.getElementById('inputHostNotes'),
     btnSaveHostMeta: document.getElementById('btnSaveHostMeta'),
 
-    // Settings Modal
-    settingsModal: document.getElementById('settingsModal'),
-    btnCloseSettingsModal: document.getElementById('btnCloseSettingsModal'),
+    // Settings page
     btnCancelSettings: document.getElementById('btnCancelSettings'),
     formSettings: document.getElementById('formSettings'),
+    settingsFields: document.getElementById('settingsFields'),
+    settingsUnsaved: document.getElementById('settingsUnsaved'),
+    navUnsaved: document.getElementById('navUnsaved'),
+    btnSaveSettings: document.getElementById('btnSaveSettings'),
     inputDiscoveryInterval: document.getElementById('inputDiscoveryInterval'),
     inputInterval: document.getElementById('inputInterval'),
     inputTimeout: document.getElementById('inputTimeout'),
@@ -236,6 +280,145 @@
     inputApiToken: document.getElementById('inputApiToken')
   };
 
+  // -------------------------------------------------------------
+  // DIALOGS
+  // -------------------------------------------------------------
+
+  // The open dialogs, the top one last. Each has the element that gets the focus again.
+  const openDialogs = [];
+  const dialogElements = [el.cidrModal, el.editCidrModal, el.exclusionsModal, el.hostDetailModal, el.modalAuth];
+  // Changes in a dialog that the user did not save: a field has a different value than the one
+  // it had when DINIS filled or reset its form. The check looks at the fields at that moment,
+  // so the order of the events does not matter. The values are not in attributes of the page,
+  // because one of them is the API token.
+  const filledValues = new WeakMap();
+  const fieldsOf = element => element.querySelectorAll('input, textarea, select');
+  const isBox = field => field.type === 'checkbox' || field.type === 'radio';
+  const fieldValue = field => isBox(field) ? field.checked : field.value;
+  // A field that DINIS did not fill has the value of the page
+  const filledValue = field => filledValues.has(field) ? filledValues.get(field) : (isBox(field) ? field.defaultChecked : field.defaultValue);
+
+  // Call this after DINIS fills or resets the fields of a form
+  function rememberValues(form) {
+    fieldsOf(form).forEach(field => filledValues.set(field, fieldValue(field)));
+  }
+
+  // A field that does not show does not count: for example, the number of an own interval
+  // while the subnet uses the default interval
+  function hasUnsavedText(modal) {
+    return Array.from(fieldsOf(modal)).some(field => !inHiddenPart(field) && fieldValue(field) !== filledValue(field));
+  }
+
+  function discardText(modal) {
+    fieldsOf(modal).forEach(field => {
+      if (isBox(field)) field.checked = filledValue(field);
+      else if (field.value !== filledValue(field)) field.value = filledValue(field);
+    });
+  }
+
+  // A host card, a table row and a list entry get a new element at each refresh. The key finds
+  // the new one.
+  const FOCUS_KEYS = ['ip', 'cidr', 'rule'];
+
+  function focusKey(element) {
+    const item = element && element.closest && element.closest(FOCUS_KEYS.map(k => `[data-${k}]`).join());
+    if (!item) return null;
+    const container = item.parentElement && item.parentElement.closest('[id]');
+    if (!container) return null;
+    const attribute = FOCUS_KEYS.find(k => item.dataset[k] !== undefined);
+    return { container: container.id, attribute, value: item.dataset[attribute], tag: element.tagName, classes: element.className };
+  }
+
+  function findByFocusKey(key) {
+    const container = key && document.getElementById(key.container);
+    if (!container) return null;
+    const items = Array.from(container.querySelectorAll(`[data-${key.attribute}]`)).filter(i => i.dataset[key.attribute] === key.value);
+    const same = e => e.tagName === key.tag && e.className === key.classes;
+    for (const item of items) {
+      if (same(item)) return item;
+      const inner = Array.from(item.querySelectorAll('*')).find(same);
+      if (inner) return inner;
+    }
+    return items[0] || null;
+  }
+
+  // Builds a list again and keeps the keyboard focus on the same item
+  function keepFocus(container, render) {
+    const focused = document.activeElement;
+    const key = container.contains(focused) ? focusKey(focused) : null;
+    render();
+    if (key && !focused.isConnected) {
+      const again = findByFocusKey(key);
+      if (again) {
+        again.focus({ preventScroll: true });
+        return;
+      }
+      // The entry is gone. Do not focus a different entry: its button can delete it.
+      const dialog = dialogElements.find(m => m.contains(container));
+      (dialog ? dialog.querySelector('button') : el.main).focus({ preventScroll: true });
+    }
+  }
+
+  // Only the top dialog can get the focus and clicks. The toasts stay usable.
+  function updateInert() {
+    const top = openDialogs.length ? openDialogs[openDialogs.length - 1].modal : null;
+    [el.header, el.main, ...dialogElements].forEach(element => {
+      element.toggleAttribute('inert', !!top && element !== top);
+    });
+  }
+
+  function openModal(modal, focusTarget) {
+    if (!openDialogs.some(d => d.modal === modal)) {
+      const opener = document.activeElement;
+      openDialogs.push({ modal, opener, key: focusKey(opener) });
+    }
+    modal.style.display = 'flex';
+    hoveredMatrixEl = null; // the tooltip must not stay over the dialog
+    hideMatrixTooltip();
+    // A later dialog is over the earlier ones, whatever their order in the page
+    modal.style.zIndex = 30 + openDialogs.length;
+    updateInert();
+    if (!modal.contains(document.activeElement) && focusTarget) focusTarget.focus();
+  }
+
+  function closeModal(modal) {
+    const index = openDialogs.findIndex(d => d.modal === modal);
+    modal.style.display = 'none';
+    if (index < 0) return;
+    const [closed] = openDialogs.splice(index, 1);
+    // A dialog over the closed one was opened from it: it takes over its opener
+    const over = openDialogs[index];
+    if (over && modal.contains(over.opener)) {
+      over.opener = closed.opener;
+      over.key = closed.key;
+    }
+    updateInert();
+    const active = document.activeElement;
+    if (active && active !== document.body && !modal.contains(active)) return;
+    const opener = closed.opener;
+    const usable = opener && opener.isConnected && opener !== document.body && !opener.closest('[hidden], [inert]') && !inClosedDialog(opener);
+    const target = usable ? opener : findByFocusKey(closed.key);
+    if (target && !target.closest('[hidden], [inert]') && !inClosedDialog(target)) target.focus();
+    else if (openDialogs.length) openDialogs[openDialogs.length - 1].modal.querySelector('button').focus();
+    else el.main.focus();
+  }
+
+  function inClosedDialog(element) {
+    return dialogElements.some(m => m.contains(element) && !openDialogs.some(d => d.modal === m));
+  }
+
+  const dialogClosers = new Map([
+    [el.cidrModal, () => closeCIDRModal()],
+    [el.editCidrModal, () => closeEditCIDRModal()],
+    [el.exclusionsModal, () => closeExclusionsModal()],
+    [el.hostDetailModal, () => closeHostDetailModal()],
+    [el.modalAuth, () => closeAuthModal()]
+  ]);
+
+  function closeTopDialog() {
+    if (openDialogs.length) dialogClosers.get(openDialogs[openDialogs.length - 1].modal)();
+  }
+
   // Create single floating tooltip for the Subnet Matrix
   const matrixTooltip = document.createElement('div');
   matrixTooltip.className = 'matrix-floating-tooltip';
@@ -251,11 +434,13 @@
   async function init() {
     setupEventListeners();
     updateHistoryTabs();
+    showPage(pageFromHash()); // loadAll() gets its data
+    showThemeSelection();
 
     // Refresh the visible view as soon as a backgrounded tab becomes visible again
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        scheduleRefresh('summary', currentViewKind(), ...failedKinds());
+        scheduleRefresh('summary', ...currentViewKinds(), ...failedKinds());
       }
     });
 
@@ -264,7 +449,7 @@
     // Data that did not load is requested again until it loads.
     setInterval(() => {
       if (document.hidden) return;
-      const kinds = [currentViewKind(), ...failedKinds()];
+      const kinds = [...currentViewKinds(), ...failedKinds()];
       if (!state.sseConnected) kinds.push('summary');
       scheduleRefresh(...kinds);
       if (state.selectedHostIP && el.hostDetailModal && el.hostDetailModal.style.display !== 'none') {
@@ -335,45 +520,110 @@
     }
   }
 
-  function currentViewKind() {
-    if (state.currentView === 'matrix') return 'matrix';
-    if (state.currentView === 'outliers') return 'outliers';
-    if (state.currentView === 'explorer') return 'hosts';
-    return null;
+  // The data of the page that is open, which the periodic refresh gets
+  function currentViewKinds() {
+    return {
+      overview: ['outliers'],
+      hosts: ['hosts'],
+      subnets: ['matrix'],
+      settings: ['settings'] // so the form shows the changes of other users
+    }[state.page];
   }
 
-  // Master View Navigation
-  function switchView(viewName) {
-    state.currentView = viewName;
+  // -------------------------------------------------------------
+  // PAGES
+  // -------------------------------------------------------------
 
-    // Update Tab Styles
-    el.tabViewMatrix.classList.toggle('active', viewName === 'matrix');
-    el.tabViewOutliers.classList.toggle('active', viewName === 'outliers');
-    el.tabViewExplorer.classList.toggle('active', viewName === 'explorer');
+  function pageFromHash() {
+    const name = location.hash.slice(1);
+    return PAGES.includes(name) ? name : 'overview';
+  }
 
-    // Toggle Section Visibility
-    el.viewMatrixSection.style.display = (viewName === 'matrix') ? 'block' : 'none';
-    el.viewOutliersSection.style.display = (viewName === 'outliers') ? 'block' : 'none';
-    el.viewExplorerSection.style.display = (viewName === 'explorer') ? 'block' : 'none';
+  function showPage(name) {
+    state.page = name;
+    PAGES.forEach(page => { document.getElementById(`page-${page}`).hidden = page !== name; });
+    el.navLinks.forEach(link => {
+      if (link.getAttribute('href') === `#${name}`) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    document.title = `DINIS · ${name[0].toUpperCase()}${name.slice(1)}`;
+  }
 
-    // Trigger on-demand data loads
-    if (viewName === 'matrix') {
-      fetchSubnetsMatrix();
-    } else if (viewName === 'outliers') {
-      fetchOutliers();
-    } else if (viewName === 'explorer') {
-      fetchHosts(state.currentPage);
+  // The hash changed: a link, or Back and Forward of the browser
+  function route() {
+    const name = pageFromHash();
+    if (name === state.page) return;
+    // Dialogs are for the page that the user leaves. The token dialog is for all pages.
+    const dialogs = openDialogs.map(d => d.modal).filter(m => m !== el.modalAuth);
+    if (dialogs.some(hasUnsavedText)) {
+      if (!confirm('You did not save the changes in the dialog. If you go to a different page, the dashboard discards them. Do you want to continue?')) {
+        history.pushState(null, '', `#${state.page}`); // stay on the page, without "hashchange"
+        return;
+      }
+      dialogs.forEach(discardText); // some dialogs keep their fields when they close
+    }
+    dialogs.reverse().forEach(m => dialogClosers.get(m)());
+    hoveredMatrixEl = null;
+    hideMatrixTooltip();
+    showPage(name);
+    document.documentElement.scrollTop = 0;
+
+    if (name === 'overview') fetchOutliers();
+    else if (name === 'hosts') fetchHosts(state.currentPage);
+    else if (name === 'subnets') fetchSubnetsMatrix();
+    else loadSettingsForm();
+  }
+
+  function showThemeSelection() {
+    const theme = document.documentElement.dataset.theme || 'auto';
+    el.themeButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.themeSet === theme)));
+  }
+
+  function selectTheme(theme) {
+    try {
+      if (theme === 'auto') localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, theme);
+    } catch (_) { /* the selection is for this page only */ }
+    applyTheme(theme);
+    showThemeSelection();
+    redrawCharts();
+  }
+
+  // A canvas keeps its colors, so a change of the theme draws the charts again
+  function redrawCharts() {
+    renderHosts();
+    if (!state.selectedHostIP || !state.selectedHostData) return;
+    if (state.chartWindow === 'realtime') loadHostHistory(state.selectedHostIP, 'realtime');
+    else if (state.historyPoints.length) {
+      drawHistoricalChart(el.detailSparklineCanvas, state.historyPoints, CHART_WINDOWS[state.chartWindow].ms);
     }
   }
 
   // Event Listeners
   function setupEventListeners() {
-    // Master view navigation
-    el.tabViewMatrix.addEventListener('click', () => switchView('matrix'));
-    el.tabViewOutliers.addEventListener('click', () => switchView('outliers'));
-    el.tabViewExplorer.addEventListener('click', () => switchView('explorer'));
+    window.addEventListener('hashchange', route);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && openDialogs.length) {
+        e.preventDefault();
+        closeTopDialog();
+      }
+    });
+
+    el.themeButtons.forEach(button => button.addEventListener('click', () => selectTheme(button.dataset.themeSet)));
+    if (window.matchMedia) {
+      const dark = window.matchMedia('(prefers-color-scheme: dark)');
+      if (dark.addEventListener) dark.addEventListener('change', redrawCharts);
+    }
+
+    // The notice "Not up to date": do not wait for the next refresh
+    el.btnRetry.addEventListener('click', () => {
+      failedKinds().forEach(kind => scheduleRefresh(kind));
+      flushRefresh();
+      if (!state.sseConnected) connectSSE();
+    });
 
     // Subnet matrix: delegated hover and click handling (see matrixCellsByIP)
+    el.matrixGridContainer.addEventListener('keydown', activateOnKey);
     el.matrixGridContainer.addEventListener('click', (e) => {
       const badge = e.target.closest('.matrix-interval-badge');
       if (badge) {
@@ -440,8 +690,7 @@
     // Filter Chips
     el.filterChips.forEach(chip => {
       chip.addEventListener('click', () => {
-        el.filterChips.forEach(c => c.classList.remove('active'));
-        chip.classList.add('active');
+        el.filterChips.forEach(c => setSelected(c, c === chip));
         state.filter = chip.dataset.filter;
         state.currentPage = 1;
         fetchHosts(1);
@@ -458,15 +707,15 @@
     // View Grid / Table Toggle
     el.btnViewGrid.addEventListener('click', () => {
       state.viewMode = 'grid';
-      el.btnViewGrid.classList.add('active');
-      el.btnViewTable.classList.remove('active');
+      setSelected(el.btnViewGrid, true);
+      setSelected(el.btnViewTable, false);
       renderHosts();
     });
 
     el.btnViewTable.addEventListener('click', () => {
       state.viewMode = 'table';
-      el.btnViewTable.classList.add('active');
-      el.btnViewGrid.classList.remove('active');
+      setSelected(el.btnViewTable, true);
+      setSelected(el.btnViewGrid, false);
       renderHosts();
     });
 
@@ -491,7 +740,7 @@
         if (el.radioIntervalDefault.checked) {
           if (el.editCustomIntervalWrapper) el.editCustomIntervalWrapper.style.display = 'none';
           const defaultSec = state.settings.intervalSec || 60;
-          if (el.editIntervalHint) el.editIntervalHint.textContent = `Subnet inherits the global fallback interval of ${defaultSec} seconds from Settings.`;
+          if (el.editIntervalHint) el.editIntervalHint.textContent = `Uses the default interval of ${defaultSec} seconds from Settings.`;
         }
       });
     }
@@ -502,28 +751,36 @@
           if (el.editCIDRInterval && !el.editCIDRInterval.value) {
             el.editCIDRInterval.value = (state.settings.intervalSec || 60);
           }
-          if (el.editIntervalHint) el.editIntervalHint.textContent = 'Custom interval: probes for this subnet will dispatch at this rate.';
+          if (el.editIntervalHint) el.editIntervalHint.textContent = 'DINIS sends probes to this subnet at its own interval.';
           if (el.editCIDRInterval) el.editCIDRInterval.focus();
         }
       });
     }
-    if (el.btnSettingsOpenSubnets) {
-      el.btnSettingsOpenSubnets.addEventListener('click', () => {
-        closeSettingsModal();
-        openCIDRModal();
-      });
-    }
+    el.btnSettingsOpenSubnets.addEventListener('click', openCIDRModal);
 
     // Exclusions Modal
     el.btnOpenExclusions.addEventListener('click', openExclusionsModal);
     el.btnCloseExclusionsModal.addEventListener('click', closeExclusionsModal);
     el.formAddExclusion.addEventListener('submit', handleAddExclusion);
 
-    // Settings Modal
-    el.btnOpenSettings.addEventListener('click', openSettingsModal);
-    el.btnCloseSettingsModal.addEventListener('click', closeSettingsModal);
-    el.btnCancelSettings.addEventListener('click', closeSettingsModal);
+    // Settings page
+    el.btnCancelSettings.addEventListener('click', async () => {
+      if (savingSettings) return; // the request is gone, and its answer fills the form
+      discardSettingsChanges();
+      await loadSettingsForm();
+      // The button was disabled during the load, so it lost the focus
+      if (state.page === 'settings' && document.activeElement === document.body) el.btnCancelSettings.focus();
+    });
     el.formSettings.addEventListener('submit', handleSaveSettings);
+    el.formSettings.addEventListener('input', showUnsavedSettings);
+    el.formSettings.addEventListener('change', showUnsavedSettings);
+    // Before a reload or a close of the page, and before the browser leaves the dashboard
+    // (for example with Back on the first entry of the history), the browser asks
+    window.addEventListener('beforeunload', (e) => {
+      if (changedSettings().length === 0 && !openDialogs.some(d => hasUnsavedText(d.modal))) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
 
     // Configuration file and host CSV
     if (el.btnExportConfig) el.btnExportConfig.addEventListener('click', () => downloadFromAPI('/api/config', 'dinis-config.json'));
@@ -551,8 +808,7 @@
     if (el.detailWindowTabs) {
       el.detailWindowTabs.querySelectorAll('.chart-tab').forEach(tab => {
         tab.addEventListener('click', () => {
-          el.detailWindowTabs.querySelectorAll('.chart-tab').forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
+          el.detailWindowTabs.querySelectorAll('.chart-tab').forEach(t => setSelected(t, t === tab));
           state.chartWindow = tab.dataset.window;
           state.historyLoad = { key: '', at: 0 };
           showWindowStats({ p95: null, jitter: null }, state.chartWindow);
@@ -591,10 +847,17 @@
   let sseReconnectTimer = null;
   let sseGeneration = 0;
 
+  // The selected button of a group
+  function setSelected(button, selected) {
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+
   function markSSEDisconnected() {
     state.sseConnected = false;
-    el.liveStatusBadge.classList.add('disconnected');
-    el.liveStatusText.textContent = 'RECONNECTING...';
+    // Quiet while all is well: the line shows only without the event stream
+    el.liveStatusBadge.hidden = false;
+    el.liveStatusText.textContent = 'No live events. DINIS connects again.';
     if (!sseReconnectTimer) {
       sseReconnectTimer = setTimeout(() => {
         sseReconnectTimer = null;
@@ -646,8 +909,8 @@
 
     sse.onopen = () => {
       state.sseConnected = true;
-      el.liveStatusBadge.classList.remove('disconnected');
-      el.liveStatusText.textContent = 'LIVE PROBING';
+      el.liveStatusBadge.hidden = true;
+      el.liveStatusText.textContent = '';
     };
 
     sse.onerror = () => {
@@ -658,7 +921,7 @@
 
     sse.addEventListener('desync', () => {
       console.warn('SSE desync event received, performing full state refresh');
-      scheduleRefresh('summary', currentViewKind());
+      scheduleRefresh('summary', ...currentViewKinds());
     });
 
     sse.addEventListener('summary_update', (e) => {
@@ -689,9 +952,9 @@
 
         scheduleRender();
         // Summary arrives via summary_update; refetch the rest at most once per second
-        const kinds = ['outliers']; // also for the number on the outlier tab
-        if (state.currentView === 'matrix' || state.currentView === 'outliers') {
-          kinds.push(currentViewKind());
+        const kinds = ['outliers']; // also for the number of outliers
+        if (state.page === 'subnets') {
+          kinds.push('matrix');
         }
         scheduleRefresh(...kinds);
 
@@ -708,7 +971,7 @@
     sse.addEventListener('discovery_started', () => {
       state.discoveryStatus.isScanning = true;
       updateDiscoveryUI();
-      showToast('Subnet discovery scan started...', 'info');
+      showToast('The discovery sweep started', 'info');
     });
 
     sse.addEventListener('discovery_completed', (e) => {
@@ -716,7 +979,7 @@
         const payload = JSON.parse(e.data);
         state.discoveryStatus = payload.status;
         updateDiscoveryUI();
-        showToast(`Discovery finished: ${payload.discoveredOnline} active hosts found.`, 'success');
+        showToast(`The discovery sweep is complete. Hosts that reply: ${payload.discoveredOnline}.`, 'success');
         scheduleRefresh('matrix', 'hosts');
         fetchCIDRs();
       } catch (err) {
@@ -732,7 +995,7 @@
     requestAnimationFrame(() => {
       state.renderPending = false;
       renderKPIs();
-      if (state.currentView === 'explorer') {
+      if (state.page === 'hosts') {
         renderHosts();
       }
     });
@@ -756,16 +1019,13 @@
   function openAuthModal() {
     if (el.inputApiToken) {
       el.inputApiToken.value = getAPIToken();
+      rememberValues(el.formAuth);
     }
-    if (el.modalAuth) {
-      el.modalAuth.style.display = 'flex';
-    }
+    openModal(el.modalAuth, el.inputApiToken);
   }
 
   function closeAuthModal() {
-    if (el.modalAuth) {
-      el.modalAuth.style.display = 'none';
-    }
+    closeModal(el.modalAuth);
   }
 
   async function apiFetch(url, options = {}) {
@@ -804,6 +1064,7 @@
     matrix: newDataKind('subnet heatmap', () => renderSubnetMatrix()),
     outliers: newDataKind('outliers', () => renderOutliers()),
     hosts: newDataKind('hosts', () => renderHosts()),
+    // The form keeps its values if this fails: Save sends only the changed fields
     settings: newDataKind('settings', () => {}),
     discovery: newDataKind('discovery', () => {}),
     cidrs: newDataKind('subnets', () => { renderCIDRTable(); renderSettingsSubnetsList(); renderKPIs(); }),
@@ -885,8 +1146,10 @@
     const reasons = Array.from(labels, ([error, list]) => `${list.join(', ')} (${error})`).join('; ');
 
     const oldest = Math.min(...failed.map(load => load.loadedAt));
-    const age = oldest ? `The oldest data is from ${new Date(oldest).toLocaleTimeString()}.` : 'Some data was never loaded.';
-    el.loadErrorDesc.textContent = `Not loaded: ${reasons}. ${age} The page tries again automatically.`;
+    const since = oldest ? `Not up to date since ${new Date(oldest).toLocaleTimeString()}.` : 'Not up to date. Some data did not load.';
+    const text = `${since} Not loaded: ${reasons}. The page tries again.`;
+    // The notice is a live region: the same text again can be read again
+    if (el.loadErrorDesc.textContent !== text) el.loadErrorDesc.textContent = text;
   }
 
   // Loads all data of the page: at the start, and after a change of the API token
@@ -911,11 +1174,24 @@
     });
   }
 
+  let shownSettings = ''; // the settings that the lists of subnets show
+
+  function applySettings(settings) {
+    state.settings = settings;
+    // The lists show the default interval. Do not make them again without a change.
+    const json = JSON.stringify(settings);
+    if (json === shownSettings) return;
+    shownSettings = json;
+    renderCIDRTable();
+    renderSettingsSubnetsList();
+  }
+
   function fetchSettings() {
     return loadData('settings', '/api/settings', data => {
-      state.settings = data;
-      renderCIDRTable(); // it shows the default interval
-      renderSettingsSubnetsList();
+      applySettings(data);
+      // While a Save runs, its answer fills the form. These values can be newer than the
+      // values that the form compares with, and then a field that the user set back is lost.
+      if (!savingSettings) fillSettingsForm();
     });
   }
 
@@ -986,8 +1262,8 @@
       for (const h of data.hosts || []) {
         state.hosts.set(h.ip, h);
       }
+      updatePaginationUI(); // first: renderHosts looks at what is hidden
       renderHosts();
-      updatePaginationUI();
     });
   }
 
@@ -1009,24 +1285,24 @@
     if (!s) return;
 
     el.kpiTotal.textContent = s.totalTargets.toLocaleString();
-    el.kpiCidrCount.textContent = `${dataKinds.cidrs.loadedAt ? state.cidrs.length : '--'} Subnets (${s.subnetCapacity.toLocaleString()} Capacity)`;
+    el.kpiCidrCount.textContent = `${dataKinds.cidrs.loadedAt ? state.cidrs.length : '--'} subnets, ${s.subnetCapacity.toLocaleString()} addresses`;
 
     el.kpiUp.textContent = s.upCount.toLocaleString();
     const activeTotal = s.upCount + s.downCount;
     const healthRate = activeTotal > 0 ? ((s.upCount / activeTotal) * 100).toFixed(1) : '100.0';
-    el.kpiHealthRate.textContent = `${healthRate}% Reachability`;
+    el.kpiHealthRate.textContent = `${healthRate}% up`;
 
     el.kpiDown.textContent = s.downCount.toLocaleString();
     el.kpiAvgLatency.textContent = s.avgLatencyMs > 0 ? `${s.avgLatencyMs.toFixed(2)} ms` : '--';
 
     if (s.packetsPerSec > 0) {
-      el.kpiPacingRate.textContent = `${s.packetsPerSec} pkts/sec (${s.pacedDelayMs}ms pace)`;
+      el.kpiPacingRate.textContent = `${s.packetsPerSec} probes/s, one each ${s.pacedDelayMs} ms`;
     } else {
-      el.kpiPacingRate.textContent = 'Paced across interval';
+      el.kpiPacingRate.textContent = 'Spread across the interval';
     }
 
     el.kpiExcluded.textContent = s.excludedCount.toLocaleString();
-    el.kpiExclRuleCount.textContent = `${dataKinds.exclusions.loadedAt ? state.exclusions.length : '--'} Rules Applied`;
+    el.kpiExclRuleCount.textContent = `${dataKinds.exclusions.loadedAt ? state.exclusions.length : '--'} rules`;
 
     // Filter Chip Badge Counts
     if (el.countAll) el.countAll.textContent = (s.totalTargets || 0).toLocaleString();
@@ -1034,9 +1310,9 @@
     if (el.countUp) el.countUp.textContent = (s.upCount || 0).toLocaleString();
     if (el.countExcluded) el.countExcluded.textContent = (s.excludedCount || 0).toLocaleString();
 
-    // Outlier Tab Badge
+    // Number of outliers
     if (state.outliers.length > 0) {
-      el.outliersCountBadge.style.display = 'inline-block';
+      el.outliersCountBadge.style.display = 'inline';
       el.outliersCountBadge.textContent = state.outliers.length;
     } else {
       el.outliersCountBadge.style.display = 'none';
@@ -1047,45 +1323,38 @@
   // VIEW 1: Subnet Heatmap Matrix (/24 256-Grid)
   // -------------------------------------------------------------
 
-  // With more red cells in the heatmap than this, they do not pulse.
-  const MAX_PULSING_CELLS = 100;
-
   function renderSubnetMatrix() {
+    keepFocus(el.matrixGridContainer, renderSubnetCards);
+  }
+
+  function renderSubnetCards() {
     const blocks = state.subnetsMatrix || [];
 
-    let down = 0;
     matrixCellsByIP.clear();
     blocks.forEach(block => {
       (block.cells ?? block.Cells ?? []).forEach(cell => {
         const ip = cell.ip ?? cell.IP;
         if (ip) matrixCellsByIP.set(ip, cell);
-        if (getCellClass(cell) === 'cell-down') down++;
       });
     });
-    el.matrixGridContainer.classList.toggle('many-down', down > MAX_PULSING_CELLS);
 
-    el.matrixSubnetCount.textContent = `${blocks.length} Subnet${blocks.length === 1 ? '' : 's'} Monitored`;
+    el.matrixSubnetCount.textContent = `${blocks.length} subnet${blocks.length === 1 ? '' : 's'}`;
 
     if (blocks.length === 0) {
       const missing = missingDataText('matrix');
-      if (missing) el.matrixSubnetCount.textContent = '-- Subnets Monitored';
+      if (missing) el.matrixSubnetCount.textContent = '-- subnets';
       hoveredMatrixEl = null;
       hideMatrixTooltip();
       el.matrixGridContainer.innerHTML = `
-        <div class="empty-state" style="grid-column: 1 / -1;">
-          <div class="empty-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-            </svg>
-          </div>
-          <h3>${missing ? escapeHtml(missing) : 'No subnets configured yet'}</h3>
-          <p>${missing ? '' : 'Add a CIDR block to begin high-density subnet matrix monitoring.'}</p>
+        <div class="empty">
+          <h2>${missing ? escapeHtml(missing) : 'No subnets'}</h2>
+          <p>${missing ? '' : 'Add a subnet to see its hosts.'}</p>
         </div>
       `;
       return;
     }
 
-    const emptyState = el.matrixGridContainer.querySelector('.empty-state');
+    const emptyState = el.matrixGridContainer.querySelector('.empty');
     if (emptyState) emptyState.remove();
 
     const existingCards = new Map();
@@ -1163,36 +1432,41 @@
       : (block.intervalSec ?? block.IntervalSec ?? defaultSec);
 
     const isSubBlock = parentCidr && parentCidr !== cidr;
-    const badgeTitle = isSubBlock
-      ? `Ping interval: ${intervalVal}s ${isCustom ? `(Custom override inherited from ${parentCidr})` : `(Global default inherited from ${parentCidr})`}. Click to edit parent subnet.`
-      : `Ping interval: ${intervalVal}s ${isCustom ? '(Custom override)' : '(Global default)'}. Click to edit subnet.`;
+    const badgeTitle = intervalBadgeTitle(intervalVal, isCustom, isSubBlock, parentCidr);
 
-    const intervalBadgeHtml = `<button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'}" data-cidr="${escapeHtml(parentCidr)}" title="${escapeHtml(badgeTitle)}">⏱️ ${intervalVal}s</button>`;
+    const intervalBadgeHtml = `<button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'}" data-cidr="${escapeHtml(parentCidr)}" title="${escapeHtml(badgeTitle)}">each ${intervalVal}s</button>`;
 
     const healthClass = healthPct >= 99.0 ? 'good' : (healthPct >= 80.0 ? 'warn' : 'bad');
 
     const parentDesc = (cidrCfg && cidrCfg.description) || block.parentDescription || block.ParentDescription || '';
     const parentLabelHtml = isSubBlock
-      ? `<span class="matrix-parent-label text-xs font-mono" title="Part of parent subnet ${escapeHtml(parentCidr)}${parentDesc ? ' (' + escapeHtml(parentDesc) + ')' : ''}">(part of ${escapeHtml(parentCidr)})</span>`
+      ? `<span class="matrix-parent-label mono" title="Part of the subnet ${escapeHtml(parentCidr)}${parentDesc ? ' (' + escapeHtml(parentDesc) + ')' : ''}">(part of ${escapeHtml(parentCidr)})</span>`
       : '';
 
     card.innerHTML = `
       <div class="matrix-card-header">
         <div class="matrix-card-title">
-          <div class="d-flex align-center gap-2 flex-wrap">
-            <span class="matrix-cidr-label">${escapeHtml(cidr)}</span>
+          <div class="matrix-card-line">
+            <h2 class="matrix-cidr-label">${escapeHtml(cidr)}</h2>
             ${parentLabelHtml}
             ${intervalBadgeHtml}
           </div>
-          <span class="matrix-cidr-stats">${onlineCount} UP · ${offlineCount} DOWN · ${avgLatencyMs ? avgLatencyMs.toFixed(1) + 'ms' : '--'} avg (${cells.length} discovered)</span>
+          <span class="matrix-cidr-stats">${onlineCount} up · ${offlineCount} down · ${avgLatencyMs ? avgLatencyMs.toFixed(1) + ' ms' : '--'} average (${cells.length} hosts)</span>
         </div>
-        <span class="matrix-health-pill ${healthClass}">${healthPct.toFixed(1)}% Health</span>
+        <span class="matrix-health-pill ${healthClass}">${healthPct.toFixed(1)}% up</span>
       </div>
       <div class="matrix-cells-grid"></div>
     `;
 
     renderMatrixCells(card, cells);
     return card;
+  }
+
+  function intervalBadgeTitle(intervalVal, isCustom, isSubBlock, parentCidr) {
+    const source = isCustom ? 'own interval' : 'default interval';
+    return isSubBlock
+      ? `Probe interval: ${intervalVal}s (${source} of ${parentCidr}). Click to edit that subnet.`
+      : `Probe interval: ${intervalVal}s (${source}). Click to edit the subnet.`;
   }
 
   function updateSubnetMatrixCard(card, block) {
@@ -1223,23 +1497,21 @@
     const badge = card.querySelector('.matrix-interval-badge');
     if (badge) {
       badge.className = `matrix-interval-badge ${isCustom ? 'custom' : 'default'}`;
-      badge.textContent = `⏱️ ${intervalVal}s`;
+      badge.textContent = `each ${intervalVal}s`;
       badge.dataset.cidr = parentCidr;
-      badge.title = isSubBlock
-        ? `Ping interval: ${intervalVal}s ${isCustom ? `(Custom override inherited from ${parentCidr})` : `(Global default inherited from ${parentCidr})`}. Click to edit parent subnet.`
-        : `Ping interval: ${intervalVal}s ${isCustom ? '(Custom override)' : '(Global default)'}. Click to edit subnet.`;
+      badge.title = intervalBadgeTitle(intervalVal, isCustom, isSubBlock, parentCidr);
     }
 
     const statsEl = card.querySelector('.matrix-cidr-stats');
     if (statsEl) {
-      statsEl.textContent = `${onlineCount} UP · ${offlineCount} DOWN · ${avgLatencyMs ? avgLatencyMs.toFixed(1) + 'ms' : '--'} avg (${cells.length} discovered)`;
+      statsEl.textContent = `${onlineCount} up · ${offlineCount} down · ${avgLatencyMs ? avgLatencyMs.toFixed(1) + ' ms' : '--'} average (${cells.length} hosts)`;
     }
 
     const healthPill = card.querySelector('.matrix-health-pill');
     if (healthPill) {
       const healthClass = healthPct >= 99.0 ? 'good' : (healthPct >= 80.0 ? 'warn' : 'bad');
       healthPill.className = `matrix-health-pill ${healthClass}`;
-      healthPill.textContent = `${healthPct.toFixed(1)}% Health`;
+      healthPill.textContent = `${healthPct.toFixed(1)}% up`;
     }
 
     renderMatrixCells(card, cells);
@@ -1254,6 +1526,10 @@
     if (!grid || isSingle !== single) {
       const fresh = document.createElement('div');
       fresh.className = single ? 'matrix-single-host-view' : 'matrix-cells-grid';
+      if (single) {
+        fresh.tabIndex = 0;
+        fresh.setAttribute('role', 'button');
+      }
       if (grid) {
         grid.replaceWith(fresh);
       } else {
@@ -1278,9 +1554,9 @@
 
     grid.dataset.ip = ip;
     grid.innerHTML = `
-      <div class="matrix-cell ${getCellClass(cellData)}" style="width: 20px; height: 20px; flex-shrink: 0;"></div>
-      <div class="d-flex align-center justify-between flex-1 font-mono text-xs">
-        <strong>${escapeHtml(ip)} <span class="text-muted font-normal">${aliasText}</span></strong>
+      <div class="matrix-cell ${getCellClass(cellData)}"></div>
+      <div class="single-host-text">
+        <strong class="mono">${escapeHtml(ip)} <span class="muted">${aliasText}</span></strong>
         <span>${escapeHtml(rttText)}</span>
       </div>
     `;
@@ -1327,9 +1603,9 @@
     const loss = packetLossPct > 0 ? `Loss: ${packetLossPct.toFixed(1)}%` : '0% Loss';
 
     matrixTooltip.innerHTML = `
-      <strong class="font-mono">${escapeHtml(ip)}</strong>
+      <strong class="mono">${escapeHtml(ip)}</strong>
       ${alias ? `<span>${escapeHtml(alias)}</span>` : ''}
-      <span class="text-xs text-muted">RTT: <strong>${rtt}</strong> · ${loss}</span>
+      <span>Reply: <strong>${escapeHtml(rtt)}</strong> · ${loss}</span>
     `;
 
     matrixTooltip.style.left = `${rect.left + rect.width / 2}px`;
@@ -1358,14 +1634,18 @@
   // -------------------------------------------------------------
 
   function renderOutliers() {
+    keepFocus(el.outliersTableBody, renderOutlierRows);
+  }
+
+  function renderOutlierRows() {
     el.outliersTableBody.innerHTML = '';
     const list = state.outliers || [];
 
     if (list.length === 0) {
       el.outliersTableBody.innerHTML = `
         <tr>
-          <td colspan="9" style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
-            ${escapeHtml(missingDataText('outliers')) || '🎉 Zero outliers or degraded hosts detected! All systems operate at peak reachability and latency.'}
+          <td colspan="9" class="muted">
+            ${escapeHtml(missingDataText('outliers')) || 'No outliers.'}
           </td>
         </tr>
       `;
@@ -1386,23 +1666,27 @@
       const sampleCount = o.sampleCount ?? o.SampleCount ?? 0;
 
       let sevClass = 'severity-degraded';
-      if (severity === 'CRITICAL') sevClass = 'severity-critical';
-      else if (severity === 'WARNING') sevClass = 'severity-warning';
+      let sevMark = 'warn';
+      if (severity === 'CRITICAL') {
+        sevClass = 'severity-critical';
+        sevMark = 'down';
+      } else if (severity === 'WARNING') sevClass = 'severity-warning';
 
+      tr.dataset.ip = ip;
       tr.innerHTML = `
-        <td><span class="severity-pill ${sevClass}">${escapeHtml(severity)}</span></td>
+        <td><span class="state ${sevClass}">${statusMark(sevMark)}${escapeHtml(severity)}</span></td>
         <td>
-          <strong class="font-mono">${escapeHtml(ip)}</strong>
-          ${alias ? `<div class="text-xs text-muted font-sans">${escapeHtml(alias)}</div>` : ''}
+          <strong class="mono">${escapeHtml(ip)}</strong>
+          ${alias ? `<span class="sub">${escapeHtml(alias)}</span>` : ''}
         </td>
-        <td class="text-muted font-mono text-xs">${escapeHtml(subnet || '--')}</td>
-        <td class="font-mono ${packetLossPct > 0 ? 'text-down' : ''}"><strong>${packetLossPct.toFixed(1)}%</strong></td>
-        <td class="font-mono">${avgLatencyMs ? avgLatencyMs.toFixed(2) + ' ms' : '--'}</td>
-        <td class="font-mono"><strong>${p95LatencyMs ? p95LatencyMs.toFixed(2) + ' ms' : '--'}</strong></td>
-        <td class="font-mono">${jitterMs > 0 ? jitterMs.toFixed(2) + ' ms' : '--'}</td>
-        <td class="text-xs text-muted">${sampleCount} probes</td>
+        <td class="muted mono">${escapeHtml(subnet || '--')}</td>
+        <td class="nowrap ${packetLossPct > 0 ? 'bad' : ''}"><strong>${packetLossPct.toFixed(1)}%</strong></td>
+        <td class="nowrap">${avgLatencyMs ? avgLatencyMs.toFixed(2) + ' ms' : '--'}</td>
+        <td class="nowrap"><strong>${p95LatencyMs ? p95LatencyMs.toFixed(2) + ' ms' : '--'}</strong></td>
+        <td class="nowrap">${jitterMs > 0 ? jitterMs.toFixed(2) + ' ms' : '--'}</td>
+        <td class="muted nowrap">${sampleCount} probes</td>
         <td>
-          <button class="btn btn-sm btn-outline btn-outlier-inspect" data-ip="${escapeHtml(ip)}">Inspect Host</button>
+          <button type="button" class="btn quiet btn-outlier-inspect" data-ip="${escapeHtml(ip)}">Show host</button>
         </td>
       `;
 
@@ -1421,6 +1705,22 @@
   // -------------------------------------------------------------
 
   function renderHosts() {
+    const focused = document.activeElement;
+    const container = state.viewMode === 'grid' ? el.hostsGrid : el.hostsTableBody;
+    keepFocus(container, renderHostList);
+    // An empty list hides the hosts and the page buttons, and does not remove them. The
+    // browser then moves the focus from the hidden element to <body>.
+    if (inHiddenPart(focused)) el.main.focus({ preventScroll: true });
+  }
+
+  function inHiddenPart(element) {
+    for (let e = element; e && e.style; e = e.parentElement) {
+      if (e.style.display === 'none') return true;
+    }
+    return false;
+  }
+
+  function renderHostList() {
     let list = Array.from(state.hosts.values());
     if (dataKinds.hosts.error && requestedHostsQuery !== loadedHostsQuery) {
       list = []; // these hosts are for an older filter, search or page
@@ -1431,9 +1731,9 @@
 
     if (list.length === 0) {
       const missing = missingDataText('hosts');
-      el.emptyStateTitle.textContent = missing || 'No hosts match your criteria';
+      el.emptyStateTitle.textContent = missing || 'No hosts found';
       el.emptyStateDesc.style.display = missing ? 'none' : '';
-      el.emptyState.style.display = 'flex';
+      el.emptyState.style.display = 'block';
       el.hostsGrid.style.display = 'none';
       el.hostsTableWrapper.style.display = 'none';
       return;
@@ -1466,69 +1766,56 @@
 
   function createHostCard(h) {
     const card = document.createElement('div');
-    let statusClass = 'status-pending';
-    let dotClass = 'dot-pending';
-    let pillClass = 'pill-pending';
-    let statusText = 'PENDING';
+    const kind = statusKind(h);
 
-    if (h.isExcluded || h.status === 'EXCLUDED') {
-      statusClass = 'status-excluded';
-      dotClass = 'dot-excl';
-      pillClass = 'pill-excl';
-      statusText = 'EXCLUDED';
-    } else if (h.status === 'DOWN') {
-      statusClass = 'status-down';
-      dotClass = 'dot-down';
-      pillClass = 'pill-down';
-      statusText = 'DOWN';
-    } else if (h.status === 'UP') {
-      statusClass = 'status-up';
-      dotClass = 'dot-up';
-      pillClass = 'pill-up';
-      statusText = 'UP';
-    }
-
-    card.className = `host-card ${statusClass}`;
+    card.className = `host-card status-${kind}`;
     card.dataset.ip = h.ip;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
 
     const latencyDisplay = (h.status === 'UP' && h.latencyMs > 0) 
       ? `<span class="latency-value">${h.latencyMs.toFixed(2)} ms</span>`
-      : `<span class="latency-value down-val">${h.isExcluded ? 'Excluded' : escapeHtml(h.lastError || 'Unreachable')}</span>`;
+      : `<span class="latency-value bad">${h.isExcluded ? 'Excluded' : escapeHtml(h.lastError || 'No reply')}</span>`;
 
     const downSinceHtml = h.downSince
-      ? `<div class="text-xs text-muted">Down since ${escapeHtml(formatTime(h.downSince))}</div>`
+      ? `<div class="small bad">Down since ${escapeHtml(formatTime(h.downSince))}</div>`
       : '';
 
     card.innerHTML = `
       <div class="host-card-header">
-        <div class="host-title-group">
-          <div class="status-dot ${dotClass}"></div>
-          <div class="host-ip-info">
-            <span class="host-ip">${escapeHtml(h.ip)}</span>
-            <span class="host-alias">${escapeHtml(h.alias || h.cidr || '')}</span>
-          </div>
+        <div class="host-names">
+          <span class="host-ip">${escapeHtml(h.ip)}</span>
+          <span class="host-alias">${escapeHtml(h.alias || h.cidr || '')}</span>
         </div>
-        <span class="status-pill ${pillClass}">${statusText}</span>
+        ${statusState(kind)}
       </div>
 
-      <div class="host-card-body">
-        <div class="latency-row">
-          <span class="text-xs text-muted">Latency RTT</span>
-          ${latencyDisplay}
-        </div>
-        <canvas class="sparkline-canvas" width="260" height="36"></canvas>
-        ${downSinceHtml}
+      <div class="latency-row">
+        <span class="muted">Reply</span>
+        ${latencyDisplay}
       </div>
+      <canvas class="sparkline-canvas" width="260" height="36"></canvas>
+      ${downSinceHtml}
 
       <div class="host-card-stats">
-        <span>Loss: <strong class="${h.packetLoss > 0 ? 'text-down' : ''}">${h.packetLoss}%</strong></span>
-        <span title="Mean of the replies to the last 25 scheduled probes">Avg: <strong>${h.avgLatencyMs ? h.avgLatencyMs.toFixed(1) + 'ms' : '--'}</strong></span>
-        <span>Pkts: <strong>${h.sentPackets || 0}</strong></span>
+        <span>Loss: <strong class="${h.packetLoss > 0 ? 'bad' : ''}">${h.packetLoss}%</strong></span>
+        <span title="Mean of the replies to the last 25 scheduled probes">Average: <strong>${h.avgLatencyMs ? h.avgLatencyMs.toFixed(1) + ' ms' : '--'}</strong></span>
+        <span>Sent: <strong>${h.sentPackets || 0}</strong></span>
       </div>
     `;
 
     card.addEventListener('click', () => openHostDetailModal(h.ip));
+    card.addEventListener('keydown', activateOnKey);
     return card;
+  }
+
+  // Enter and Space work on an element with the role "button" as on a button
+  function activateOnKey(e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = e.target.closest('[role="button"]');
+    if (!target) return;
+    e.preventDefault();
+    target.click();
   }
 
   function renderTableView(hosts) {
@@ -1549,41 +1836,26 @@
     tr.dataset.ip = h.ip;
     if (h.status === 'DOWN') tr.className = 'row-down';
 
-    let pillClass = 'pill-pending';
-    let statusText = 'PENDING';
-    if (h.isExcluded) {
-      pillClass = 'pill-excl';
-      statusText = 'EXCLUDED';
-    } else if (h.status === 'DOWN') {
-      pillClass = 'pill-down';
-      statusText = 'DOWN';
-    } else if (h.status === 'UP') {
-      pillClass = 'pill-up';
-      statusText = 'UP';
-    }
-
     const rttText = (h.status === 'UP' && h.latencyMs > 0) ? `${h.latencyMs.toFixed(2)} ms` : '--';
     const lastCheckAt = h.lastChecked || h.lastSeen;
-    const lastSeenText = lastCheckAt ? formatTimeAgo(new Date(lastCheckAt)) : 'Never';
+    const lastSeenText = lastCheckAt ? formatTimeAgo(new Date(lastCheckAt)) : 'None';
 
     tr.innerHTML = `
       <td>
-        <span class="status-pill ${pillClass}">${statusText}</span>
-        ${h.downSince ? `<div class="text-xs text-muted">since ${escapeHtml(formatTime(h.downSince))}</div>` : ''}
+        ${statusState(statusKind(h))}
+        ${h.downSince ? `<span class="sub">since ${escapeHtml(formatTime(h.downSince))}</span>` : ''}
       </td>
       <td>
-        <div class="d-flex flex-column">
-          <strong class="font-mono">${escapeHtml(h.ip)}</strong>
-          <small class="text-muted">${escapeHtml(h.alias || '')}</small>
-        </div>
+        <strong class="mono">${escapeHtml(h.ip)}</strong>
+        <span class="sub">${escapeHtml(h.alias || '')}</span>
       </td>
-      <td class="text-muted font-mono text-xs">${escapeHtml(h.cidr || '--')}</td>
-      <td class="font-mono"><strong>${rttText}</strong></td>
-      <td><canvas class="table-sparkline" width="100" height="24"></canvas></td>
-      <td class="font-mono text-xs">Loss: ${h.packetLoss}% (${h.recvPackets}/${h.sentPackets})</td>
-      <td class="text-xs text-muted">${lastSeenText}</td>
+      <td class="muted mono">${escapeHtml(h.cidr || '--')}</td>
+      <td class="nowrap"><strong>${rttText}</strong></td>
+      <td><canvas class="table-sparkline" width="90" height="24"></canvas></td>
+      <td class="nowrap">${h.packetLoss}% (${h.recvPackets}/${h.sentPackets})</td>
+      <td class="muted nowrap">${lastSeenText}</td>
       <td>
-        <button class="btn btn-sm btn-outline btn-tbl-inspect" data-ip="${escapeHtml(h.ip)}">Inspect</button>
+        <button type="button" class="btn quiet btn-tbl-inspect" data-ip="${escapeHtml(h.ip)}">Show</button>
       </td>
     `;
 
@@ -1629,7 +1901,7 @@
     ctx.clearRect(0, 0, width, height);
 
     if (!data || data.length < 2) {
-      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillStyle = cssColor('--sunken');
       ctx.fillRect(0, 0, width, height);
       return;
     }
@@ -1658,12 +1930,12 @@
       }
     }
 
-    let strokeColor = '#06b6d4';
-    if (status === 'DOWN') strokeColor = '#ef4444';
-    else if (status === 'EXCLUDED') strokeColor = '#64748b';
+    let strokeColor = cssColor('--accent');
+    if (status === 'DOWN') strokeColor = cssColor('--down');
+    else if (status === 'EXCLUDED') strokeColor = cssColor('--cell-off');
 
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.5;
     ctx.lineJoin = 'round';
     ctx.stroke();
   }
@@ -1674,9 +1946,7 @@
   function drawChartMessage(canvas, text, isError = false) {
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = isError ? 'rgba(239, 68, 68, 0.9)' : 'rgba(255,255,255,0.4)';
+    ctx.fillStyle = cssColor(isError ? '--down' : '--text-3');
     ctx.font = '12px Inter, sans-serif';
     ctx.textAlign = 'center';
     const maxChars = Math.max(20, Math.floor(canvas.width / 7));
@@ -1692,7 +1962,7 @@
     ctx.clearRect(0, 0, width, height);
 
     if (!points || points.length === 0) {
-      drawChartMessage(canvas, 'Accumulating historical rollup metrics...');
+      drawChartMessage(canvas, 'No history.');
       return;
     }
 
@@ -1710,7 +1980,7 @@
     const yOf = v => height - ((v - minVal) / range) * (height - 20) - 10;
 
     // Draw background grid lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = cssColor('--line');
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, height / 2);
@@ -1734,43 +2004,35 @@
     });
     if (seg.length > 0) segments.push(seg);
 
-    const gradient = ctx.createLinearGradient(0, 0, 0, height);
-    gradient.addColorStop(0, 'rgba(6, 182, 212, 0.35)');
-    gradient.addColorStop(1, 'rgba(6, 182, 212, 0.0)');
+    const accent = cssColor('--accent');
 
     segments.forEach(sg => {
       if (sg.length === 1) {
-        ctx.fillStyle = '#06b6d4';
+        ctx.fillStyle = accent;
         ctx.beginPath();
         ctx.arc(sg[0].x, sg[0].y, 2.5, 0, 2 * Math.PI);
         ctx.fill();
         return;
       }
       ctx.beginPath();
-      ctx.moveTo(sg[0].x, height);
-      sg.forEach(pt => ctx.lineTo(pt.x, pt.y));
-      ctx.lineTo(sg[sg.length - 1].x, height);
-      ctx.closePath();
-      ctx.fillStyle = gradient;
-      ctx.fill();
-
-      ctx.beginPath();
       sg.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-      ctx.strokeStyle = '#06b6d4';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     });
 
     // Loss bars, one bucket wide
+    ctx.fillStyle = cssColor('--down');
+    ctx.globalAlpha = 0.6;
     points.forEach(p => {
       if (p.packetLossPct > 0) {
         const bucketPx = ((p.bucketDurationSec || 60) * 1000 / (end - start)) * width;
         const barWidth = Math.max(2, Math.min(10, bucketPx));
         const barHeight = (p.packetLossPct / 100.0) * height;
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.7)';
         ctx.fillRect(xOf(centerOf(p)) - barWidth / 2, height - barHeight, barWidth, barHeight);
       }
     });
+    ctx.globalAlpha = 1;
   }
 
   // Windows of the host detail chart and of its P95 and jitter values
@@ -1858,7 +2120,7 @@
 
   function showWindowStats(stats, windowKey) {
     const label = (CHART_WINDOWS[windowKey] || CHART_WINDOWS.realtime).label;
-    if (el.detailP95Label) el.detailP95Label.textContent = `P95 Latency (${label})`;
+    if (el.detailP95Label) el.detailP95Label.textContent = `P95 reply time (${label})`;
     if (el.detailJitterLabel) el.detailJitterLabel.textContent = `Jitter (${label})`;
     el.detailP95RTT.textContent = stats.p95 !== null ? `${stats.p95.toFixed(2)} ms` : '-- ms';
     el.detailJitter.textContent = stats.jitter !== null ? `${stats.jitter.toFixed(2)} ms` : '-- ms';
@@ -1876,11 +2138,12 @@
       // The form still has the alias and the notes of the host before
       state.selectedHostData = null;
       setHostMetaForm('', '', true);
+      el.detailStatusDot.innerHTML = '';
     }
     state.selectedHostIP = ip;
     if (el.detailHostIP) el.detailHostIP.textContent = ip;
-    if (el.detailHostAlias) el.detailHostAlias.textContent = 'Loading host details...';
-    el.hostDetailModal.style.display = 'flex';
+    if (el.detailHostAlias) el.detailHostAlias.textContent = 'Wait for the host data.';
+    openModal(el.hostDetailModal, el.btnCloseHostDetailModal);
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}`);
@@ -1904,6 +2167,7 @@
     el.inputHostAlias.disabled = disabled;
     el.inputHostNotes.disabled = disabled;
     el.btnSaveHostMeta.disabled = disabled;
+    rememberValues(el.formHostMeta);
   }
 
   function showHostNotCurrent(error) {
@@ -1911,7 +2175,7 @@
   }
 
   function closeHostDetailModal() {
-    el.hostDetailModal.style.display = 'none';
+    closeModal(el.hostDetailModal);
     state.selectedHostIP = null;
     state.selectedHostData = null;
     state.metaFormDirty = false;
@@ -1967,14 +2231,11 @@
     const cidrCfg = state.cidrs.find(c => c.cidr === h.cidr);
     const isCustom = cidrCfg && cidrCfg.intervalSec > 0;
     const intervalVal = isCustom ? cidrCfg.intervalSec : defaultSec;
-    const intervalStr = ` • ⏱️ ${intervalVal}s interval`;
-    el.detailHostAlias.textContent = (h.alias ? `${h.alias} (${h.cidr || 'Scope'})` : (h.cidr || 'Single Monitored Target')) + intervalStr;
+    const intervalStr = ` · probe interval ${intervalVal}s`;
+    el.detailHostAlias.textContent = (h.alias ? `${h.alias} (${h.cidr || 'single host'})` : (h.cidr || 'Single host')) + intervalStr;
 
-    // Status dot
-    el.detailStatusDot.className = 'status-indicator-lg';
-    if (h.isExcluded) el.detailStatusDot.classList.add('dot-excl');
-    else if (h.status === 'DOWN') el.detailStatusDot.classList.add('dot-down');
-    else if (h.status === 'UP') el.detailStatusDot.classList.add('dot-up');
+    // Status shape and word
+    el.detailStatusDot.innerHTML = statusState(statusKind(h));
 
     // Metrics
     el.detailCurrentRTT.textContent = (h.status === 'UP' && h.latencyMs > 0) ? `${h.latencyMs.toFixed(2)} ms` : '--';
@@ -1983,7 +2244,7 @@
     el.detailMaxRTT.textContent = h.maxLatencyMs > 0 ? `${h.maxLatencyMs.toFixed(2)} ms` : '--';
     el.detailLoss.textContent = `${h.packetLoss}%`;
     el.detailPackets.textContent = `${h.sentPackets || 0} / ${h.recvPackets || 0}`;
-    el.detailLastSeen.textContent = h.lastSeen ? formatTimeAgo(new Date(h.lastSeen)) : 'Never';
+    el.detailLastSeen.textContent = h.lastSeen ? formatTimeAgo(new Date(h.lastSeen)) : 'None';
 
     // Latency chart, P95 and jitter of the selected window
     loadHostHistory(h.ip, state.chartWindow);
@@ -1997,16 +2258,16 @@
     if (h.downSince) {
       el.detailDownSection.style.display = 'flex';
       el.detailDownSince.textContent = `Down since ${formatTime(h.downSince)}`;
-      el.detailDownReason.textContent = h.lastError ? `Outage reason: ${h.lastError}` : 'Host unreachable via ICMP echo requests.';
+      el.detailDownReason.textContent = h.lastError ? `Reason: ${h.lastError}` : 'The host does not reply to probes.';
     } else {
       el.detailDownSection.style.display = 'none';
     }
 
     // Exclusion Button
     if (h.isExcluded) {
-      el.detailExcludeText.textContent = 'Remove Exclusion';
+      el.detailExcludeText.textContent = 'Remove exclusion';
     } else {
-      el.detailExcludeText.textContent = 'Exclude Host';
+      el.detailExcludeText.textContent = 'Exclude host';
     }
   }
 
@@ -2015,30 +2276,28 @@
     const ip = state.selectedHostIP;
     try {
       el.btnDetailPingNow.disabled = true;
-      el.btnDetailPingNow.textContent = 'Probing...';
+      el.btnDetailPingNow.textContent = 'Wait for the reply';
 
       const res = await apiFetch(`/api/hosts/${ip}/ping`, { method: 'POST' });
       if (res.ok) {
         const result = await res.json();
         if (result.Success) {
-          showToast(`Probe successful: ${result.LatencyMs.toFixed(2)} ms`, 'success');
+          showToast(`Reply in ${result.LatencyMs.toFixed(2)} ms`, 'success');
         } else {
-          showToast(`Probe failed: ${result.Error || 'Request timeout'}`, 'error');
+          showToast(`No reply: ${result.Error || 'Request timeout'}`, 'error');
         }
         if (state.selectedHostIP === ip) await openHostDetailModal(ip);
       } else {
-        showToast(`Ping error: ${await errorText(res)}`, 'error');
+        showToast(`Probe error: ${await errorText(res)}`, 'error');
       }
     } catch (e) {
-      showToast(`Ping error: ${e.message}`, 'error');
+      showToast(`Probe error: ${e.message}`, 'error');
     } finally {
       el.btnDetailPingNow.disabled = false;
-      el.btnDetailPingNow.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-icon">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-        </svg>
-        <span>Probe Now (Manual Ping)</span>
-      `;
+      el.btnDetailPingNow.textContent = 'Probe now';
+      // The button was disabled during the probe, so it lost the focus
+      const active = document.activeElement;
+      if (state.selectedHostIP === ip && (active === document.body || active === el.btnCloseHostDetailModal)) el.btnDetailPingNow.focus();
     }
   }
 
@@ -2097,12 +2356,12 @@
   async function handleDetailUnenroll() {
     if (!state.selectedHostIP) return;
     const ip = state.selectedHostIP;
-    if (!confirm(`Un-enroll host ${ip} from active monitoring?`)) return;
+    if (!confirm(`Stop monitoring ${ip}? DINIS removes this host. A discovery sweep can add it again.`)) return;
 
     try {
       const res = await apiFetch(`/api/hosts/${ip}/enrollment`, { method: 'DELETE' });
       if (res.ok || res.status === 404) { // 404: the host is already gone
-        if (res.ok) showToast(`Host ${ip} un-enrolled`, 'info');
+        if (res.ok) showToast(`DINIS does not monitor ${ip} now`, 'info');
         else showToast(await errorText(res), 'error');
         if (state.selectedHostIP === ip) closeHostDetailModal();
         await Promise.all([
@@ -2113,10 +2372,10 @@
         ]);
       } else {
         const data = await res.json().catch(() => ({}));
-        showToast(data.error || `Un-enroll failed (HTTP ${res.status})`, 'error');
+        showToast(data.error || `DINIS cannot stop monitoring of this host (HTTP ${res.status})`, 'error');
       }
     } catch (e) {
-      showToast(`Un-enroll error: ${e.message}`, 'error');
+      showToast(`DINIS cannot stop monitoring of this host: ${e.message}`, 'error');
     }
   }
 
@@ -2140,6 +2399,7 @@
         fetchHosts(state.currentPage);
         if (state.selectedHostIP === ip) {
           state.metaFormDirty = false;
+          rememberValues(el.formHostMeta); // saved, also if the host then does not load
           await openHostDetailModal(ip);
         }
       } else {
@@ -2155,21 +2415,25 @@
   // -------------------------------------------------------------
 
   function openCIDRModal() {
-    el.cidrModal.style.display = 'flex';
     renderCIDRTable();
+    openModal(el.cidrModal, el.inputCIDR);
   }
 
   function closeCIDRModal() {
-    el.cidrModal.style.display = 'none';
+    closeModal(el.cidrModal);
     el.cidrFeedback.textContent = '';
   }
 
   function renderCIDRTable() {
+    keepFocus(el.cidrTableBody, renderCIDRRows);
+  }
+
+  function renderCIDRRows() {
     el.cidrTableBody.innerHTML = '';
     if (state.cidrs.length === 0) {
       el.cidrTableBody.innerHTML = `
         <tr>
-          <td colspan="6" style="text-align: center; color: var(--text-muted);">${escapeHtml(missingDataText('cidrs')) || 'No CIDRs configured. Add a subnet above.'}</td>
+          <td colspan="6" class="muted">${escapeHtml(missingDataText('cidrs')) || 'No CIDRs configured. Add a subnet above.'}</td>
         </tr>
       `;
       return;
@@ -2182,20 +2446,17 @@
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><strong class="font-mono">${escapeHtml(c.cidr)}</strong></td>
+        <td><strong class="mono">${escapeHtml(c.cidr)}</strong></td>
         <td>${escapeHtml(c.description || '--')}</td>
         <td>
-          <button type="button" class="badge-interval-btn ${isCustom ? 'is-custom' : 'is-default'} btn-edit-interval-badge" data-cidr="${escapeHtml(c.cidr)}" title="Click to modify ping interval for this subnet">
-            <span class="font-mono">${intervalLabel}</span>
-            <span style="font-size: 0.8rem; margin-left: 2px;">✎</span>
-          </button>
+          <button type="button" class="matrix-interval-badge ${isCustom ? 'custom' : 'default'} nowrap btn-edit-interval-badge" data-cidr="${escapeHtml(c.cidr)}" title="Click to change the probe interval of this subnet">${intervalLabel}</button>
         </td>
-        <td><span class="status-pill ${c.enabled ? 'pill-up' : 'pill-excl'}">${c.enabled ? 'Active' : 'Disabled'}</span></td>
-        <td class="text-xs text-muted">${c.includeNetAndBcast ? 'Yes' : 'No'}</td>
-        <td style="white-space: nowrap;">
-          <button type="button" class="btn btn-sm btn-primary btn-edit-cidr" data-cidr="${escapeHtml(c.cidr)}">Edit</button>
-          <button type="button" class="btn btn-sm btn-outline btn-scan-cidr" data-cidr="${escapeHtml(c.cidr)}" title="Trigger discovery sweep on this subnet">Scan</button>
-          <button type="button" class="btn btn-sm btn-outline text-down btn-del-cidr" data-cidr="${escapeHtml(c.cidr)}">Delete</button>
+        <td><span class="state ${c.enabled ? 'up' : 'excl'}">${statusMark(c.enabled ? 'up' : 'excl')}${c.enabled ? 'Active' : 'Disabled'}</span></td>
+        <td class="muted">${c.includeNetAndBcast ? 'Yes' : 'No'}</td>
+        <td class="nowrap">
+          <button type="button" class="btn quiet btn-edit-cidr" data-cidr="${escapeHtml(c.cidr)}">Edit</button>
+          <button type="button" class="btn quiet btn-scan-cidr" data-cidr="${escapeHtml(c.cidr)}" title="Do a discovery sweep of this subnet">Scan</button>
+          <button type="button" class="btn quiet danger btn-del-cidr" data-cidr="${escapeHtml(c.cidr)}">Delete</button>
         </td>
       `;
 
@@ -2256,25 +2517,26 @@
     const prefixMatch = c.cidr.match(/\/(\d+)$/);
     const prefixLen = prefixMatch ? parseInt(prefixMatch[1], 10) : 32;
     const isParentNet = prefixLen < 24 && prefixLen >= 0;
-    const parentNote = isParentNet ? ` (Subnet settings apply to all child /24 blocks in the matrix overview)` : '';
+    const parentNote = isParentNet ? ' The setting applies to all /24 blocks of this subnet.' : '';
 
     if (c.intervalSec && c.intervalSec > 0) {
       if (el.radioIntervalCustom) el.radioIntervalCustom.checked = true;
       if (el.editCustomIntervalWrapper) el.editCustomIntervalWrapper.style.display = 'block';
       if (el.editCIDRInterval) el.editCIDRInterval.value = c.intervalSec;
-      if (el.editIntervalHint) el.editIntervalHint.textContent = `Custom interval: probes for ${c.cidr} will dispatch every ${c.intervalSec} seconds${parentNote}.`;
+      if (el.editIntervalHint) el.editIntervalHint.textContent = `The probe interval of ${c.cidr} is ${c.intervalSec} seconds.${parentNote}`;
     } else {
       if (el.radioIntervalDefault) el.radioIntervalDefault.checked = true;
       if (el.editCustomIntervalWrapper) el.editCustomIntervalWrapper.style.display = 'none';
       if (el.editCIDRInterval) el.editCIDRInterval.value = '';
-      if (el.editIntervalHint) el.editIntervalHint.textContent = `Subnet inherits the global fallback interval of ${defaultSec} seconds from Settings${parentNote}.`;
+      if (el.editIntervalHint) el.editIntervalHint.textContent = `Uses the default interval of ${defaultSec} seconds from Settings.${parentNote}`;
     }
 
-    if (el.editCidrModal) el.editCidrModal.style.display = 'flex';
+    rememberValues(el.formEditCIDR);
+    openModal(el.editCidrModal, el.editCIDRDesc);
   }
 
   function closeEditCIDRModal() {
-    if (el.editCidrModal) el.editCidrModal.style.display = 'none';
+    closeModal(el.editCidrModal);
   }
 
   async function handleSaveEditCIDR(e) {
@@ -2335,12 +2597,16 @@
 
   function renderSettingsSubnetsList() {
     if (!el.settingsSubnetsList) return;
+    keepFocus(el.settingsSubnetsList, renderSettingsSubnetsRows);
+  }
+
+  function renderSettingsSubnetsRows() {
     el.settingsSubnetsList.innerHTML = '';
 
     if (!state.cidrs || state.cidrs.length === 0) {
       el.settingsSubnetsList.innerHTML = `
-        <div style="color: var(--text-muted); font-size: 0.75rem; text-align: center; padding: 0.5rem;">
-          ${escapeHtml(missingDataText('cidrs')) || "No subnets configured yet. Click 'Manage Subnets' to add."}
+        <div class="muted small">
+          ${escapeHtml(missingDataText('cidrs')) || "No subnets. To add a subnet, click Edit subnets."}
         </div>
       `;
       return;
@@ -2349,26 +2615,23 @@
     const defaultSec = state.settings.intervalSec || 60;
     state.cidrs.forEach(c => {
       const isCustom = c.intervalSec && c.intervalSec > 0;
-      const intervalText = isCustom ? `${c.intervalSec}s (Custom)` : `${defaultSec}s (Default)`;
+      const intervalText = isCustom ? `${c.intervalSec}s (own)` : `${defaultSec}s (default)`;
 
       const item = document.createElement('div');
       item.className = 'settings-subnet-item';
       item.innerHTML = `
         <div class="settings-subnet-info">
-          <strong class="font-mono text-xs">${escapeHtml(c.cidr)}</strong>
-          ${c.description ? `<span class="text-xs text-muted">(${escapeHtml(c.description)})</span>` : ''}
+          <strong class="mono">${escapeHtml(c.cidr)}</strong>
+          ${c.description ? `<span class="muted">${escapeHtml(c.description)}</span>` : ''}
         </div>
         <div class="settings-subnet-actions">
-          <span class="badge-interval-btn ${isCustom ? 'is-custom' : 'is-default'}" style="font-size: 0.7rem; padding: 0.15rem 0.45rem;">
-            ${intervalText}
-          </span>
-          <button type="button" class="btn btn-xs btn-outline btn-settings-edit-cidr" data-cidr="${escapeHtml(c.cidr)}">Edit</button>
+          <span class="muted">${intervalText}</span>
+          <button type="button" class="btn quiet btn-settings-edit-cidr" data-cidr="${escapeHtml(c.cidr)}">Edit</button>
         </div>
       `;
 
       item.querySelector('.btn-settings-edit-cidr').addEventListener('click', (e) => {
         e.preventDefault();
-        closeSettingsModal();
         openEditCIDRModal(c.cidr);
       });
 
@@ -2411,6 +2674,7 @@
         el.inputCIDRDesc.value = '';
         if (el.inputCIDRInterval) el.inputCIDRInterval.value = '';
         el.cidrFeedback.textContent = '';
+        rememberValues(el.formAddCIDR);
         await Promise.all([
           fetchCIDRs(),
           fetchSubnetsMatrix(),
@@ -2431,20 +2695,24 @@
   // -------------------------------------------------------------
 
   function openExclusionsModal() {
-    el.exclusionsModal.style.display = 'flex';
     renderExclusionTable();
+    openModal(el.exclusionsModal, el.inputExclRule);
   }
 
   function closeExclusionsModal() {
-    el.exclusionsModal.style.display = 'none';
+    closeModal(el.exclusionsModal);
   }
 
   function renderExclusionTable() {
+    keepFocus(el.exclusionTableBody, renderExclusionRows);
+  }
+
+  function renderExclusionRows() {
     el.exclusionTableBody.innerHTML = '';
     if (state.exclusions.length === 0) {
       el.exclusionTableBody.innerHTML = `
         <tr>
-          <td colspan="4" style="text-align: center; color: var(--text-muted);">${escapeHtml(missingDataText('exclusions')) || 'No IP exclusion rules defined.'}</td>
+          <td colspan="4" class="muted">${escapeHtml(missingDataText('exclusions')) || 'No IP exclusion rules defined.'}</td>
         </tr>
       `;
       return;
@@ -2453,11 +2721,11 @@
     state.exclusions.forEach(ex => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><strong class="font-mono">${escapeHtml(ex.rule)}</strong></td>
+        <td><strong class="mono">${escapeHtml(ex.rule)}</strong></td>
         <td>${escapeHtml(ex.reason || 'None provided')}</td>
-        <td><span class="status-pill ${ex.enabled ? 'pill-excl' : 'pill-pending'}">${ex.enabled ? 'Active' : 'Disabled'}</span></td>
+        <td><span class="state ${ex.enabled ? 'excl' : 'pend'}">${statusMark(ex.enabled ? 'excl' : 'pend')}${ex.enabled ? 'Active' : 'Disabled'}</span></td>
         <td>
-          <button class="btn btn-sm btn-outline text-down btn-del-excl" data-rule="${escapeHtml(ex.rule)}">Delete</button>
+          <button type="button" class="btn quiet danger btn-del-excl" data-rule="${escapeHtml(ex.rule)}">Delete</button>
         </td>
       `;
 
@@ -2501,6 +2769,7 @@
         showToast(`Exclusion rule added for ${rule}`, 'success');
         el.inputExclRule.value = '';
         el.inputExclReason.value = '';
+        rememberValues(el.formAddExclusion);
         await Promise.all([
           fetchExclusions(),
           fetchSubnetsMatrix(),
@@ -2517,67 +2786,113 @@
   }
 
   // -------------------------------------------------------------
-  // SETTINGS MODAL
+  // SETTINGS PAGE
   // -------------------------------------------------------------
 
-  async function openSettingsModal() {
-    // The form sends all settings, so it must start with the settings that DINIS uses now
+  // The fields of the form: the name in /api/settings, and the value of the settings
+  const settingsInputs = [
+    { input: el.inputDiscoveryInterval, name: 'discoveryIntervalMin', value: s => s.discoveryIntervalMin ?? 240 },
+    { input: el.inputInterval, name: 'intervalSec', value: s => s.intervalSec || 60 },
+    { input: el.inputTimeout, name: 'timeoutMs', value: s => s.timeoutMs || 1000 },
+    { input: el.inputFailThreshold, name: 'failThreshold', value: s => s.failThreshold || 2 },
+    { input: el.inputConfirmProbe, name: 'confirmProbeSec', value: s => s.confirmProbeSec ?? 10 },
+    { input: el.inputRecoveryThreshold, name: 'recoveryThreshold', value: s => s.recoveryThreshold || 2 },
+    { input: el.inputConcurrency, name: 'concurrency', value: s => s.concurrency || 1000 },
+    { input: el.inputDownProbeInterval, name: 'downProbeIntervalSec', value: s => s.downProbeIntervalSec ?? 0 }
+  ];
+  // The value of each field as DINIS has it, by name. Empty until the form has data.
+  const serverValues = new Map();
+  let savingSettings = false;
+  let replacingSettings = false; // an import replaces the configuration
+
+  const sameValue = (a, b) => a === b || (a !== '' && b !== '' && Number(a) === Number(b));
+
+  // The fields that the user changed and did not save
+  function changedSettings() {
+    return settingsInputs.filter(({ input, name }) => serverValues.has(name) && !sameValue(input.value, serverValues.get(name)));
+  }
+
+  function showUnsavedSettings() {
+    const changed = changedSettings().length > 0;
+    el.settingsUnsaved.hidden = !changed;
+    el.navUnsaved.hidden = !changed;
+    // Not "disabled": a disabled button loses the focus
+    el.btnSaveSettings.setAttribute('aria-disabled', String(!changed || savingSettings));
+  }
+
+  function discardSettingsChanges() {
+    changedSettings().forEach(({ input, name }) => { input.value = serverValues.get(name); });
+    showUnsavedSettings();
+  }
+
+  // Gets the settings for the form. A form without changes is disabled until the answer is
+  // here, so the user does not start with old values (see fillSettingsForm).
+  async function loadSettingsForm() {
+    if (changedSettings().length === 0) el.settingsFields.disabled = true;
     if (!await fetchSettings()) {
       showToast(`Failed to load the settings: ${dataKinds.settings.error}`, 'error');
-      return;
     }
+  }
+
+  // Puts the settings of DINIS into the form. A field with a value that is different from its
+  // value in "before" keeps it: the user changed that field.
+  function fillSettingsForm(before = serverValues) {
     const s = state.settings;
-    const discMin = s.discoveryIntervalMin !== undefined ? s.discoveryIntervalMin : 240;
+    const discMin = s.discoveryIntervalMin ?? 240;
     const discVal = String(discMin);
     if (!Array.from(el.inputDiscoveryInterval.options).some(opt => opt.value === discVal)) {
       const customOpt = document.createElement('option');
       customOpt.value = discVal;
-      customOpt.textContent = `Every ${discMin} minutes (Custom)`;
+      customOpt.textContent = `Each ${discMin} minutes (own value)`;
       el.inputDiscoveryInterval.appendChild(customOpt);
     }
-    el.inputDiscoveryInterval.value = discVal;
-    el.inputInterval.value = s.intervalSec || 60;
-    el.inputTimeout.value = s.timeoutMs || 1000;
-    el.inputFailThreshold.value = s.failThreshold || 2;
-    el.inputConfirmProbe.value = s.confirmProbeSec ?? 10;
-    el.inputRecoveryThreshold.value = s.recoveryThreshold || 2;
-    el.inputConcurrency.value = s.concurrency || 1000;
-    el.inputDownProbeInterval.value = s.downProbeIntervalSec ?? 0;
-    renderSettingsSubnetsList();
-    el.settingsModal.style.display = 'flex';
+    settingsInputs.forEach(({ input, name, value }) => {
+      const next = String(value(s));
+      const changed = before.has(name) && !sameValue(input.value, before.get(name));
+      if (!changed && input.value !== next) input.value = next;
+      serverValues.set(name, next);
+    });
+    if (!replacingSettings) el.settingsFields.disabled = false;
+    showUnsavedSettings();
   }
 
-  function closeSettingsModal() {
-    el.settingsModal.style.display = 'none';
+  // The settings are new, so the answer of an older request must not show the old ones again
+  function ignoreOpenSettingsRequest() {
+    dataKinds.settings.request++;
+    dataKinds.settings.latest = Promise.resolve(true);
   }
 
   async function handleSaveSettings(e) {
     e.preventDefault();
-    const discInterval = parseInt(el.inputDiscoveryInterval.value, 10);
-    const payload = {
-      discoveryIntervalMin: isNaN(discInterval) ? (state.settings.discoveryIntervalMin ?? 240) : discInterval,
-      intervalSec: parseFloat(el.inputInterval.value),
-      timeoutMs: parseInt(el.inputTimeout.value, 10),
-      failThreshold: parseInt(el.inputFailThreshold.value, 10),
-      confirmProbeSec: parseInt(el.inputConfirmProbe.value, 10),
-      recoveryThreshold: parseInt(el.inputRecoveryThreshold.value, 10),
-      concurrency: parseInt(el.inputConcurrency.value, 10),
-      downProbeIntervalSec: parseInt(el.inputDownProbeInterval.value, 10)
-    };
-    payload.autoDiscovery = payload.discoveryIntervalMin > 0;
+    const changed = changedSettings();
+    if (savingSettings || replacingSettings || changed.length === 0) return;
 
+    // Only the changed fields: an old value of a different field must not go to DINIS
+    const payload = {};
+    changed.forEach(({ input, name }) => {
+      payload[name] = name === 'intervalSec' ? parseFloat(input.value) : parseInt(input.value, 10);
+    });
+    if ('discoveryIntervalMin' in payload) payload.autoDiscovery = payload.discoveryIntervalMin > 0;
+    // A field that changes while the request runs keeps its value
+    const sent = new Map(settingsInputs.map(({ input, name }) => [name, input.value]));
+
+    savingSettings = true;
+    showUnsavedSettings();
     try {
       const res = await apiFetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        // Without a time limit, a request that hangs stops each subsequent Save
+        signal: AbortSignal.timeout(60000)
       });
 
       if (res.ok) {
-        state.settings = await res.json();
-        showToast('Settings saved and engine re-configured', 'success');
-        closeSettingsModal();
-        renderCIDRTable();
+        const saved = await res.json();
+        ignoreOpenSettingsRequest();
+        applySettings(saved);
+        fillSettingsForm(sent); // DINIS can change a value to its range
+        showToast('Settings saved', 'success');
         renderSubnetMatrix();
         fetchSummary();
       } else {
@@ -2585,6 +2900,9 @@
       }
     } catch (err) {
       showToast(`Failed to save settings: ${err.message}`, 'error');
+    } finally {
+      savingSettings = false;
+      showUnsavedSettings();
     }
   }
 
@@ -2689,9 +3007,18 @@
     }
   }
 
+  // An import replaces the settings. A Save that runs at the same time can write its values
+  // after the import, or fill the form with values from before the import. Thus only one of
+  // the two runs at a time (handleSaveSettings has the check for the other order).
+  function importMustWait() {
+    if (!savingSettings) return false;
+    showToast('The Save is not complete. Wait. Then import the file again.', 'error');
+    return true;
+  }
+
   async function handleImportConfig() {
     const text = await takeSelectedFile(el.inputImportConfig);
-    if (text === null) return;
+    if (text === null || importMustWait()) return;
     try {
       const send = (url, method) => apiFetch(url, {
         method,
@@ -2721,15 +3048,30 @@
         listLines('Exclusion rules changed', ch.exclusions.changed) +
         listLines('Settings changed', ch.settings) +
         listLines('Notes', ch.notes || []);
-      if (!confirm(`Replace the configuration? ${plural(ch.total, 'change', 'changes')}:\n${summary}`)) return;
+      const unsaved = changedSettings().length > 0
+        ? '\nYou did not save the changes on the Settings page. The import discards them.\n'
+        : '';
+      if (!confirm(`Replace the configuration? ${plural(ch.total, 'change', 'changes')}:\n${summary}${unsaved}`)) return;
+      if (importMustWait()) return; // a Save started while DINIS read the file
 
-      const applied = await send('/api/config', 'PUT');
+      // Until the new values are here, the form has old values. Thus it is disabled, also if a
+      // refresh of the settings answers before the import is complete.
+      replacingSettings = true;
+      el.settingsFields.disabled = true;
+      let applied;
+      try {
+        applied = await send('/api/config', 'PUT');
+      } finally {
+        replacingSettings = false;
+        ignoreOpenSettingsRequest();
+        if (!applied || !applied.ok) fetchSettings(); // it enables the form again
+      }
       if (!applied.ok) {
         showToast(`Import failed: ${await errorText(applied)}`, 'error');
         return;
       }
       showToast(`Configuration replaced (${plural(ch.total, 'change', 'changes')})`, 'success');
-      closeSettingsModal();
+      discardSettingsChanges();
       await Promise.all([fetchSettings(), fetchCIDRs(), fetchExclusions()]);
       fetchSubnetsMatrix();
       fetchHosts(state.currentPage);
@@ -2757,8 +3099,7 @@
   async function triggerDiscovery(cidr = '') {
     try {
       el.btnRunDiscovery.disabled = true;
-      el.discRadarIcon.classList.add('scanning');
-      el.btnDiscoveryText.textContent = 'Scanning Subnets...';
+      el.btnDiscoveryText.textContent = 'Discovery in progress';
 
       const res = await apiFetch('/api/discovery/run', {
         method: 'POST',
@@ -2784,12 +3125,10 @@
   function updateDiscoveryUI() {
     if (state.discoveryStatus.isScanning) {
       el.btnRunDiscovery.disabled = true;
-      el.discRadarIcon.classList.add('scanning');
-      el.btnDiscoveryText.textContent = 'Scanning Subnets...';
+      el.btnDiscoveryText.textContent = 'Discovery in progress';
     } else {
       el.btnRunDiscovery.disabled = false;
-      el.discRadarIcon.classList.remove('scanning');
-      el.btnDiscoveryText.textContent = 'Run Discovery';
+      el.btnDiscoveryText.textContent = 'Run discovery';
     }
   }
 
@@ -2803,12 +3142,12 @@
     }
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
-    toast.textContent = msg;
+    // An error and a success have a shape, not only their text
+    if (type === 'error') toast.innerHTML = statusMark('down');
+    else if (type === 'success') toast.innerHTML = statusMark('up');
+    toast.appendChild(document.createTextNode(msg));
     el.toastContainer.appendChild(toast);
-    setTimeout(() => {
-      toast.style.opacity = '0';
-      setTimeout(() => toast.remove(), 200);
-    }, 4000);
+    setTimeout(() => toast.remove(), 4000);
   }
 
   function parseIPv4(ipStr) {
