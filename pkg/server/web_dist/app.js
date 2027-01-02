@@ -1721,7 +1721,7 @@
 
       <div class="host-card-stats">
         <span>Loss: <strong class="${h.packetLoss > 0 ? 'bad' : ''}">${h.packetLoss}%</strong></span>
-        <span title="Mean of the replies to the last 25 scheduled probes">Average: <strong>${h.avgLatencyMs ? h.avgLatencyMs.toFixed(1) + ' ms' : '--'}</strong></span>
+        <span title="Mean of the replies to the last 25 scheduled pings">Average: <strong>${h.avgLatencyMs ? h.avgLatencyMs.toFixed(1) + ' ms' : '--'}</strong></span>
         <span>Sent: <strong>${h.sentPackets || 0}</strong></span>
       </div>
     `;
