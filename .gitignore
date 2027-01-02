@@ -108,6 +108,9 @@ build/
 pkg/dist/
 target/
 
+# Packages of the dashboard tests (test/ui)
+node_modules/
+
 # Test binaries, profiles & coverage reports
 *.test
 *.out

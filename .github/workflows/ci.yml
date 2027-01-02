@@ -355,6 +355,36 @@ jobs:
         # that ran as root must keep the data
         run: scripts/docker-user-test.sh
 
+  # The behavior tests of the dashboard (test/ui): app.js in jsdom, with no browser and no
+  # DINIS. jsdom is a development dependency only (docs/adr/0004-dashboard-v4.md). It is not
+  # a required check.
+  dashboard:
+    name: Dashboard Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # Only the versions of package-lock.json, and no install script of a package
+      - name: Install the Test Packages
+        working-directory: test/ui
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run the Dashboard Tests
+        working-directory: test/ui
+        run: npm test
+
   e2e:
     name: E2E Integration Test
     runs-on: ubuntu-latest

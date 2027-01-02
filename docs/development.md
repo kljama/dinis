@@ -44,6 +44,31 @@ For some tests, `go test` is not sufficient:
 | `scripts/docker-user-test.sh` | The user of the DINIS container, and an update from a version that operated as root | Docker |
 | `python3 verify_e2e.py` | The API of a DINIS that operates | Python 3. The variables are in the first lines of the script. It sends no API token. |
 
+## Dashboard tests
+
+`go test` does not run the JavaScript of the dashboard. The behavior tests are in `test/ui`. For them, you must have Node.js (refer to `engines` in `test/ui/package.json`).
+
+```bash
+cd test/ui
+npm ci --ignore-scripts
+npm test
+```
+
+The tests run `app.js` in jsdom. No DINIS and no browser are necessary. jsdom is not a part of DINIS: refer to [ADR 0004](adr/0004-dashboard-v4.md).
+
+- The test gives each response of `fetch` (`harness.js`).
+- The time of the page goes on only when the test calls `t.advance(ms)`. Do not use a timer of Node.js to wait in a test.
+- `requests.expected.json` has the requests that each function sends. Change it only for an intentional change of a request.
+
+Each new test must be able to find a fault. To make sure of this:
+
+1. Copy `pkg/server/web_dist`.
+2. Change one line in the copy.
+3. Set `DASHBOARD_DIR` to the copy.
+4. Run the tests again. The new test must show a failure.
+
+jsdom does not make a layout. After a change of the style sheet or of the HTML, examine the dashboard in a browser. Use a narrow screen also, and the two themes.
+
 ## Benchmarks
 
 ```bash
@@ -149,6 +174,7 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
 - [ADR 0001: Performance benchmarks in pull requests](adr/0001-performance-benchmarks.md)
 - [ADR 0002: Remove alerting](adr/0002-remove-alerting.md)
 - [ADR 0003: Keep the probe results for 7 days by default](adr/0003-retention-7-days.md)
+- [ADR 0004: Dashboard design version 4, and jsdom for its tests](adr/0004-dashboard-v4.md)
 
 ## Project structure
 
@@ -169,8 +195,9 @@ Use these technical verbs (rule 1.12, computer processes and applications) only 
 ├── verify_e2e.py         # End-to-end API test script. CI runs it on the Compose stack.
 ├── scripts/              # Test scripts: the ICMP tests in a network namespace, the proxy headers of Nginx, the start script and the admin tokens of InfluxDB, the health check and the user of the DINIS container. go-line.sh raises the oldest permitted Go release. bench-compare.sh compares the benchmarks of two commits (benchgate/ has the limits). doccheck/ checks the links of the Markdown files. stecheck/ checks them for some rules of ASD-STE100.
 ├── docs/                 # The manuals. adr/ has the decisions about the project, with their reasons.
+├── test/ui/              # Behavior tests of the dashboard (Node.js and jsdom). Not a part of the Go module or of the Docker image.
 ├── tools/                # The versions of staticcheck and govulncheck for CI. A Go module of its own: DINIS has no dependency.
-├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, configuration checks, end-to-end test, benchmarks of a pull request against its base. go-line.yml opens a pull request if the oldest permitted Go release has a vulnerability.
+├── .github/workflows/    # CI: gofmt, go vet, staticcheck, govulncheck, tests with the race detector and for a 32-bit platform, dashboard tests, configuration checks, end-to-end test, benchmarks of a pull request against its base. go-line.yml opens a pull request if the oldest permitted Go release has a vulnerability.
 └── pkg/
     ├── influxdb/         # InfluxDB 3 exporter for line protocol, with batches. SQL queries for the long history windows.
     ├── network/          # CIDR parser, IP expansion, exclusion rules

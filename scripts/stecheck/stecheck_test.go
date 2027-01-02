@@ -157,6 +157,8 @@ func TestCheckReadsTheFiles(t *testing.T) {
 		"CHANGELOG.md":     "## 1.0.0\n\nWe utilize it.\n",
 		"docs/other/d.md":  "The host is up.\n",
 		"docs/other/.e.go": "package e\n",
+		// Packages of the dashboard tests: their texts are not texts of DINIS
+		"test/ui/node_modules/p/README.md": "We utilize it.\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

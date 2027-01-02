@@ -158,7 +158,8 @@ func (md *markdown) addAnchor(anchor string) {
 }
 
 // Check reads all Markdown files below root, and returns one text for each broken link and
-// the number of the relative links. It does not read hidden directories, except .github.
+// the number of the relative links. It does not read hidden directories, except .github, and
+// it does not read node_modules (packages of the dashboard tests).
 func Check(root string) (problems []string, links int, err error) {
 	files := map[string]markdown{} // by the path below root, with "/"
 	err = filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
@@ -166,7 +167,7 @@ func Check(root string) (problems []string, links int, err error) {
 			return err
 		}
 		if d.IsDir() {
-			if name != root && strings.HasPrefix(d.Name(), ".") && d.Name() != ".github" {
+			if name != root && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") && d.Name() != ".github") {
 				return filepath.SkipDir
 			}
 			return nil
