@@ -256,7 +256,7 @@ For a longer window with the InfluxDB export, DINIS reads the history from Influ
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, and thus the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
 - The maximum window is the retention period of the database. DINIS makes a longer window shorter.
 - The response header `X-History-Window` gives the window that DINIS used, for example `168h0m0s`.
-- DINIS reads the retention period from InfluxDB, a maximum of one time each minute. 
+- DINIS reads the retention period from InfluxDB, a maximum of one time each minute. These rules are also applicable:
   - If the database has no retention period, the maximum is 365 days.
   - If DINIS cannot read the period, or if there is no database, the maximum is the value of `INFLUXDB3_RETENTION_DAYS` (or `-influxdb-retention-days`). Without a value, or with `0`, it is 365 days.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
