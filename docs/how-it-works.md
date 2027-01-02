@@ -4,7 +4,7 @@ This manual tells how DINIS finds and probes hosts, and what it stores. Back to 
 
 ## Discovery
 
-DINIS does not probe all addresses of a CIDR range at each interval. A discovery sweep sends a probe to each address in the range. If an address does not reply, DINIS sends one more probe. The timeout of each probe is `timeoutMs`, but a minimum of 750 ms and a maximum of 2 seconds. A sweep sends a maximum of 256 probes at the same time. DINIS monitors only the hosts that reply.
+DINIS does not probe all addresses of a CIDR range at each interval. A discovery sweep sends a probe to each address in the range. If an address does not reply, DINIS sends one more probe. The timeout of each probe is `timeoutMs`, but a minimum of 750 ms and a maximum of 2 seconds. A sweep sends a maximum of `concurrency` probes at the same time, and never more than 256. DINIS monitors only the hosts that reply.
 
 DINIS starts a discovery sweep at these times:
 
@@ -25,13 +25,7 @@ Rules for discovery sweeps:
 
 DINIS does not remove a host that does not reply. The status of the host changes to `DOWN`.
 
-DINIS stops the probes to a host after one of these actions:
-
-- You delete the CIDR of the host.
-- You disable the CIDR of the host.
-- You add an exclusion rule for the host.
-
-If you un-enroll a discovered host, the next discovery sweep can find the host again. Refer to [Remove a target](#remove-a-target).
+DINIS stops the probes to a host only after an action of yours. Refer to [Remove a target](#remove-a-target).
 
 ## Probe schedule
 
@@ -49,13 +43,13 @@ DINIS calculates the time slot from the IP address. Adjacent addresses get time 
 - After `recoveryThreshold` replies in sequence, a `DOWN` host changes to `UP`. The default is 2. Thus a host with intermittent packet loss does not start a new outage with each reply and lost probe.
 - After a restart, DINIS probes each host within its normal interval. This also applies to a host that was `DOWN`.
 - The timeout of a scheduled probe is `timeoutMs`, but a maximum of 90 % of the probe interval of the host. For example, at an interval of 1 second, the timeout is a maximum of 900 ms. DINIS sends the next probe to a host only after the last probe ended. With a longer timeout, a host that does not reply would miss time slots, and an outage would have fewer failed probes than successful probes in the same time. A reply that comes after the timeout counts as packet loss. A manual probe uses the full `timeoutMs`.
-- The statistics of a host contain only the scheduled probes: the packet loss, the minimum, average and maximum latency, and the latency history. A manual probe (`POST /api/hosts/{ip}/ping`) changes only the status and the current latency.
-- The packet loss of a host is the total loss since the start of DINIS.
+- The statistics of a host contain only the scheduled probes: the packet loss, the minimum, average and maximum latency, and the latency history. A manual probe (`POST /api/hosts/{ip}/ping`) is not part of them. But it changes the state of the host: the status, the current latency, the last error, and the times of the last probe and the last reply. It also counts for `failThreshold` and `recoveryThreshold`. Thus some manual probes without a reply can set a host to `DOWN`.
+- The packet loss of a host is the total loss since DINIS started to monitor it in this run. It starts again after a restart, and also after you stop the monitoring of the host and start it again (for example, disable and enable its CIDR).
 - The average latency of a host is the mean of the replies to its last 25 probes.
 
 ## Measurement
 
-DINIS sends all probes through one ICMP socket. One reader receives all replies. This section does not apply to the `ping` command method (refer to [Prerequisites](installation.md#system-requirements)).
+DINIS sends all scheduled and manual probes through one ICMP socket. One reader receives all replies. Each discovery sweep uses a socket of its own. This section does not apply to the `ping` command method (refer to [Prerequisites](installation.md#system-requirements)).
 
 - Each sample in the history and in the InfluxDB export has the time when DINIS sent the probe. This also applies to a probe that timed out. Thus the samples of a host are on its time slots, and an outage does not start or end late by the timeout. DINIS writes a failed sample when its timeout ends, thus the sample arrives in InfluxDB up to `timeoutMs` after its timestamp.
 - The round-trip time starts immediately before DINIS sends the request. It ends at the time when the Linux kernel received the reply. Thus a busy DINIS process does not increase the measured latency.
@@ -86,9 +80,9 @@ The procedure is different for each type of target.
 
 **Single-IP target (a `/32` CIDR entry):**
 
-- To remove the target, delete its CIDR entry.
+- To remove the target, delete its CIDR entry. If another CIDR entry also contains the address, DINIS keeps the host as a static target, also after you delete that entry too. Then un-enroll the host (`DELETE /api/hosts/{ip}/enrollment`, or **Un-enroll** in the dashboard).
 - To stop the probes but keep the settings, disable the CIDR entry. If an enabled larger CIDR also contains the address, DINIS continues to monitor the host as part of that range.
-- You cannot un-enroll this target. DINIS returns `409` and makes no change.
+- You cannot un-enroll this target while its entry is enabled. DINIS returns `409` and makes no change.
 
 **Host that a discovery sweep found in a larger CIDR:**
 
@@ -112,7 +106,7 @@ DINIS keeps its data in these locations:
 - **State file.** This file is in the same directory as the data file. Its name is the name of the data file with `.state.json` in place of the extension. For example, `data/dinis.json` gives `data/dinis.state.json`. The file contains the IP address and `downSince` of each `DOWN` host. DINIS saves this file each 5 seconds while the `DOWN` hosts change, and when it stops. A host that is `UP` again, that is excluded, or that DINIS does not monitor now leaves the file.
 
 - **Memory.** DINIS keeps a latency history in memory. After a restart, this history is empty. For each host, the history contains:
-  - The last 128 raw samples.
+  - The last 128 raw samples (more if `timeoutMs` is longer than 1 second).
   - 1-minute rollups for 2 hours.
   - 1-hour rollups for 30 days. DINIS keeps these rollups only if the InfluxDB export is off.
 

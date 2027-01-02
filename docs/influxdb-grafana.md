@@ -14,11 +14,11 @@ DINIS writes each probe result as one point:
 | Tag | `alias` | string | The alias of the host. If the host has no alias, the description of the CIDR. |
 | Field | `latency_ms` | float | The round-trip time. If the probe failed, the value is `0`. |
 | Field | `success` | integer | `1`: DINIS received a reply. `0`: the probe failed. |
-| Time | — | ns | The time when the probe was complete. |
+| Time | — | ns | The time when DINIS sent the probe, also for a probe without a reply. DINIS writes a failed probe when its timeout ends, so the point arrives up to `timeoutMs` after its time. |
 
 InfluxDB does not accept all texts as a tag. Thus the `alias` tag has no backslashes at the end, and it has a space in place of each control character.
 
-DINIS sends the points to InfluxDB in batches. DINIS sends a batch each 5 seconds or after 100 points. If InfluxDB is not available, DINIS keeps a maximum of 10 MB of points and sends them again later. If this buffer is full, DINIS drops the new points. If a write fails and its points no longer fit in the buffer, DINIS drops the oldest of them. During a write, new points can come to the buffer, so `dinis_influxdb_buffer_bytes` can be above 10 MB for a short time.
+DINIS sends the points to InfluxDB in batches. DINIS sends a batch each 5 seconds or after 100 points. If InfluxDB is not available, DINIS keeps a maximum of 10 MB of points and sends them again later. If this buffer is full, DINIS drops the new points. If a write fails and its points no longer fit in the buffer, DINIS drops the oldest of them. During a write, new points can come to the buffer, so `dinis_influxdb_buffer_bytes` can be above 10 MB for a short time. If InfluxDB refuses points (a status of 400 to 499, but not 429), DINIS drops them and writes a line to its log. The metric `dinis_influxdb_lines_dropped_total` counts all dropped points.
 
 A failed probe has `latency_ms = 0`. Because of this, use only the points with `success = 1` for latency charts. Example SQL query:
 

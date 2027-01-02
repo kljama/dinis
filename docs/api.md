@@ -63,7 +63,7 @@ Probe a host one time, immediately:
 curl -X POST http://localhost:8080/api/hosts/192.168.1.1/ping
 ```
 
-- You can probe any IPv4 address. If DINIS monitors the host, DINIS updates the status and the current latency of the host. The probe is not part of the statistics and the history of the host.
+- You can probe any IPv4 address. If DINIS monitors the host, the result changes the state of the host, but not its statistics and history. Refer to [Probe schedule](how-it-works.md#probe-schedule).
 - If an exclusion rule applies to the host, DINIS only returns the result. The status of the host does not change.
 - You can probe each address a maximum of one time each second. DINIS returns `429` for more probes.
 
@@ -79,11 +79,11 @@ curl -N http://localhost:8080/api/stream
 | `GET` | `/health`, `/api/health` | Health check. It does not use authentication. It returns `200` for the status `ok` or `degraded`, and `503` for `fail`. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/metrics` | Metrics in the Prometheus text format. If you set a token, the request must contain it. Refer to [Health check and metrics](#health-check-and-metrics). |
 | `GET` | `/api/summary` | Values for all hosts: the number of hosts for each status, the average latency, the probe rate, and the subnet capacity. The probe rate gives the probes each second and the average time between two probes. |
-| `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, add a ticket with `?ticket=`. |
+| `GET` | `/api/stream` | Server-Sent Events stream. If you set a token, send it in a header, or add a ticket with `?ticket=`. Refer to [Live events](#live-events-sse). |
 | `POST` | `/api/stream/ticket` | Gives a ticket for one stream connection. You can use the ticket for 30 seconds. The request must contain the API token header. |
 | `GET` | `/api/cidrs` | Returns the configured CIDRs. |
 | `POST` | `/api/cidrs` | Adds a CIDR, or replaces the CIDR with the same range. Fields: `cidr`, `description`, `enabled`, `includeNetAndBcast`, `intervalSec`. |
-| `PUT` | `/api/cidrs` | Changes the fields of a CIDR. DINIS changes only the fields in the request. |
+| `PUT` | `/api/cidrs` | Changes the fields of a CIDR. DINIS changes only the fields in the request. `cidr` must be the text that `GET /api/cidrs` returns, or DINIS returns `404`. |
 | `DELETE` | `/api/cidrs` | Deletes a CIDR (`?cidr=...` or JSON body). DINIS stops the probes to the hosts from this CIDR. DINIS keeps the promoted hosts. If DINIS does not have the CIDR, DINIS returns `404`. |
 | `GET` | `/api/discovery/status` | Returns the discovery state: a sweep runs or not, the last run, the next run, and the counts. |
 | `POST` | `/api/discovery/run` | Starts a discovery sweep. You can send `{"cidr": ...}` as the body. If DINIS cannot read the body, DINIS returns `400` (refer to [Request bodies](#request-bodies)) and starts no sweep. If a sweep runs, DINIS puts the new sweep in a queue and returns `202`. Maximum one request each 30 seconds. |
@@ -168,7 +168,7 @@ For a window of 2 hours or less, DINIS returns 1-minute rollups from memory. The
 For a longer window with the InfluxDB export, DINIS reads the history from InfluxDB:
 
 - Each point contains 1 hour. For a window of more than 30 days, each point contains more hours, so that the response has a maximum of 720 points. For example, a point of a 60-day window contains 2 hours.
-- The maximum window is the retention period (`INFLUXDB3_RETENTION_DAYS`), but not less than 30 days. DINIS makes a longer window shorter.
+- The maximum window is the retention period (`INFLUXDB3_RETENTION_DAYS`), but not less than 30 days. With a value of `0` or less, the maximum is 365 days. DINIS makes a longer window shorter.
 - The timestamp of each point is the start of its period. The periods start at full UTC hours.
 - The first point and the last point have `"partial": true`. They contain only a part of their period.
 - `p50LatencyMs`, `p95LatencyMs`, and `p99LatencyMs` are approximate percentiles of all successful probes in the point.
@@ -186,20 +186,20 @@ For a longer window without the InfluxDB export, DINIS returns 1-hour rollups fr
 - `jitterMs` is the mean difference between two consecutive successful probes. The first difference starts at the last probe before the point. If the point has no such pair, the value is `null`.
 - After a restart, the history is empty. The first 1-hour point is available shortly after the end of the first full clock hour. This point contains only the data after the start of DINIS.
 
-The dashboard shows the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days.
+The dashboard shows the last 25 probes of a host (**Live**) and the windows 1 hour, 24 hours, 7 days, and 30 days. With the InfluxDB export, it also shows 60 days.
 
 ### Probe response
 
-`/api/hosts/{ip}/ping` returns `{"IP", "Success", "Latency", "LatencyMs", "Error", "Timestamp"}`. These keys start with a capital letter. The keys of all other endpoints start with a lowercase letter.
+`/api/hosts/{ip}/ping` returns `{"IP", "Success", "Latency", "LatencyMs", "Error", "Timestamp", "Sent"}`. These keys start with a capital letter. The keys of all other endpoints start with a lowercase letter. `Latency` is in nanoseconds. `Sent` has no value for a manual probe (`0001-01-01T00:00:00Z`). A probe without a reply also has the status `200`, with `"Success": false`.
 
 ## Health check and metrics
 
-`/health` (also `/api/health`) shows if the monitoring operates correctly. It does not use authentication. The Docker health check of the DINIS container uses it.
+`/health` (also `/api/health`) shows if the monitoring operates correctly. It does not use authentication, and the client IP filter and the host filter do not apply to it. The Docker health check of the DINIS container uses it.
 
 | Status | HTTP status | Meaning |
 |---|---|---|
 | `ok` | `200` | DINIS probes all hosts on schedule. |
-| `degraded` | `200` | DINIS probes, but there is a problem. The probes of failing hosts are more than 5 minutes late (for example, during a large outage). Or the InfluxDB export has data in its buffer, and no write was successful for 2 minutes. |
+| `degraded` | `200` | DINIS probes, but there is a problem. The probes of failing hosts are more than 5 minutes late (for example, during a large outage). Or the probes fail because of the DINIS system, and no scheduled probe has had a result for 5 minutes. Or the InfluxDB export has data in its buffer or failed writes, and no write was successful for 2 minutes. |
 | `fail` | `503` | The monitoring does not operate. The probe engine does not run, or the probes of hosts that reply are more than 2 minutes late. Then the probe capacity is too low or the engine is stuck. |
 
 The response shows the status of each part:
