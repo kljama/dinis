@@ -2562,7 +2562,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	pageStr := query.Get("page")
 	limitStr := query.Get("limit")
-	search := strings.ToLower(strings.TrimSpace(query.Get("search")))
+	search := strings.ToLower(query.Get("search"))
 	status := strings.ToLower(strings.TrimSpace(query.Get("status")))
 	subnet := strings.TrimSpace(query.Get("subnet"))
 	sortField := query.Get("sort")

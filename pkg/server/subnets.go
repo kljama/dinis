@@ -156,7 +156,7 @@ func (s *Server) handleSubnets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	search := strings.ToLower(strings.TrimSpace(query.Get("search")))
+	search := strings.ToLower(query.Get("search"))
 	down := query.Get("down")
 	if down != "" && down != "true" && down != "false" {
 		writeError(w, http.StatusBadRequest, "The query parameter down must be true or false")

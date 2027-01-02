@@ -164,7 +164,7 @@ export function createSearch(dash) {
   }
 
   input.addEventListener('input', () => {
-    const text = input.value.trim();
+    const text = input.value;
     clear(text ? 'Wait for the results.' : HINT);
     if (text) pause = setTimeout(() => run(text), PAUSE_MS);
   });
